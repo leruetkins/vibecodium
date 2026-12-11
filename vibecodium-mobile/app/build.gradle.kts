@@ -6,6 +6,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("androidx.baselineprofile")
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -77,6 +78,16 @@ android {
     }
 }
 
+baselineProfile {
+    // Keep the generated text profile in the source tree so it can be
+    // reviewed and shipped without a second generation step.
+    saveInSrc = true
+    // The startup test (includeInStartupProfile = true) also feeds DEX layout
+    // optimization, which is what makes the first frame of the Compose shell
+    // cheaper.
+    dexLayoutOptimization = true
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
@@ -84,6 +95,7 @@ kotlin {
 }
 
 dependencies {
+    baselineProfile(project(":baselineprofile"))
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.customview:customview:1.1.0")
