@@ -24,8 +24,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.time.LocalDateTime
+import java.util.Locale
 
 /** Hard cap on in-page matches, matching the desktop find bar. */
 private const val MAX_FIND_MATCHES = 19_999
@@ -58,6 +61,23 @@ class VibecodiumController(context: Context) {
      * waiting for the popup window's first draw.
      */
     var popupCover by mutableStateOf(false)
+
+    /** Live dictation session; observed only by the microphone overlay. */
+    var dictation by mutableStateOf(DictationUiState())
+        private set
+
+    /** Model download / install state for the Dictation settings section. */
+    var dictationStatus by mutableStateOf(DictationStatus())
+        private set
+
+    /** Increments when the launcher shortcut asks to begin dictation once permission is checked. */
+    var dictationShortcutRequest by mutableStateOf(0)
+        private set
+
+    private var dictationJob: Job? = null
+    private var dictationStatusJob: Job? = null
+    private var dictationPath: String? = null
+    private var pendingQuickDictate: Boolean? = null
 
     private var saveJob: Job? = null
     private var derivedJob: Job? = null
@@ -131,6 +151,9 @@ class VibecodiumController(context: Context) {
             state = state.copy(booting = true, loading = true)
             openLocator(locator)
         }
+        CoreBridge.nativeInitAndroidContext(appContext)
+        CoreBridge.nativeDictationInit(appContext.filesDir.absolutePath)
+        refreshDictationStatus()
     }
 
     // ---------------------------------------------------------------- opening
@@ -285,6 +308,10 @@ class VibecodiumController(context: Context) {
         // Saved tabs are now in memory. Only at this point may the shell show
         // the empty "new note" state when nothing was restored.
         state = state.copy(booting = false)
+        pendingQuickDictate?.let { dictate ->
+            pendingQuickDictate = null
+            runQuickAction(dictate)
+        }
         refreshSyncState()
         scope.launch { refreshLists(repository) }
         // Warm the full-text index in the background; [search] answers from
@@ -550,6 +577,420 @@ class VibecodiumController(context: Context) {
     fun attachEditorView(view: NativeEditorView?) {
         activeEditorView = view
     }
+
+    // ------------------------------------------------------------- dictation
+
+    private fun dictationEnglish(): Boolean = when (state.settings.dictationLanguage) {
+        "ru" -> false
+        "en" -> true
+        else -> Locale.getDefault().language != "ru"
+    }
+
+    private fun envelope(raw: String): JSONObject? = runCatching {
+        JSONObject(raw).takeIf { it.optBoolean("ok") }?.optJSONObject("data")
+    }.getOrNull()
+
+    private fun progressFrom(value: JSONObject?): DictationProgress = when (value?.optString("state")) {
+        "running" -> DictationProgress.Running(
+            done = value.optLong("done", 0).coerceAtLeast(0),
+            total = value.optLong("total", 0).coerceAtLeast(0),
+        )
+        "failed" -> DictationProgress.Failed(value.optString("message", "download failed"))
+        else -> DictationProgress.Idle
+    }
+
+    private fun readDictationStatus(tier: String, english: Boolean): DictationStatus? {
+        val data = envelope(CoreBridge.nativeDictationStatus(tier, english)) ?: return null
+        return DictationStatus(
+            supported = data.optBoolean("supported", true),
+            ready = data.optBoolean("ready", false),
+            installed = data.optString("installed").takeIf { it.isNotBlank() && !data.isNull("installed") },
+            progress = progressFrom(data.optJSONObject("progress")),
+            disk = data.optLong("disk", 0).coerceAtLeast(0),
+            target = data.optLong("target", 0).coerceAtLeast(0),
+            missing = data.optLong("missing", 0).coerceAtLeast(0),
+        )
+    }
+
+    /** Refreshes the model row from the core on the IO dispatcher. */
+    fun refreshDictationStatus() {
+        val tier = state.settings.dictationModel
+        val english = dictationEnglish()
+        scope.launch {
+            val status = withContext(Dispatchers.IO) { readDictationStatus(tier, english) }
+            if (status != null) dictationStatus = status
+        }
+    }
+
+    fun pollDictationStatus() {
+        dictationStatusJob?.cancel()
+        dictationStatusJob = scope.launch {
+            while (true) {
+                val tier = state.settings.dictationModel
+                val english = dictationEnglish()
+                val status = withContext(Dispatchers.IO) { readDictationStatus(tier, english) }
+                if (status != null) dictationStatus = status
+                if (status?.progress !is DictationProgress.Running) break
+                delay(400)
+            }
+        }
+    }
+
+    fun installDictation() {
+        val tier = state.settings.dictationModel
+        val english = dictationEnglish()
+        scope.launch {
+            withContext(Dispatchers.IO) { CoreBridge.nativeDictationInstall(tier, english) }
+            refreshDictationStatus()
+            pollDictationStatus()
+        }
+    }
+
+    fun cancelDictationDownload() {
+        CoreBridge.nativeDictationCancel()
+        pollDictationStatus()
+    }
+
+    fun removeDictation() {
+        scope.launch {
+            val raw = withContext(Dispatchers.IO) { CoreBridge.nativeDictationRemove() }
+            if (!JSONObject(raw).optBoolean("ok", false)) {
+                showMessage(JSONObject(raw).optString("error", "Could not remove the dictation models"))
+            }
+            refreshDictationStatus()
+        }
+    }
+
+    fun setDictationModel(model: String) {
+        if (model != "light" && model != "accurate") return
+        updateSettings { it.copy(dictationModel = model) }
+        refreshDictationStatus()
+    }
+
+    fun setDictationShowButton(enabled: Boolean) = updateSettings {
+        it.copy(dictationShowButton = enabled)
+    }
+
+    fun setDictationInlinePreview(enabled: Boolean) {
+        updateSettings { it.copy(dictationInlinePreview = enabled) }
+        if (dictation.active) {
+            activeEditorView?.setDictationPreview(if (enabled) dictation.preview else "")
+        }
+    }
+
+    fun setDictationLanguage(language: String) {
+        if (language != "auto" && language != "ru" && language != "en") return
+        updateSettings { it.copy(dictationLanguage = language) }
+        refreshDictationStatus()
+    }
+
+    private fun dictationTerms(): List<String> {
+        val title = state.tabs.getOrNull(state.activeTab)?.title.orEmpty()
+        val text = state.markdownText.take(128 * 1024)
+        val links = Regex("\\[\\[([^]]+)]]").findAll(text).map { match ->
+            match.groupValues[1].split('|', '#', '/').last()
+        }
+        val terms = LinkedHashSet<String>()
+        val titleWords = title.split(Regex("[^\\p{L}\\p{N}]+")).asSequence()
+        for (word in titleWords + links.flatMap { it.split(Regex("[^\\p{L}\\p{N}]+")).asSequence() }) {
+            if (word.length >= 3) terms += word
+            if (terms.size >= 32) break
+        }
+        return terms.sortedBy { term -> if (term.any { it in 'A'..'Z' || it in 'a'..'z' }) 0 else 1 }
+    }
+
+    /** Handles the Android app-icon shortcuts ("New note" and "Dictate a note"). */
+    fun handleQuickAction(dictate: Boolean) {
+        if (state.booting || state.loading || repository == null) {
+            pendingQuickDictate = dictate
+            return
+        }
+        runQuickAction(dictate)
+    }
+
+    private fun runQuickAction(dictate: Boolean) {
+        if (dictate && dictation.active) {
+            dictationPath?.let { path ->
+                openNote(path, modeOverride = EditorMode.Source, focusEditor = false)
+            }
+            return
+        }
+        if (dictate && !dictationReady()) {
+            openSettings("Dictation")
+            return
+        }
+        createNoteForQuickAction(dictate)
+    }
+
+    private fun createNoteForQuickAction(dictate: Boolean) {
+        val repository = repository ?: return
+        scope.launch {
+            try {
+                val name = uniqueUntitled("", ".md")
+                repository.createNote(name, "")
+                val lists = loadFileLists(repository)
+                state = state.copy(
+                    notes = lists.notes,
+                    entries = lists.entries,
+                    folders = lists.folders,
+                    explorerTree = lists.tree,
+                )
+                openNote(
+                    name,
+                    modeOverride = EditorMode.Source,
+                    focusEditor = !dictate,
+                )
+                if (dictate) {
+                    dictationShortcutRequest += 1
+                }
+            } catch (error: Throwable) {
+                error.rethrowIfCancelled()
+                state = state.copy(message = error.message ?: "Could not create a note")
+            }
+        }
+    }
+
+    /** Synchronous readiness check used before asking for microphone access. */
+    fun dictationReady(): Boolean {
+        val status = readDictationStatus(state.settings.dictationModel, dictationEnglish()) ?: return false
+        dictationStatus = status
+        return status.ready
+    }
+
+    /** Starts microphone dictation; the caller has already granted RECORD_AUDIO. */
+    fun startDictation() {
+        if (state.editorMode != EditorMode.Source) {
+            showMessage("Switch to editing mode to dictate")
+            return
+        }
+        val tier = state.settings.dictationModel
+        val english = dictationEnglish()
+        val status = readDictationStatus(tier, english)
+        if (status != null) dictationStatus = status
+        if (status?.ready != true) {
+            openSettings("Dictation")
+            return
+        }
+        val activeTab = state.tabs.getOrNull(state.activeTab)
+        val targetPath = activeTab?.path
+        val targetTitle = activeTab?.title
+        dictationPath = targetPath
+        val raw = CoreBridge.nativeDictationStart(JSONArray(dictationTerms()).toString(), english)
+        if (!JSONObject(raw).optBoolean("ok", false)) {
+            showMessage(JSONObject(raw).optString("error", "Could not start dictation"))
+            return
+        }
+        dictation = dictation.copy(
+            phase = DictationPhase.Loading,
+            targetPath = targetPath,
+            targetTitle = targetTitle,
+        )
+        dictationJob?.cancel()
+        dictationJob = scope.launch { pollDictation() }
+    }
+
+    fun toggleDictationPause() {
+        when (dictation.phase) {
+            DictationPhase.Listening, DictationPhase.Loading -> CoreBridge.nativeDictationPause()
+            DictationPhase.Paused -> startDictation()
+            DictationPhase.Off -> Unit
+        }
+    }
+
+    fun stopDictation() {
+        if (dictation.active) CoreBridge.nativeDictationStop()
+    }
+
+    /** Finishes dictation synchronously when the app leaves the foreground so the last phrase is saved. */
+    fun stopDictationNow() {
+        if (!dictation.active && dictationJob == null) return
+        dictationJob?.cancel()
+        dictationJob = null
+        CoreBridge.nativeDictationClose()
+        val raw = CoreBridge.nativeDictationTake()
+        val targetPath = dictationPath
+        runCatching { JSONObject(raw) }.getOrNull()?.optJSONObject("data")?.let { data ->
+            val updates = data.optJSONArray("updates")
+            if (updates != null && targetPath != null) {
+                for (index in 0 until updates.length()) {
+                    val update = updates.optJSONObject(index) ?: continue
+                    if (update.optString("kind") == "final") {
+                        val text = update.optString("text")
+                        if (text.isNotBlank()) applyFinalDictation(targetPath, text)
+                    }
+                }
+            }
+        }
+        dictationPath = null
+        dictation = DictationUiState()
+        activeEditorView?.setDictationPreview("")
+    }
+
+    private fun dictationJoinedText(existing: String, phrase: String): String {
+        val clean = phrase.trim().replace('\n', ' ').replace('\r', ' ')
+        if (clean.isEmpty()) return ""
+        val needsSpace = existing.isNotEmpty() && !existing.last().isWhitespace()
+        return if (needsSpace) " $clean" else clean
+    }
+
+    private fun applyFinalDictation(targetPath: String, text: String) {
+        val currentPath = state.tabs.getOrNull(state.activeTab)?.path
+        val onTargetEditor =
+            currentPath == targetPath &&
+                state.editorMode == EditorMode.Source &&
+                activeEditorView != null
+        if (onTargetEditor) {
+            activeEditorView?.insertDictation(text)
+            return
+        }
+        val tabIndex = state.tabs.indexOfFirst { it.path == targetPath }
+        if (tabIndex >= 0 && state.tabs[tabIndex].isLoaded) {
+            val tab = state.tabs[tabIndex]
+            val piece = dictationJoinedText(tab.text, text)
+            if (piece.isEmpty()) return
+            val updated = tab.text + piece
+            val tabs = state.tabs.toMutableList()
+            tabs[tabIndex] = tab.copy(
+                text = updated,
+                selection = updated.length,
+                dirty = true,
+            )
+            state = state.copy(tabs = tabs)
+            if (tabIndex == state.activeTab) {
+                scope.launch {
+                    refreshDerived(updated, force = state.editorMode == EditorMode.Preview)
+                }
+            }
+            scope.launch {
+                persistTab(tabIndex)
+                persistTabs()
+            }
+            return
+        }
+        val repository = repository ?: return
+        scope.launch {
+            runCatching {
+                val existing = withContext(Dispatchers.IO) {
+                    runCatching { repository.readNote(targetPath) }.getOrDefault("")
+                }
+                val piece = dictationJoinedText(existing, text)
+                if (piece.isEmpty()) return@runCatching
+                withContext(Dispatchers.IO) {
+                    repository.writeNote(targetPath, existing + piece)
+                }
+            }
+        }
+    }
+
+    private suspend fun pollDictation() {
+        while (true) {
+            val currentPath = state.tabs.getOrNull(state.activeTab)?.path
+            val targetPath = dictationPath
+            val onTargetEditor =
+                targetPath != null &&
+                    currentPath == targetPath &&
+                    state.editorMode == EditorMode.Source &&
+                    activeEditorView != null
+            if (!onTargetEditor) {
+                activeEditorView?.setDictationPreview("")
+            }
+            val raw = CoreBridge.nativeDictationTake()
+            val envelope = runCatching { JSONObject(raw) }.getOrNull()
+            if (envelope == null || !envelope.optBoolean("ok")) {
+                val message = envelope?.optString("error").orEmpty()
+                if (message.isNotBlank()) showMessage(message)
+                dictation = DictationUiState()
+                activeEditorView?.setDictationPreview("")
+                break
+            }
+            val data = envelope.optJSONObject("data") ?: break
+            val phase = when (data.optString("phase")) {
+                "loading" -> DictationPhase.Loading
+                "listening" -> DictationPhase.Listening
+                "paused" -> DictationPhase.Paused
+                else -> DictationPhase.Off
+            }
+            val updates = data.optJSONArray("updates")
+            var preview = dictation.preview
+            var draftDirty = false
+            if (updates != null) {
+                for (index in 0 until updates.length()) {
+                    val update = updates.optJSONObject(index) ?: continue
+                    val text = update.optString("text")
+                    when (update.optString("kind")) {
+                        "draft" -> {
+                            preview = text
+                            draftDirty = true
+                        }
+                        "final" -> {
+                            preview = ""
+                            if (text.isNotBlank() && targetPath != null) {
+                                applyFinalDictation(targetPath, text)
+                                draftDirty = false
+                            } else {
+                                draftDirty = true
+                            }
+                        }
+                    }
+                }
+            }
+            if (phase == DictationPhase.Off) {
+                activeEditorView?.setDictationPreview("")
+            } else if (onTargetEditor && (draftDirty || preview.isNotEmpty())) {
+                val inline = if (state.settings.dictationInlinePreview) preview else ""
+                activeEditorView?.setDictationPreview(inline)
+            }
+            val levels = mutableListOf<DictationLevel>()
+            val levelArray = data.optJSONArray("levels")
+            if (levelArray != null) {
+                for (index in 0 until levelArray.length()) {
+                    val level = levelArray.optJSONObject(index) ?: continue
+                    levels += DictationLevel(
+                        source = level.optString("source", "microphone"),
+                        value = level.optInt("value", 0).coerceIn(0, 6),
+                        lost = level.optBoolean("lost", false),
+                    )
+                }
+            }
+            val nextLevels = if (
+                (phase == DictationPhase.Paused || phase == DictationPhase.Loading) &&
+                levels.isEmpty()
+            ) {
+                dictation.levels
+            } else {
+                levels
+            }
+            val error = data.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+            val noticeObj = data.optJSONObject("notice")
+            if (noticeObj != null && noticeObj.optString("kind") == "show") {
+                val items = noticeObj.optJSONArray("items")
+                val fallback = (0 until (items?.length() ?: 0)).mapNotNull { idx ->
+                    val item = items?.optJSONObject(idx) ?: return@mapNotNull null
+                    val name = item.optString("name")
+                    if (item.optString("source") == "microphone" && name.isNotBlank()) {
+                        "Selected microphone disconnected — using $name"
+                    } else {
+                        null
+                    }
+                }.joinToString(" ")
+                if (fallback.isNotBlank()) showMessage(fallback)
+            }
+            dictation = dictation.copy(
+                phase = phase,
+                preview = if (phase == DictationPhase.Off) "" else preview,
+                levels = if (phase == DictationPhase.Off) emptyList() else nextLevels,
+                error = null,
+                targetPath = if (phase == DictationPhase.Off) null else dictationPath,
+                targetTitle = if (phase == DictationPhase.Off) null else dictationPath?.let(::titleOf),
+            )
+            if (error != null) showMessage(error)
+            if (phase == DictationPhase.Off) break
+            delay(100)
+        }
+        dictationPath = null
+        dictationJob = null
+    }
+
 
     fun toggleActiveTableSource() {
         activeEditorView?.toggleTableSource()
@@ -1186,6 +1627,13 @@ class VibecodiumController(context: Context) {
         persistBookmarks()
         persistCollapsedFolders(collapsed)
         val active = state.activeTab
+        dictationPath?.let { path ->
+            val moved = renamePathUnder(path, oldPath, newPath)
+            if (moved != path) {
+                dictationPath = moved
+                dictation = dictation.copy(targetPath = moved, targetTitle = titleOf(moved))
+            }
+        }
         if (active in tabs.indices && tabs[active].isLoaded) {
             refreshDerived(
                 tabs[active].text,
@@ -1492,6 +1940,10 @@ class VibecodiumController(context: Context) {
                 }
                 val bookmarks = state.bookmarks.toMutableSet()
                 if (bookmarks.remove(oldPath)) bookmarks.add(newPath)
+                if (dictationPath == oldPath) {
+                    dictationPath = newPath
+                    dictation = dictation.copy(targetPath = newPath, targetTitle = titleOf(newPath))
+                }
                 val lists = loadFileLists(repository)
                 state = state.copy(
                     tabs = tabs,
@@ -2773,6 +3225,9 @@ class VibecodiumController(context: Context) {
     }
 
     fun dispose() {
+        stopDictationNow()
+        dictationStatusJob?.cancel()
+        CoreBridge.nativeDictationClose()
         flushBlocking()
         syncJob?.cancel()
         syncServer?.close()

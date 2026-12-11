@@ -19,7 +19,8 @@ Android client: a Kotlin/Compose shell over a platform-independent Rust core.
 - Preview: headings, lists, quotes, code, tables, local images.
 - Files: folder tree, quick filter, bookmarks, recents, search.
 - Dropbox sync (OAuth PKCE, conflict copies, delta listing).
-- Settings: appearance, editor, files, sync, advanced.
+- Voice dictation: local sherpa-onnx/ONNX Runtime, Light/Accurate models, floating microphone recorder with live text, levels, pause and stop.
+- Settings: appearance, editor, dictation, files, sync, advanced.
 - Obsidian community themes: catalog download, install/update/remove, Dark/Light/System, accent and token-level CSS theming.
 
 ## Obsidian themes
@@ -53,12 +54,14 @@ Compose text; the native editor keeps its bundled fonts.
 
 ## Build
 
-Requires JDK 17+, Android SDK 35, NDK `28.2.13676358`, and Rust targets `aarch64-linux-android` and `x86_64-linux-android`.
+Requires JDK 17+, Android SDK 35, NDK `28.2.13676358`, and the Rust target `aarch64-linux-android`. The APK ships arm64-v8a only; the emulator ABI is not packaged.
 
 ```bash
 bash scripts/build-core.sh
 gradle :app:assembleDebug
 ```
+
+Dictation downloads the sherpa-onnx engine libraries and models on request (Settings → Dictation): Light ≈ 35 MB for Russian and ≈ 73 MB for English (plus the shared engine archive on first install), Accurate adds the punctuation model (≈ 263/305 MB total).
 
 Release builds are signed via `keystore.properties` (git-ignored).
 

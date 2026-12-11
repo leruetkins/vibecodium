@@ -1,6 +1,11 @@
 package md.vibecodium.mobile.ui
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
+import androidx.core.content.FileProvider
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +22,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -112,7 +118,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -162,6 +170,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -176,6 +185,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -206,6 +216,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import md.vibecodium.mobile.AppSettingsJson
 import md.vibecodium.mobile.BuildConfig
+import md.vibecodium.mobile.R
 import md.vibecodium.mobile.CoreBridge
 import md.vibecodium.mobile.CoreJson
 import md.vibecodium.mobile.Drawer
@@ -214,12 +225,13 @@ import md.vibecodium.mobile.KnownVault
 import md.vibecodium.mobile.VaultLocator
 import md.vibecodium.mobile.DocStats
 import md.vibecodium.mobile.EditorMode
+import md.vibecodium.mobile.SelectionToolbarState
 import md.vibecodium.mobile.EditorFontFace
 import md.vibecodium.mobile.HeadingsSettings
 import md.vibecodium.mobile.HeadingColors
 import md.vibecodium.mobile.HeadingStyle
-import md.vibecodium.mobile.CodeColors
 import md.vibecodium.mobile.LocalCodeColors
+import md.vibecodium.mobile.ThemePalette
 import md.vibecodium.mobile.LIVE_MODEL_CHAR_LIMIT
 import md.vibecodium.mobile.MarkdownLine
 import md.vibecodium.mobile.MarkdownSpan
@@ -248,6 +260,7 @@ import md.vibecodium.mobile.flattenExplorerTree
 import md.vibecodium.mobile.indentAtCursor
 import md.vibecodium.mobile.outdentAtCursor
 import kotlinx.coroutines.flow.collect
+import java.io.File
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
 import java.util.Date
@@ -263,10 +276,10 @@ private val ViewHeaderHeight = 44.dp
 private val ViewHeaderTopPadding = 0.dp
 
 /** Second floating action in the header gutter, right under the explorer toggle. */
-private val NoteActionTop = 48.dp
+private val NoteActionTop = 46.dp
 
-/** Pitch between stacked floating actions: 44 dp button plus a 4 dp gap. */
-private val NoteActionStep = 48.dp
+/** Pitch between stacked floating actions, matching the explorer rail's tiles. */
+private val NoteActionStep = 46.dp
 
 /** `lucide-folder-plus`, Obsidian's new-folder nav action. */
 private val NewFolderIcon: ImageVector = ImageVector.Builder(
@@ -673,6 +686,47 @@ private val SidebarToggleIcon: ImageVector = ImageVector.Builder(
     }
 }.build()
 
+/**
+ * Obsidian's sidebar toggle while the drawer is open: the same rounded square
+ * as [SidebarToggleIcon], with the inner bar grown to 24% of the viewBox.
+ */
+private val SidebarCloseIcon: ImageVector = ImageVector.Builder(
+    name = "sidebar-close",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.75f,
+    ) {
+        moveTo(5f, 2f)
+        lineTo(19f, 2f)
+        quadTo(23f, 2f, 23f, 6f)
+        lineTo(23f, 18f)
+        quadTo(23f, 22f, 19f, 22f)
+        lineTo(5f, 22f)
+        quadTo(1f, 22f, 1f, 18f)
+        lineTo(1f, 6f)
+        quadTo(1f, 2f, 5f, 2f)
+        close()
+    }
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(6f, 5f)
+        lineTo(7.76f, 5f)
+        quadTo(9.76f, 5f, 9.76f, 7f)
+        lineTo(9.76f, 17f)
+        quadTo(9.76f, 19f, 7.76f, 19f)
+        lineTo(6f, 19f)
+        quadTo(4f, 19f, 4f, 17f)
+        lineTo(4f, 7f)
+        quadTo(4f, 5f, 6f, 5f)
+        close()
+    }
+}.build()
+
 /** `lucide-sun`, shown in dark mode to switch to light. */
 private val SunIcon: ImageVector = ImageVector.Builder(
     name = "sun",
@@ -805,7 +859,7 @@ fun VibecodiumApp(controller: VibecodiumController) {
             ) {
                 controller.back()
             }
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 when {
                     state.booting -> BootScreen()
                     state.vaultName == null -> StartScreen(state, controller)
@@ -1002,7 +1056,6 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
     ) {
         val drawerWidth = phoneDrawerWidth(maxWidth)
         val leftDrawerWidth = leftDrawerWidth(maxWidth)
-        val closeButtonX = leftDrawerWidth.coerceAtMost((maxWidth - CloseButtonSlot).coerceAtLeast(0.dp))
         val navbarEnabled = state.settings.navbarEnabled
         val focusManager = LocalFocusManager.current
         var chromeHidden by remember { mutableStateOf(false) }
@@ -1014,7 +1067,11 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
             label = "chrome",
         )
         val navProgress = animateFloatAsState(
-            targetValue = if (navbarEnabled && !imeVisible && !chromeHidden) 1f else 0f,
+            targetValue = if (navbarEnabled && !imeVisible && !chromeHidden) {
+                1f
+            } else {
+                0f
+            },
             animationSpec = tween(160),
             label = "navbar",
         )
@@ -1111,7 +1168,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                         MaterialTheme.colorScheme.onSurface
                     },
                     modifier = Modifier
-                        .padding(start = 12.dp, top = ViewHeaderTopPadding)
+                        .padding(start = 6.dp, top = ViewHeaderTopPadding)
                         .size(44.dp),
                 ) { controller.toggleDrawer(Drawer.Left) }
             }
@@ -1157,88 +1214,44 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                     controller.closeOverlays()
                 }
             }
-            // The drawer stays composed (just off-screen) so its native tree
-            // SurfaceView already has a rendered surface when it opens. Adding
-            // it on demand exposed the editor for one frame.
-            LeftDrawer(
-                state,
-                controller,
-                renameActive = state.explorerRenamePath != null,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(leftDrawerWidth)
-                    .fillMaxHeight()
-                    .offset(x = if (state.drawer == Drawer.Left) 0.dp else -leftDrawerWidth)
-                    .then(
-                        if (state.drawer == Drawer.Left) {
-                            Modifier
-                        } else {
-                            Modifier.semantics { invisibleToUser() }
-                        },
-                    ),
-            )
-            // The close button sits outside the drawer's right edge, in the
-            // strip the drawer width reserves for it. Its top edge lines up
-            // with the top of the drawer and of the note header, so it reads
-            // as part of the same toolbar row.
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = closeButtonX)
-                    .size(CloseButtonSlot, CloseButtonSize)
-                    .then(
-                        if (state.drawer == Drawer.Left) {
-                            Modifier
-                        } else {
-                            Modifier.semantics { invisibleToUser() }
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (state.drawer == Drawer.Left) {
-                    FloatingIconButton(
-                        icon = Icons.Default.Close,
-                        description = "Close explorer",
-                        modifier = Modifier.size(CloseButtonSize),
-                    ) {
-                        focusManager.clearFocus()
-                        controller.closeOverlays()
-                    }
-                }
+            // The drawer stays composed (just off-screen) once it has been
+            // opened, so its native tree SurfaceView already has a rendered
+            // surface when it opens again. Until then an opaque off-screen
+            // panel takes its place: composing the whole drawer and tree on
+            // the first frame was the largest cost of a cold start.
+            var drawerWarm by remember { mutableStateOf(false) }
+            val showDrawer = drawerWarm || state.drawer == Drawer.Left
+            LaunchedEffect(state.drawer) {
+                if (state.drawer == Drawer.Left) drawerWarm = true
             }
-
-            if (state.drawer == Drawer.Left) {
-                // Theme and settings live in the same right-side strip as the
-                // close button, but at the bottom: theme above settings.
-                Column(
+            if (showDrawer) {
+                LeftDrawer(
+                    state,
+                    controller,
+                    renameActive = state.explorerRenamePath != null,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(leftDrawerWidth)
+                        .fillMaxHeight()
+                        .offset(x = if (state.drawer == Drawer.Left) 0.dp else -leftDrawerWidth)
+                        .then(
+                            if (state.drawer == Drawer.Left) {
+                                Modifier
+                            } else {
+                                Modifier.semantics { invisibleToUser() }
+                            },
+                        ),
+                )
+            } else {
+                Box(
                     Modifier
                         .align(Alignment.CenterStart)
-                        .offset(x = closeButtonX)
+                        .width(leftDrawerWidth)
                         .fillMaxHeight()
-                        .width(CloseButtonSlot),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-                ) {
-                    FloatingIconButton(
-                        icon = if (palette.dark) SunIcon else MoonIcon,
-                        description = if (palette.dark) {
-                            "Switch to light theme"
-                        } else {
-                            "Switch to dark theme"
-                        },
-                        modifier = Modifier.size(CloseButtonSize),
-                    ) { controller.toggleThemeMode() }
-                    FloatingIconButton(
-                        icon = Icons.Default.Settings,
-                        description = "Settings",
-                        modifier = Modifier.size(CloseButtonSize),
-                    ) {
-                        focusManager.clearFocus()
-                        controller.openSettings()
-                    }
-                }
+                        .offset(x = -leftDrawerWidth)
+                        .background(palette.surfaceAlt),
+                )
             }
-
             if (state.drawer == Drawer.Right) {
                 DrawerBackdrop(alpha = 1f) {
                     focusManager.clearFocus()
@@ -1286,10 +1299,17 @@ private fun EditorArea(
 ) {
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     val idleBottomInsetPx = with(density) {
         if (navbarEnabled) (NavbarHeight + 12.dp).toPx() else 64.dp.toPx()
     }
-    val bottomInsetPx = if (imeBottomPx > 0) imeBottomPx.toFloat() else idleBottomInsetPx
+    // With the keyboard up, do not fall back to the bottom-bar height: either
+    // the window already shrank to the IME (inset 0) or the IME overlays it.
+    val bottomInsetPx = if (imeVisible || imeBottomPx > 0) {
+        (imeBottomPx - navBottomPx).coerceAtLeast(0).toFloat()
+    } else {
+        idleBottomInsetPx
+    }
     val tab = editor.tabs.getOrNull(editor.activeTab)
         ?: editor.tabs.firstOrNull()?.also {
             LaunchedEffect(Unit) {
@@ -1297,7 +1317,17 @@ private fun EditorArea(
             }
         }
     if (tab == null) {
-        EmptyEditor(controller)
+        Box(Modifier.fillMaxSize()) {
+            EmptyEditor(controller)
+            if (controller.dictation.active) {
+                DictationOverlay(
+                    controller = controller,
+                    visible = !editor.settingsOpen && !editor.overlayOpen,
+                    imeVisible = imeVisible,
+                    navbarLift = if (navbarEnabled) NavbarHeight * chromeProgress.value else 0.dp,
+                )
+            }
+        }
     } else if (!tab.isLoaded) {
         Box(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -1333,14 +1363,17 @@ private fun phoneDrawerWidth(maxWidth: Dp): Dp {
     return (maxWidth * 0.84f).coerceIn(300.dp, minOf(420.dp, maxWidth))
 }
 
-/** Width of the strip right of the left drawer that holds its close button. */
+/** Gutter kept free to the right of the left drawer, outside its panel. */
 private val CloseButtonSlot = 56.dp
+
+/** Width of the vertical action rail on the left edge of the explorer drawer. */
+private val DrawerRailWidth = 56.dp
+
+/** Icon tile in the rail: the same 44 dp touch target as the header actions. */
+private val DrawerRailTile = 44.dp
 
 /** Height of the drawer's top section bar, matching the note header actions. */
 private val DrawerTopBarHeight = 44.dp
-
-/** Same 44 dp circle as the open note's header actions. */
-private val CloseButtonSize = DrawerTopBarHeight
 
 /** Panel corners, curved like the note header pills: half the 44 dp header. */
 private val PanelCornerRadius = ViewHeaderHeight / 2
@@ -1385,9 +1418,16 @@ private fun EditorScreen(
     val editorTopInsetPx = topInsetPx +
         with(LocalDensity.current) { findBarSpace.toPx() }
     var editorView by remember { mutableStateOf<NativeEditorView?>(null) }
+    // Held as a MutableState object so selection updates recompose only the
+    // overlay leaf, not the whole editor screen.
+    val selectionToolbar = remember { mutableStateOf<SelectionToolbarState?>(null) }
+    val editorScroll = remember { mutableStateOf(0f to 0f) }
     var keyboardPrompt by remember { mutableStateOf(!preview) }
     val onViewReady: (NativeEditorView) -> Unit = remember { { editorView = it } }
     val onCaretPlaced: () -> Unit = remember { { keyboardPrompt = true } }
+    LaunchedEffect(tab.path, preview) {
+        selectionToolbar.value = null
+    }
     LaunchedEffect(editorView, tab.path, state.activeTab, preview, state.focusRequestId) {
         val view = editorView ?: return@LaunchedEffect
         view.recalculateScrollMetrics()
@@ -1465,12 +1505,81 @@ private fun EditorScreen(
             editorTopInsetPx,
             bottomInsetPx,
             preview,
-            onEditorScroll,
+            { y, max, user ->
+                editorScroll.value = y to max
+                onEditorScroll(y, max, user)
+            },
             onViewReady,
             onCaretPlaced,
+            onSelectionToolbarChange = { state ->
+                selectionToolbar.value = state
+            },
             highlightCurrentLine,
             highlightWrappedLineInGutter,
         )
+        // Fade regions span from the top screen edge (status bar) to the
+        // bottom screen edge (system navigation bar). The opaque part sits
+        // behind the app toolbars; the visible transition is the 40 dp just
+        // below the top toolbar and just above the bottom toolbar.
+        val edgePalette = LocalVibecodiumPalette.current
+        val edgeDensity = LocalDensity.current
+        val topFadePx = with(edgeDensity) { 25.dp.toPx() }
+        val bottomFadePx = with(edgeDensity) { if (imeVisible) 15.dp.toPx() else 35.dp.toPx() }
+        val chrome = chromeProgress.value.coerceIn(0f, 1f)
+        val imeBottomPx = (
+            WindowInsets.ime.getBottom(edgeDensity) -
+                WindowInsets.navigationBars.getBottom(edgeDensity)
+            ).coerceAtLeast(0).toFloat()
+        // While a toolbar is on screen the opaque part sits behind it; as the
+        // toolbar slides away its part shrinks and the fade reaches the system
+        // status bar / navigation bar.
+        // With the toolbars visible, start the fade 16 dp higher so the first
+        // lines under the header are already partially transparent.
+        val topRaisePx = with(edgeDensity) { 18.dp.toPx() }
+        val topOpaquePx = (editorTopInsetPx - topRaisePx).coerceAtLeast(0f) * chrome
+        val topBandPx = (topOpaquePx + topFadePx).coerceAtLeast(topFadePx)
+        val topStop = (topOpaquePx / topBandPx).coerceIn(0f, 1f)
+        val bottomToolbarPx = when {
+            // 0 when adjustResize already shrank the window to the keyboard.
+            imeVisible -> imeBottomPx
+            navbarEnabled -> with(edgeDensity) { NavbarHeight.toPx() } * chrome
+            else -> 0f
+        }
+        val bottomBandPx = (bottomToolbarPx + bottomFadePx).coerceAtLeast(bottomFadePx)
+        val bottomStop = (bottomFadePx / bottomBandPx).coerceIn(0f, 1f)
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(with(edgeDensity) { topBandPx.toDp() })
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to edgePalette.background,
+                                topStop to edgePalette.background,
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(with(edgeDensity) { bottomBandPx.toDp() })
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Transparent,
+                                bottomStop to edgePalette.background,
+                                1f to edgePalette.background,
+                            ),
+                        ),
+                    ),
+            )
+        }
+        EditorScrollbar(editorScroll, imeBottomPx)
         if (state.find.open) {
             Box(
                 Modifier
@@ -1542,6 +1651,27 @@ private fun EditorScreen(
         ) {
             ViewHeader(state, tab, controller, onHideKeyboard = { editorView?.hideKeyboard() })
         }
+        EditorContextOverlay(
+            state = selectionToolbar,
+            topBoundaryPx = editorTopInsetPx,
+            onDismiss = {
+                editorView?.dismissSelectionToolbar()
+            },
+            onAction = { action ->
+                editorView?.applyFormatting(action)
+            },
+            onCut = { editorView?.cutSelectionToClipboard() },
+            onCopy = { editorView?.copySelectionToClipboard() },
+            onPaste = { editorView?.pasteFromClipboard() },
+            onSelectAll = { editorView?.selectAllText() },
+        )
+        DictationOverlay(
+            controller = controller,
+            visible = !state.settingsOpen && !state.overlayOpen && (!preview || controller.dictation.active),
+            imeVisible = imeVisible,
+            navbarLift = if (navbarEnabled) NavbarHeight * chromeProgress.value else 0.dp,
+            keyboardButtonVisible = !preview && keyboardPrompt && !imeVisible,
+        )
     }
 }
 
@@ -1658,7 +1788,7 @@ private fun TabsDropdown(
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 12.dp, top = NoteActionTop)
+                    .padding(start = 6.dp, top = NoteActionTop)
                     .size(44.dp),
             ) {
                 onDismiss()
@@ -1671,7 +1801,7 @@ private fun TabsDropdown(
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 12.dp, top = NoteActionTop + NoteActionStep)
+                        .padding(start = 6.dp, top = NoteActionTop + NoteActionStep)
                         .size(44.dp),
                 ) {
                     onDismiss()
@@ -2048,6 +2178,30 @@ private fun NoteActionsMenu(
     }
 }
 
+@Composable
+private fun NoteToggleMenuItem(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        trailingIcon = if (checked) {
+            {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "Enabled",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        } else {
+            null
+        },
+        onClick = onClick,
+    )
+}
+
 /** Menu rows shared by the toolbar menu and the bottom-nav menu. */
 @Composable
 private fun NoteActionItems(
@@ -2058,6 +2212,7 @@ private fun NoteActionItems(
     controller: VibecodiumController,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     DropdownMenuItem(
         text = { Text(if (editorMode == EditorMode.Source) "Reading view" else "Edit view") },
         onClick = {
@@ -2076,6 +2231,13 @@ private fun NoteActionItems(
         onClick = { onDismiss(); controller.saveActiveNow() },
     )
     DropdownMenuItem(
+        text = { Text("Share note") },
+        onClick = {
+            onDismiss()
+            shareNote(context, tab)
+        },
+    )
+    DropdownMenuItem(
         text = { Text("Rename note") },
         onClick = { onDismiss(); controller.beginRename() },
     )
@@ -2083,6 +2245,22 @@ private fun NoteActionItems(
         text = { Text(if (bookmarked) "Remove bookmark" else "Toggle bookmark") },
         onClick = { onDismiss(); controller.toggleBookmarkActive() },
     )
+    val showMicrophone = controller.state.settings.dictationShowButton
+    val showNavbar = controller.state.settings.navbarEnabled
+    NoteToggleMenuItem(
+        label = "Show microphone",
+        checked = showMicrophone,
+    ) {
+        onDismiss()
+        controller.setDictationShowButton(!showMicrophone)
+    }
+    NoteToggleMenuItem(
+        label = "Show bottom navbar",
+        checked = showNavbar,
+    ) {
+        onDismiss()
+        controller.setNavbarEnabled(!showNavbar)
+    }
     if (tab.language == null) {
         DropdownMenuItem(
             text = { Text("Outline") },
@@ -2119,6 +2297,60 @@ private fun NoteActionItems(
     )
 }
 
+private fun shareNote(context: Context, tab: Tab) {
+    val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+    val rawName = tab.title.substringAfterLast('/').ifBlank { "note" }
+    val base = rawName.replace(Regex("[\\/:*?\"<>|]"), "_").trim().ifBlank { "note" }
+    val fileName = if (base.endsWith(".md", ignoreCase = true)) base else "$base.md"
+    val file = File(dir, fileName)
+    file.writeText(tab.text)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/markdown"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, tab.title)
+        putExtra(Intent.EXTRA_TITLE, fileName)
+        clipData = ClipData.newUri(context.contentResolver, fileName, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooser = Intent.createChooser(intent, "Share note")
+    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (context !is Activity) {
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(chooser)
+}
+
+/** Compose scrollbar drawn above the edge fades, like a separate layer. */
+@Composable
+private fun EditorScrollbar(
+    state: MutableState<Pair<Float, Float>>,
+    imeBottomPx: Float,
+) {
+    Canvas(Modifier.fillMaxSize()) {
+        val (scroll, max) = state.value
+        if (max <= 0.5f) return@Canvas
+        val barWidth = 3.dp.toPx()
+        val right = size.width - 2.dp.toPx()
+        val left = right - barWidth
+        val trackTop = 6.dp.toPx()
+        val trackBottom = imeBottomPx + 6.dp.toPx()
+        val trackH = (size.height - trackTop - trackBottom).coerceAtLeast(1f)
+        val visibleH = (size.height - imeBottomPx).coerceAtLeast(1f)
+        val ratio = (visibleH / (max + visibleH)).coerceIn(0f, 1f)
+        val minThumb = 28.dp.toPx()
+        val thumbH = (trackH * ratio).coerceIn(minThumb, trackH)
+        val progress = (scroll / max).coerceIn(0f, 1f)
+        val thumbTop = trackTop + (trackH - thumbH) * progress
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.333f),
+            topLeft = Offset(left, thumbTop),
+            size = Size(barWidth, thumbH),
+            cornerRadius = CornerRadius(barWidth / 2f),
+        )
+    }
+}
+
 // --------------------------------------------------------------------- source
 
 @Composable
@@ -2137,6 +2369,7 @@ private fun SourceEditor(
     onScroll: (Float, Float, Boolean) -> Unit,
     onViewReady: (NativeEditorView) -> Unit,
     onCaretPlaced: () -> Unit,
+    onSelectionToolbarChange: (SelectionToolbarState?) -> Unit,
     highlightCurrentLine: Boolean,
     highlightWrappedLineInGutter: Boolean,
 ) {
@@ -2154,12 +2387,17 @@ private fun SourceEditor(
                 view.setOnHistoryChanged { canUndo, canRedo ->
                     controller.setEditorHistoryState(canUndo, canRedo)
                 }
+                view.setOnSelectionToolbarChange(onSelectionToolbarChange)
                 onViewReady(view)
             }
         },
         modifier = Modifier.fillMaxSize(),
-        onRelease = { controller.attachEditorView(null) },
+        onRelease = { view ->
+            view.setOnSelectionToolbarChange(null)
+            controller.attachEditorView(null)
+        },
         update = { view ->
+            view.setOnSelectionToolbarChange(onSelectionToolbarChange)
             view.setTopInset(topInsetPx)
             view.setBottomInset(bottomInsetPx)
             view.setOnScrollChanged(onScroll)
@@ -2281,8 +2519,8 @@ private fun MarkdownLineView(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val codeColors = LocalCodeColors.current
-    val annotated = annotatedFromSpans(line.content, line.spans, accent, codeColors)
+    val palette = LocalVibecodiumPalette.current
+    val annotated = annotatedFromSpans(line.content, line.spans, accent, palette)
     when (line.kind) {
         "heading" -> Text(
             annotated,
@@ -2362,16 +2600,25 @@ private fun annotatedFromSpans(
     content: String,
     spans: List<MarkdownSpan>,
     accent: Color,
-    codeColors: CodeColors,
+    palette: ThemePalette,
 ): AnnotatedString {
     if (spans.isEmpty()) return AnnotatedString(content)
+    // Rust span offsets count Unicode scalars, Kotlin strings index UTF-16
+    // units. `offsetByCodePoints` keeps emoji and other astral chars aligned.
+    val codePoints = content.codePointCount(0, content.length)
+    fun utf16(offset: Int): Int =
+        content.offsetByCodePoints(0, offset.coerceIn(0, codePoints))
     return buildAnnotatedString {
         var offset = 0
         for (span in spans) {
-            if (span.kind == "marker") continue
-            val start = span.start.coerceIn(0, content.length)
-            val end = span.end.coerceIn(start, content.length)
+            val start = utf16(span.start)
+            val end = utf16(span.end).coerceAtLeast(start)
             val text = content.substring(start, end)
+            // The desktop chip keeps the backtick delimiter cells as padding;
+            // they paint no ink but carry the chip background. Every other
+            // marker collapses.
+            val codeDelim = span.kind == "marker" && text.isNotEmpty() && text.all { it == '`' }
+            if (span.kind == "marker" && !codeDelim) continue
             val styleStart = offset
             append(text)
             offset += text.length
@@ -2380,9 +2627,12 @@ private fun annotatedFromSpans(
                 "italic" -> SpanStyle(fontStyle = FontStyle.Italic)
                 "bold_italic" -> SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
                 "inline_code" -> SpanStyle(
-                    fontFamily = FontFamily.Monospace,
-                    background = codeColors.background,
-                    color = codeColors.normal,
+                    background = palette.inlineCodeChip,
+                    color = palette.text,
+                )
+                "marker" -> SpanStyle(
+                    background = palette.inlineCodeChip,
+                    color = Color.Transparent,
                 )
                 "strikethrough" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
                 "link" -> SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
@@ -2963,51 +3213,104 @@ private fun LeftDrawer(
         color = palette.surfaceAlt,
         tonalElevation = 0.dp,
     ) {
-        Column(Modifier.fillMaxSize().padding(bottom = contentBottom)) {
-            // The bar is toolbar height, but the tiles stay inset from its
-            // edges so their rounded highlight never touches the dividers.
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(DrawerTopBarHeight)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for (mode in DrawerMode.entries) {
-                    val active = state.drawerMode == mode
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (active) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                } else {
-                                    Color.Transparent
-                                },
-                            )
-                            .clickable {
-                                focusManager.clearFocus()
-                                controller.setDrawerMode(mode)
-                            },
-                        contentAlignment = Alignment.Center,
+        Box(Modifier.fillMaxSize().padding(bottom = contentBottom)) {
+            Row(Modifier.fillMaxSize()) {
+                // Vertical action rail: note creation stays in reach in every
+                // section and is independent of the selected panel.
+                Column(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(DrawerRailWidth)
+                        .padding(bottom = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    // Same spot as the editor's explorer toggle: opening the
+                    // drawer swaps that button for this one.
+                    CompactToolbarButton(
+                        SidebarCloseIcon,
+                        "Close explorer",
+                        modifier = Modifier.size(DrawerRailTile),
                     ) {
-                        Icon(
-                            drawerModeIcon(mode),
-                            contentDescription = drawerModeLabel(mode),
-                            modifier = Modifier.size(26.dp),
-                            tint = if (active) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
+                        focusManager.clearFocus()
+                        controller.closeOverlays()
+                    }
+                    CompactToolbarButton(
+                        NewNoteIcon,
+                        "New note",
+                        modifier = Modifier.size(DrawerRailTile),
+                    ) { controller.newNote() }
+                    if (state.settings.dailyNotes.enabled) {
+                        CompactToolbarButton(
+                            CalendarIcon,
+                            "Daily note",
+                            modifier = Modifier.size(DrawerRailTile),
+                        ) { controller.openDailyNote() }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    CompactToolbarButton(
+                        if (palette.dark) SunIcon else MoonIcon,
+                        if (palette.dark) {
+                            "Switch to light theme"
+                        } else {
+                            "Switch to dark theme"
+                        },
+                        modifier = Modifier.size(DrawerRailTile),
+                    ) { controller.toggleThemeMode() }
+                    CompactToolbarButton(
+                        Icons.Default.Settings,
+                        "Settings",
+                        modifier = Modifier.size(DrawerRailTile),
+                    ) {
+                        focusManager.clearFocus()
+                        controller.openSettings()
                     }
                 }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+                VerticalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    // Sections: the drawer's browsing surfaces across the top.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(DrawerTopBarHeight)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                    for (mode in DrawerMode.entries) {
+                        val active = state.drawerMode == mode
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (active) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    controller.setDrawerMode(mode)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                drawerModeIcon(mode),
+                                contentDescription = drawerModeLabel(mode),
+                                modifier = Modifier.size(26.dp),
+                                tint = if (active) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                 // Keep the native tree composed while another section is open.
                 // Recreating its SurfaceView on every tab switch tore the
                 // surface down and flashed the editor through the drawer.
@@ -3044,48 +3347,59 @@ private fun LeftDrawer(
                     }
                 }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 58.dp)
-                    .padding(start = 16.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { controller.openVaultChooser() }
-                            .padding(vertical = 6.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { controller.openVaultChooser() }
+                                .padding(vertical = 6.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    state.vaultName ?: "Vault",
+                                    fontSize = 15.sp,
+                                    lineHeight = 20.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Choose vault",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Text(
-                                state.vaultName ?: "Vault",
-                                fontSize = 15.sp,
-                                lineHeight = 20.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                syncSubtitle(state),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Icon(
-                                Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Choose vault",
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
-                        Text(
-                            syncSubtitle(state),
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
+                    DrawerSyncButton(state, controller)
                 }
-                DrawerSyncButton(state, controller)
             }
+            }
+            // The divider under the top bar spans the whole sidebar, rail
+            // included.
+            HorizontalDivider(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopStart)
+                    .offset(y = DrawerTopBarHeight),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+            )
         }
     }
 }
@@ -3581,31 +3895,19 @@ private fun ExplorerToolbar(state: UiState, controller: VibecodiumController) {
             .fillMaxWidth()
             .height(48.dp)
             .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CompactToolbarButton(
-            NewNoteIcon,
-            "New note",
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-        ) { controller.newNote() }
-        if (state.settings.dailyNotes.enabled) {
-            CompactToolbarButton(
-                CalendarIcon,
-                "Daily note",
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            ) { controller.openDailyNote() }
-        }
-        CompactToolbarButton(
             NewFolderIcon,
             "New folder",
-            modifier = Modifier.weight(1f).fillMaxHeight(),
+            modifier = Modifier.width(44.dp).fillMaxHeight(),
         ) { controller.beginNewFolder() }
         CompactToolbarButton(
             CollapseAllIcon,
             if (allCollapsed) "Expand all folders" else "Collapse all folders",
             enabled = state.folders.isNotEmpty(),
-            modifier = Modifier.weight(1f).fillMaxHeight(),
+            modifier = Modifier.width(44.dp).fillMaxHeight(),
         ) { controller.toggleAllFolders() }
     }
 }
@@ -4567,6 +4869,7 @@ private fun RenameDialog(state: UiState, controller: VibecodiumController) {
 private enum class SettingsSection(val title: String, val icon: ImageVector) {
     Appearance("Appearance", Icons.Default.Settings),
     Editor("Editor", Icons.Default.Edit),
+    Dictation("Dictation", MicIcon),
     Files("Files & links", Icons.Default.List),
     DailyNotes("Daily notes", Icons.Default.DateRange),
     Sync("Sync", Icons.Default.Refresh),
@@ -5264,6 +5567,8 @@ private fun SettingsSectionContent(
                 }
             }
 
+            SettingsSection.Dictation -> DictationSettingsGroup(state, controller)
+
             SettingsSection.Files -> {
                 SettingsGroup("Vault") {
                     SettingsInfoRow("Name", state.vaultName ?: "—")
@@ -5389,7 +5694,7 @@ private fun SettingsSectionContent(
 }
 
 @Composable
-private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Text(
             title,
@@ -5452,7 +5757,7 @@ private fun SettingsNavRow(
 }
 
 @Composable
-private fun SettingsSwitchRow(
+internal fun SettingsSwitchRow(
     title: String,
     description: String,
     checked: Boolean,
@@ -5782,13 +6087,17 @@ private fun headingColor(rgb: Int): Color = Color(0xFF000000.toInt() or rgb)
 
 private val EDITOR_FONT_FACE_OPTIONS = listOf(
     "System" to EditorFontFace.System,
+    "Source Sans 3" to EditorFontFace.SourceSans3,
+    "Roboto" to EditorFontFace.Roboto,
     "Monospace" to EditorFontFace.Mono,
     "Serif" to EditorFontFace.Serif,
 )
 
 private fun EditorFontFace.previewFamily(): FontFamily = when (this) {
     EditorFontFace.System -> FontFamily.Default
-    EditorFontFace.Mono -> FontFamily.Monospace
+    EditorFontFace.SourceSans3 -> FontFamily(Font(R.font.source_sans_3_regular))
+    EditorFontFace.Roboto -> FontFamily(Font(R.font.roboto_regular))
+    EditorFontFace.Mono -> FontFamily(Font(R.font.roboto_mono_regular))
     EditorFontFace.Serif -> FontFamily.Serif
 }
 
@@ -5824,7 +6133,7 @@ private fun EditorFontSample(face: EditorFontFace, showDivider: Boolean = false)
 }
 
 @Composable
-private fun <T> SettingsChoiceRow(
+internal fun <T> SettingsChoiceRow(
     title: String,
     description: String,
     value: T,
@@ -6121,7 +6430,7 @@ private fun SettingsActionRow(
 }
 
 @Composable
-private fun SettingsInfoRow(
+internal fun SettingsInfoRow(
     title: String,
     value: String,
     detail: String = "",

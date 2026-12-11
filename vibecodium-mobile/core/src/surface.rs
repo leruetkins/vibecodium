@@ -153,7 +153,7 @@ impl Default for SurfacePalette {
             link: 0x8a5cf5,
             tag: 0x8a5cf5,
             inline_code: 0x53dfdd,
-            inline_code_background: 0x111111,
+            inline_code_background: 0x3c3c3c,
             highlight: 0x2a2140,
             tree_background: 0x282828,
             tree_text: 0xdadada,
@@ -221,6 +221,34 @@ fn blend(dst: u32, rgb: u32, alpha: u8) -> u32 {
     r | (g << 8) | (b << 16) | (0xff << 24)
 }
 
+/// Blends one glyph sample at a fractional x, splitting its coverage between
+/// the two neighbouring pixels. This anti-aliases the synthetic italic shear.
+fn blend_glyph_pixel(pixels: &mut [u32], width: usize, y: usize, x: f32, rgb: u32, alpha: u8) {
+    if alpha == 0 {
+        return;
+    }
+    let base = x.floor();
+    let frac = x - base;
+    let xi = base as i32;
+    if xi >= 0 && (xi as usize) < width {
+        let a = (f32::from(alpha) * (1.0 - frac)).round() as u8;
+        if a > 0 {
+            let index = y * width + xi as usize;
+            pixels[index] = blend(pixels[index], rgb, a);
+        }
+    }
+    if frac > 0.001 {
+        let xj = xi + 1;
+        if xj >= 0 && (xj as usize) < width {
+            let a = (f32::from(alpha) * frac).round() as u8;
+            if a > 0 {
+                let index = y * width + xj as usize;
+                pixels[index] = blend(pixels[index], rgb, a);
+            }
+        }
+    }
+}
+
 fn fill(pixels: &mut [u32], width: usize, height: usize, rgb: u32) {
     let color = logical(rgb);
     let count = (width * height).min(pixels.len());
@@ -243,7 +271,6 @@ fn rect(pixels: &mut [u32], width: usize, height: usize, x: f32, y: f32, w: f32,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn line(
     pixels: &mut [u32],
@@ -277,8 +304,62 @@ fn line(
     }
 }
 
+/// Anti-aliased thick segment with round caps.
+///
+/// The task check is a diagonal stroke; stamping square blocks along the
+/// segment left visible stair steps. Coverage comes from the distance to the
+/// segment instead, so the check blends like a glyph.
+#[allow(clippy::too_many_arguments)]
+fn line_aa(
+    pixels: &mut [u32],
+    width: usize,
+    height: usize,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    thickness: f32,
+    rgb: u32,
+) {
+    let radius = (thickness * 0.5).max(0.5);
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let length_sq = dx * dx + dy * dy;
+    let min_x = ((x0.min(x1) - radius - 1.0).floor().max(0.0)) as usize;
+    let max_x = ((x0.max(x1) + radius + 1.0).ceil().min(width as f32)).max(0.0) as usize;
+    let min_y = ((y0.min(y1) - radius - 1.0).floor().max(0.0)) as usize;
+    let max_y = ((y0.max(y1) + radius + 1.0).ceil().min(height as f32)).max(0.0) as usize;
+    if min_x >= max_x || min_y >= max_y {
+        return;
+    }
+    for py in min_y..max_y {
+        let cy = py as f32 + 0.5;
+        let row = py * width;
+        for px in min_x..max_x {
+            let cx = px as f32 + 0.5;
+            let t = if length_sq > 0.0 {
+                (((cx - x0) * dx + (cy - y0) * dy) / length_sq).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let ex = cx - (x0 + dx * t);
+            let ey = cy - (y0 + dy * t);
+            let distance = (ex * ex + ey * ey).sqrt();
+            let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
+            if coverage > 0.001 {
+                let alpha = (coverage * 255.0).round() as u8;
+                let index = row + px;
+                pixels[index] = blend(pixels[index], rgb, alpha);
+            }
+        }
+    }
+}
+
 // Lucide path data mirrored from the desktop client (`src/icons.rs`) and
 // Obsidian 1.15.0's icon registry (`assets/public/app.js`).
+/// Synthetic italic shear: horizontal pixels per vertical pixel.
+const ITALIC_LEAN: f32 = 0.20;
+
 const CHEVRON_RIGHT_SVG: &str = "M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z";
 const CHEVRON_DOWN_SVG: &str = "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
 const FOLDER_SVG: &str = "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z M2 10h20";
@@ -914,7 +995,7 @@ fn line_x_offsets(
     chars: &[char],
     hidden: &[bool],
     px: f32,
-    face_at: impl Fn(usize) -> Face,
+    style_at: impl Fn(usize) -> (Face, bool, bool),
 ) {
     out.clear();
     out.reserve(chars.len() + 1);
@@ -926,7 +1007,8 @@ fn line_x_offsets(
             i += 1;
             continue;
         }
-        let (advance, len) = painter.advance_at(chars, i, px, face_at(i));
+        let (face, bold, italic) = style_at(i);
+        let (advance, len) = painter.advance_at(chars, i, px, face, bold, italic);
         x += advance;
         for _ in 1..len {
             i += 1;
@@ -1017,6 +1099,8 @@ enum Face {
     Ui = 0,
     Mono = 1,
     Serif = 2,
+    SourceSans3 = 3,
+    Roboto = 4,
 }
 
 impl Face {
@@ -1027,8 +1111,25 @@ impl Face {
 
 struct FontSet {
     ui: Option<Font>,
+    ui_bold: Option<Font>,
+    ui_italic: Option<Font>,
+    ui_bold_italic: Option<Font>,
+    source_sans3: Option<Font>,
+    source_sans3_bold: Option<Font>,
+    source_sans3_italic: Option<Font>,
+    source_sans3_bold_italic: Option<Font>,
+    roboto: Option<Font>,
+    roboto_bold: Option<Font>,
+    roboto_italic: Option<Font>,
+    roboto_bold_italic: Option<Font>,
     mono: Option<Font>,
+    mono_bold: Option<Font>,
+    mono_italic: Option<Font>,
+    mono_bold_italic: Option<Font>,
     serif: Option<Font>,
+    serif_bold: Option<Font>,
+    serif_italic: Option<Font>,
+    serif_bold_italic: Option<Font>,
     symbols: Option<Font>,
     symbols2: Option<Font>,
     cjk: Option<Font>,
@@ -1038,11 +1139,11 @@ static SYSTEM_FONTS: OnceLock<Arc<FontSet>> = OnceLock::new();
 
 struct Painter {
     fonts: Arc<FontSet>,
-    glyphs: HashMap<(u8, char, u32), (fontdue::Metrics, Vec<u8>)>,
+    glyphs: HashMap<(u8, char, u32, bool, bool), (fontdue::Metrics, Vec<u8>)>,
     icons: HashMap<(usize, u32, u32), IconRaster>,
     emojis: HashMap<(String, u32), EmojiRaster>,
     metrics_cache: HashMap<(u32, u8), (f32, f32, f32)>,
-    char_advances: HashMap<(u8, char, u32), f32>,
+    char_advances: HashMap<(u8, char, u32, bool, bool), f32>,
 }
 
 fn load_font(paths: &[&str]) -> Option<Font> {
@@ -1059,6 +1160,13 @@ fn load_font(paths: &[&str]) -> Option<Font> {
     None
 }
 
+/// Fonts compiled into the core, so a face missing from the device still has
+/// a complete character set. The system Source Sans Pro italics are
+/// Latin-only on MIUI, which left Cyrillic italic to the synthetic shear.
+fn load_bundled_font(bytes: &'static [u8]) -> Option<Font> {
+    Font::from_bytes(bytes.to_vec(), fontdue::FontSettings::default()).ok()
+}
+
 /// System fonts are immutable and expensive to read/parse; every surface
 /// shares one copy instead of re-reading the TTFs on each Painter creation.
 fn system_fonts() -> Arc<FontSet> {
@@ -1066,19 +1174,108 @@ fn system_fonts() -> Arc<FontSet> {
         .get_or_init(|| {
             Arc::new(FontSet {
                 ui: load_font(&[
+                    "/system/fonts/SourceSansPro-Regular.ttf",
                     "/system/fonts/Roboto-Regular.ttf",
                     "/system/fonts/RobotoStatic-Regular.ttf",
                     "/system/fonts/NotoSans-Regular.ttf",
                 ]),
-                mono: load_font(&[
-                    "/system/fonts/RobotoMono-Regular.ttf",
-                    "/system/fonts/DroidSansMono.ttf",
-                    "/system/fonts/NotoSansMono-Regular.ttf",
+                ui_bold: load_font(&[
+                    "/system/fonts/SourceSansPro-Bold.ttf",
+                    "/system/fonts/Roboto-Bold.ttf",
+                    "/system/fonts/NotoSans-Bold.ttf",
+                    "/system/fonts/DroidSans-Bold.ttf",
                 ]),
+                ui_italic: load_bundled_font(include_bytes!("../assets/fonts/SourceSans3-It.ttf"))
+                    .or_else(|| {
+                        load_font(&[
+                            "/system/fonts/SourceSansPro-Italic.ttf",
+                            "/system/fonts/Roboto-Italic.ttf",
+                            "/system/fonts/NotoSans-Italic.ttf",
+                        ])
+                    }),
+                ui_bold_italic: load_bundled_font(include_bytes!(
+                    "../assets/fonts/SourceSans3-BoldIt.ttf"
+                ))
+                .or_else(|| {
+                    load_font(&[
+                        "/system/fonts/SourceSansPro-BoldItalic.ttf",
+                        "/system/fonts/Roboto-BoldItalic.ttf",
+                        "/system/fonts/NotoSans-BoldItalic.ttf",
+                    ])
+                }),
+                source_sans3: load_bundled_font(include_bytes!(
+                    "../assets/fonts/SourceSans3-Regular.ttf"
+                )),
+                source_sans3_bold: load_bundled_font(include_bytes!(
+                    "../assets/fonts/SourceSans3-Bold.ttf"
+                )),
+                source_sans3_italic: load_bundled_font(include_bytes!(
+                    "../assets/fonts/SourceSans3-It.ttf"
+                )),
+                source_sans3_bold_italic: load_bundled_font(include_bytes!(
+                    "../assets/fonts/SourceSans3-BoldIt.ttf"
+                )),
+                roboto: load_bundled_font(include_bytes!("../assets/fonts/Roboto-Regular.ttf")),
+                roboto_bold: load_bundled_font(include_bytes!("../assets/fonts/Roboto-Bold.ttf")),
+                roboto_italic: load_bundled_font(include_bytes!(
+                    "../assets/fonts/Roboto-Italic.ttf"
+                )),
+                roboto_bold_italic: load_bundled_font(include_bytes!(
+                    "../assets/fonts/Roboto-BoldItalic.ttf"
+                )),
+                mono: load_bundled_font(include_bytes!(
+                    "../assets/fonts/RobotoMono-Regular.ttf"
+                ))
+                .or_else(|| {
+                    load_font(&[
+                        "/system/fonts/RobotoMono-Regular.ttf",
+                        "/system/fonts/DroidSansMono.ttf",
+                        "/system/fonts/NotoSansMono-Regular.ttf",
+                    ])
+                }),
+                mono_bold: load_bundled_font(include_bytes!(
+                    "../assets/fonts/RobotoMono-Bold.ttf"
+                ))
+                .or_else(|| {
+                    load_font(&[
+                        "/system/fonts/RobotoMono-Bold.ttf",
+                        "/system/fonts/NotoSansMono-Bold.ttf",
+                    ])
+                }),
+                mono_italic: load_bundled_font(include_bytes!(
+                    "../assets/fonts/RobotoMono-Italic.ttf"
+                ))
+                .or_else(|| {
+                    load_font(&[
+                        "/system/fonts/RobotoMono-Italic.ttf",
+                        "/system/fonts/NotoSansMono-Italic.ttf",
+                    ])
+                }),
+                mono_bold_italic: load_bundled_font(include_bytes!(
+                    "../assets/fonts/RobotoMono-BoldItalic.ttf"
+                ))
+                .or_else(|| {
+                    load_font(&[
+                        "/system/fonts/RobotoMono-BoldItalic.ttf",
+                        "/system/fonts/NotoSansMono-BoldItalic.ttf",
+                    ])
+                }),
                 serif: load_font(&[
                     "/system/fonts/NotoSerif-Regular.ttf",
                     "/system/fonts/NotoSerifStatic-Regular.ttf",
                     "/system/fonts/DroidSerif-Regular.ttf",
+                ]),
+                serif_bold: load_font(&[
+                    "/system/fonts/NotoSerif-Bold.ttf",
+                    "/system/fonts/NotoSerifStatic-Bold.ttf",
+                ]),
+                serif_italic: load_font(&[
+                    "/system/fonts/NotoSerif-Italic.ttf",
+                    "/system/fonts/NotoSerifStatic-Italic.ttf",
+                ]),
+                serif_bold_italic: load_font(&[
+                    "/system/fonts/NotoSerif-BoldItalic.ttf",
+                    "/system/fonts/NotoSerifStatic-BoldItalic.ttf",
                 ]),
                 symbols: load_font(&[
                     "/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf",
@@ -1227,6 +1424,18 @@ impl Painter {
                 .or(self.fonts.ui.as_ref())
                 .or(self.fonts.mono.as_ref()),
             Face::Ui => self.fonts.ui.as_ref().or(self.fonts.mono.as_ref()),
+            Face::SourceSans3 => self
+                .fonts
+                .source_sans3
+                .as_ref()
+                .or(self.fonts.ui.as_ref())
+                .or(self.fonts.mono.as_ref()),
+            Face::Roboto => self
+                .fonts
+                .roboto
+                .as_ref()
+                .or(self.fonts.ui.as_ref())
+                .or(self.fonts.mono.as_ref()),
         }
     }
 
@@ -1240,6 +1449,18 @@ impl Painter {
                 .or(self.fonts.ui.as_ref())
                 .or(self.fonts.mono.as_ref()),
             Face::Ui => self.fonts.ui.as_ref().or(self.fonts.mono.as_ref()),
+            Face::SourceSans3 => self
+                .fonts
+                .source_sans3
+                .as_ref()
+                .or(self.fonts.ui.as_ref())
+                .or(self.fonts.mono.as_ref()),
+            Face::Roboto => self
+                .fonts
+                .roboto
+                .as_ref()
+                .or(self.fonts.ui.as_ref())
+                .or(self.fonts.mono.as_ref()),
         };
         if let Some(font) = primary {
             if font.lookup_glyph_index(character) != 0 {
@@ -1264,6 +1485,85 @@ impl Painter {
             }
         }
         primary
+    }
+
+    /// The requested bold/italic face for a family, if that font file exists.
+    fn styled_font(&self, face: Face, bold: bool, italic: bool) -> Option<&Font> {
+        let fonts = &self.fonts;
+        match face {
+            Face::Ui => match (bold, italic) {
+                (true, true) => fonts.ui_bold_italic.as_ref(),
+                (true, false) => fonts.ui_bold.as_ref(),
+                (false, true) => fonts.ui_italic.as_ref(),
+                _ => None,
+            },
+            Face::Mono => match (bold, italic) {
+                (true, true) => fonts.mono_bold_italic.as_ref(),
+                (true, false) => fonts.mono_bold.as_ref(),
+                (false, true) => fonts.mono_italic.as_ref(),
+                _ => None,
+            },
+            Face::SourceSans3 => match (bold, italic) {
+                (true, true) => fonts.source_sans3_bold_italic.as_ref(),
+                (true, false) => fonts.source_sans3_bold.as_ref(),
+                (false, true) => fonts.source_sans3_italic.as_ref(),
+                _ => None,
+            },
+            Face::Roboto => match (bold, italic) {
+                (true, true) => fonts.roboto_bold_italic.as_ref(),
+                (true, false) => fonts.roboto_bold.as_ref(),
+                (false, true) => fonts.roboto_italic.as_ref(),
+                _ => None,
+            },
+            Face::Serif => match (bold, italic) {
+                (true, true) => fonts.serif_bold_italic.as_ref(),
+                (true, false) => fonts.serif_bold.as_ref(),
+                (false, true) => fonts.serif_italic.as_ref(),
+                _ => None,
+            },
+        }
+    }
+
+    /// Font for one character, with flags telling which style parts were found
+    /// as real faces. Missing style parts fall back to synthetic drawing.
+    fn font_for_char_styled(
+        &self,
+        character: char,
+        face: Face,
+        bold: bool,
+        italic: bool,
+    ) -> (Option<&Font>, bool, bool) {
+        let has = |font: &Font| font.lookup_glyph_index(character) != 0;
+        if bold && italic {
+            if let Some(font) = self.styled_font(face, true, true) {
+                if has(font) {
+                    return (Some(font), true, true);
+                }
+            }
+            if let Some(font) = self.styled_font(face, true, false) {
+                if has(font) {
+                    return (Some(font), true, false);
+                }
+            }
+            if let Some(font) = self.styled_font(face, false, true) {
+                if has(font) {
+                    return (Some(font), false, true);
+                }
+            }
+        } else if bold {
+            if let Some(font) = self.styled_font(face, true, false) {
+                if has(font) {
+                    return (Some(font), true, false);
+                }
+            }
+        } else if italic {
+            if let Some(font) = self.styled_font(face, false, true) {
+                if has(font) {
+                    return (Some(font), false, true);
+                }
+            }
+        }
+        (self.font_for_char(character, face), false, false)
     }
 
     fn font_metrics(&mut self, px: f32, face: Face) -> (f32, f32, f32) {
@@ -1298,7 +1598,14 @@ impl Painter {
 
     /// Advance of one non-grapheme character. It mirrors exactly what `draw`
     /// moves the cursor by, so layout and glyphs cannot drift apart.
-    fn advance_of_char(&mut self, character: char, px: f32, face: Face) -> f32 {
+    fn advance_of_char(
+        &mut self,
+        character: char,
+        px: f32,
+        face: Face,
+        bold: bool,
+        italic: bool,
+    ) -> f32 {
         if character == '\r' || character == '\u{fe0f}' || character == '\u{fe0e}' {
             return 0.0;
         }
@@ -1307,12 +1614,13 @@ impl Painter {
             return if is_cjk(character) { 2.0 * cell } else { cell };
         }
         let character = if character == '\t' { ' ' } else { character };
-        let key = (face as u8, character, px.round() as u32);
+        let key = (face as u8, character, px.round() as u32, bold, italic);
         if let Some(&cached) = self.char_advances.get(&key) {
             return cached;
         }
         let advance = self
-            .font_for_char(character, face)
+            .font_for_char_styled(character, face, bold, italic)
+            .0
             .map(|font| font.metrics(character, px).advance_width)
             .unwrap_or(px * 0.6);
         self.char_advances.insert(key, advance);
@@ -1321,7 +1629,15 @@ impl Painter {
 
     /// Advance and char length of the grapheme starting at `index`. Emoji
     /// clusters are measured as one unit, matching `draw`.
-    fn advance_at(&mut self, chars: &[char], index: usize, px: f32, face: Face) -> (f32, usize) {
+    fn advance_at(
+        &mut self,
+        chars: &[char],
+        index: usize,
+        px: f32,
+        face: Face,
+        bold: bool,
+        italic: bool,
+    ) -> (f32, usize) {
         let cluster_len = emoji_cluster_len(chars, index);
         if cluster_len > 0 {
             let advance = if face.is_mono() {
@@ -1331,7 +1647,7 @@ impl Painter {
             };
             return (advance, cluster_len);
         }
-        let advance = self.advance_of_char(chars[index], px, face);
+        let advance = self.advance_of_char(chars[index], px, face, bold, italic);
         (advance, 1)
     }
 
@@ -1372,6 +1688,23 @@ impl Painter {
         face: Face,
         italic: bool,
     ) {
+        self.draw_styled(pixels, width, height, x, y, text, px, rgb, face, italic, false);
+    }
+
+    fn draw_styled(
+        &mut self,
+        pixels: &mut [u32],
+        width: usize,
+        height: usize,
+        x: f32,
+        y: f32,
+        text: &str,
+        px: f32,
+        rgb: u32,
+        face: Face,
+        italic: bool,
+        bold: bool,
+    ) {
         let (cell_advance, ascent, _) = self.font_metrics(px, face);
         let baseline = y + ascent;
         let mut cursor = x;
@@ -1379,7 +1712,7 @@ impl Painter {
         let tab_advance = if face.is_mono() {
             cell_advance
         } else {
-            self.advance_of_char(' ', px, face)
+            self.advance_of_char(' ', px, face, bold, italic)
         };
 
         if text.is_ascii() {
@@ -1389,14 +1722,17 @@ impl Painter {
                     continue;
                 }
                 let character = byte as char;
-                let key = (face as u8, character, px_key);
+                let key = (face as u8, character, px_key, bold, italic);
                 if !self.glyphs.contains_key(&key) {
                     let raster = self
-                        .font_for_char(character, face)
+                        .font_for_char_styled(character, face, bold, italic)
+                        .0
                         .map(|font| font.rasterize(character, px))
                         .unwrap_or_else(|| (fontdue::Metrics::default(), Vec::new()));
                     self.glyphs.insert(key, raster);
                 }
+                let (_, bold_applied, italic_applied) =
+                    self.font_for_char_styled(character, face, bold, italic);
                 let Some((metrics, bitmap)) = self.glyphs.get(&key) else {
                     cursor += if character == '\t' {
                         tab_advance
@@ -1415,24 +1751,33 @@ impl Painter {
                         continue;
                     }
                     let py = py as usize;
-                    // Synthetic oblique: every glyph row is shifted by its
-                    // distance above the baseline, so no italic font is needed.
-                    let lean = if italic {
-                        ((baseline - (gy + row as i32) as f32) * 0.20).round().max(0.0) as i32
+                    let synthetic_bold = bold && !bold_applied;
+                    let synthetic_italic = italic && !italic_applied;
+                    let lean = if synthetic_italic {
+                        ((baseline - (gy + row as i32) as f32) * ITALIC_LEAN).max(0.0)
                     } else {
-                        0
+                        0.0
                     };
+                    let bold_offset = if synthetic_bold { (px * 0.027).max(1.0) } else { 0.0 };
                     for column in 0..metrics.width {
                         let alpha = bitmap[row * metrics.width + column];
                         if alpha == 0 {
                             continue;
                         }
-                        let px_x = gx + column as i32 + lean;
-                        if px_x < 0 || px_x >= width as i32 {
-                            continue;
+                        if synthetic_italic || synthetic_bold {
+                            let dst_x = gx as f32 + column as f32 + lean;
+                            blend_glyph_pixel(pixels, width, py, dst_x, rgb, alpha);
+                            if synthetic_bold {
+                                blend_glyph_pixel(pixels, width, py, dst_x + bold_offset, rgb, alpha);
+                            }
+                        } else {
+                            let px_x = gx + column as i32;
+                            if px_x < 0 || px_x >= width as i32 {
+                                continue;
+                            }
+                            let index = py * width + px_x as usize;
+                            pixels[index] = blend(pixels[index], rgb, alpha);
                         }
-                        let index = py * width + px_x as usize;
-                        pixels[index] = blend(pixels[index], rgb, alpha);
                     }
                 }
                 cursor += if character == '\t' {
@@ -1507,14 +1852,17 @@ impl Painter {
                     continue;
                 }
             }
-            let key = (face as u8, character, px.round() as u32);
+            let key = (face as u8, character, px.round() as u32, bold, italic);
             if !self.glyphs.contains_key(&key) {
                 let raster = self
-                    .font_for_char(character, face)
+                    .font_for_char_styled(character, face, bold, italic)
+                    .0
                     .map(|font| font.rasterize(character, px))
                     .unwrap_or_else(|| (fontdue::Metrics::default(), Vec::new()));
                 self.glyphs.insert(key, raster);
             }
+            let (_, bold_applied, italic_applied) =
+                self.font_for_char_styled(character, face, bold, italic);
             let Some((metrics, bitmap)) = self.glyphs.get(&key) else {
                 i += 1;
                 continue;
@@ -1540,22 +1888,33 @@ impl Painter {
                     continue;
                 }
                 let py = py as usize;
-                let lean = if italic {
-                    ((baseline - (gy + row as i32) as f32) * 0.20).round().max(0.0) as i32
+                let synthetic_bold = bold && !bold_applied;
+                let synthetic_italic = italic && !italic_applied;
+                let lean = if synthetic_italic {
+                    ((baseline - (gy + row as i32) as f32) * ITALIC_LEAN).max(0.0)
                 } else {
-                    0
+                    0.0
                 };
+                let bold_offset = if synthetic_bold { (px * 0.027).max(1.0) } else { 0.0 };
                 for column in 0..metrics.width {
                     let alpha = bitmap[row * metrics.width + column];
                     if alpha == 0 {
                         continue;
                     }
-                    let px_x = gx + column as i32 + lean;
-                    if px_x < 0 || px_x >= width as i32 {
-                        continue;
+                    if synthetic_italic || synthetic_bold {
+                        let dst_x = gx as f32 + column as f32 + lean;
+                        blend_glyph_pixel(pixels, width, py, dst_x, rgb, alpha);
+                        if synthetic_bold {
+                            blend_glyph_pixel(pixels, width, py, dst_x + bold_offset, rgb, alpha);
+                        }
+                    } else {
+                        let px_x = gx + column as i32;
+                        if px_x < 0 || px_x >= width as i32 {
+                            continue;
+                        }
+                        let index = py * width + px_x as usize;
+                        pixels[index] = blend(pixels[index], rgb, alpha);
                     }
-                    let index = py * width + px_x as usize;
-                    pixels[index] = blend(pixels[index], rgb, alpha);
                 }
             }
             cursor += if face.is_mono() {
@@ -1768,6 +2127,10 @@ struct EditorState {
     /// One entry per source line: the callout block that covers it, if any.
     /// Built with the model so a frame never re-derives it.
     callout_blocks: Vec<Option<crate::markdown::CalloutBlock>>,
+    /// One entry per source line: the vertical indent guides of a nested list
+    /// row, in cells from the row start. Built with the model so a frame never
+    /// re-derives the block step.
+    list_guides: Vec<Vec<f32>>,
     /// Tables the user switched to raw source with the header button. Every
     /// other table is a grid and edits its cells in place.
     raw_tables: HashSet<usize>,
@@ -1781,6 +2144,11 @@ struct EditorState {
     /// text; the range at `find_active` uses the accent colour.
     find_ranges: Vec<(usize, usize)>,
     find_active: Option<usize>,
+    /// Ephemeral streaming dictation draft shown underlined at `selection`
+    /// without altering `text`, `history`, or autosave.
+    dictation_preview: String,
+    /// Caret offset and draft text the current `wrap` exceptions were built for.
+    wrap_preview_key: (usize, String),
     history: History,
 }
 
@@ -2271,7 +2639,7 @@ fn cell_tap_offset(
     let mut advance_sum = 0.0f32;
     let mut visible_index = 0usize;
     for character in visible.chars() {
-        let advance = painter.advance_of_char(character, font, face);
+        let advance = painter.advance_of_char(character, font, face, false, false);
         if target_x < text_start + advance_sum + advance * 0.5 {
             break;
         }
@@ -2465,11 +2833,11 @@ fn paint_table_row(
         let mut shown = text;
         let mut text_width = painter.width(&shown, font, face);
         if text_width > inner && !shown.is_empty() {
-            let ellipsis = painter.advance_of_char('…', font, face);
+            let ellipsis = painter.advance_of_char('…', font, face, false, false);
             let mut fitted = String::new();
             let mut used = 0.0f32;
             for character in shown.chars() {
-                let advance = painter.advance_of_char(character, font, face);
+                let advance = painter.advance_of_char(character, font, face, false, false);
                 if used + advance > (inner - ellipsis).max(0.0) {
                     fitted.push('…');
                     break;
@@ -2807,6 +3175,19 @@ fn is_code_kind(kind: &str) -> bool {
     matches!(kind, "code" | "code_fence")
 }
 
+/// Guide columns of every nested list row, in cells from the row start.
+///
+/// The desktop renderer and its note preview use the same shared block parser;
+/// code rows are skipped so a fenced example cannot shape the nesting step of
+/// a neighbouring list.
+fn list_block_guide_map(model: &[crate::markdown::MarkdownLine]) -> Vec<Vec<f32>> {
+    crate::markdown::list_block_guide_columns(
+        model
+            .iter()
+            .map(|row| (!is_code_kind(&row.kind)).then_some(row.raw.as_str())),
+    )
+}
+
 /// First and last source line of the fenced block containing `line`, plus the
 /// block id the model assigns to every fence pair.
 fn code_block_bounds(
@@ -3028,6 +3409,85 @@ fn paint_table_source_button(
     );
 }
 
+/// Signed distance to a rounded rectangle (`<= 0` inside), in pixels.
+fn rounded_rect_distance(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let half_w = w * 0.5;
+    let half_h = h * 0.5;
+    let r = radius.min(half_w).min(half_h).max(0.0);
+    let qx = (px - (x + half_w)).abs() - (half_w - r);
+    let qy = (py - (y + half_h)).abs() - (half_h - r);
+    let outside = (qx.max(0.0) * qx.max(0.0) + qy.max(0.0) * qy.max(0.0)).sqrt();
+    outside + qx.max(qy).min(0.0) - r
+}
+
+/// Anti-aliased rounded rectangle for the task checkbox.
+///
+/// `rounded_box` samples only the left and right edges, so a small box at a
+/// fractional y gets hard, uneven top and bottom rows — visible as a second
+/// outline around a nested fill. This rasterises from the signed distance
+/// instead, which keeps the fill and the border ring uniform on all edges.
+#[allow(clippy::too_many_arguments)]
+fn paint_rounded_box_aa(
+    pixels: &mut [u32],
+    surface_width: usize,
+    surface_height: usize,
+    x: f32,
+    y: f32,
+    size: f32,
+    radius: f32,
+    fill: Option<u32>,
+    stroke: Option<(u32, f32)>,
+) {
+    let pad = 1.0;
+    let min_x = ((x - pad).floor().max(0.0)) as usize;
+    let max_x = ((x + size + pad).ceil().min(surface_width as f32)).max(0.0) as usize;
+    let min_y = ((y - pad).floor().max(0.0)) as usize;
+    let max_y = ((y + size + pad).ceil().min(surface_height as f32)).max(0.0) as usize;
+    if min_x >= max_x || min_y >= max_y {
+        return;
+    }
+    for py in min_y..max_y {
+        let cy = py as f32 + 0.5;
+        let row = py * surface_width;
+        for px in min_x..max_x {
+            let cx = px as f32 + 0.5;
+            let distance = rounded_rect_distance(cx, cy, x, y, size, size, radius);
+            if let Some(fill_rgb) = fill {
+                let cover = (0.5 - distance).clamp(0.0, 1.0);
+                if cover > 0.001 {
+                    let alpha = (cover * 255.0).round() as u8;
+                    let index = row + px;
+                    pixels[index] = blend(pixels[index], fill_rgb, alpha);
+                }
+            }
+            let Some((stroke_rgb, stroke_width)) = stroke else {
+                continue;
+            };
+            let stroke_width = stroke_width.max(0.0);
+            if size <= stroke_width * 2.0 {
+                continue;
+            }
+            let inner = rounded_rect_distance(
+                cx,
+                cy,
+                x + stroke_width,
+                y + stroke_width,
+                size - stroke_width * 2.0,
+                size - stroke_width * 2.0,
+                (radius - stroke_width).max(0.0),
+            );
+            let outer_cover = (0.5 - distance).clamp(0.0, 1.0);
+            let inner_cover = (0.5 - inner).clamp(0.0, 1.0);
+            let cover = (outer_cover - inner_cover).clamp(0.0, 1.0);
+            if cover > 0.001 {
+                let alpha = (cover * 255.0).round() as u8;
+                let index = row + px;
+                pixels[index] = blend(pixels[index], stroke_rgb, alpha);
+            }
+        }
+    }
+}
+
 /// Obsidian-style task checkbox: a rounded square with a thin border when
 /// open, filled with the accent and a contrasting check when done.
 #[allow(clippy::too_many_arguments)]
@@ -3045,74 +3505,187 @@ fn paint_task_checkbox(
 ) {
     let size = size.max(8.0 * density);
     let top = y + ((row_h - size) * 0.5).max(0.0);
-    let radius = (3.0 * density).min(size * 0.5);
+    let radius = (4.0 * density).min(size * 0.5);
     if checked {
-        rounded_box(
+        paint_rounded_box_aa(
             pixels,
             surface_width,
             surface_height,
             x,
             top,
             size,
-            size,
             radius,
-            palette.accent,
+            Some(palette.accent),
+            None,
         );
         let accent = palette.accent;
         let r = (accent >> 16) & 0xff;
         let g = (accent >> 8) & 0xff;
         let b = accent & 0xff;
         let check = if r + g + b > 0x1e0 { 0x000000 } else { 0xffffff };
-        let thickness = (2.0 * density).max(1.0);
-        let s = size;
-        line(
+        // The desktop draws `icons/check.svg` at 62% of the box. Its Lucide
+        // path is `M20 6 9 17l-5-5` in a 24×24 viewBox.
+        let icon = size * 0.62;
+        let scale = icon / 24.0;
+        let ox = x + (size - icon) * 0.5;
+        let oy = top + (size - icon) * 0.5;
+        // The desktop glyph stroke reads too thin on a phone; keep its shape
+        // and round caps but give the check more body.
+        let thickness = (icon * 3.4 / 24.0).max(1.4 * density);
+        line_aa(
             pixels,
             surface_width,
             surface_height,
-            x + 0.26 * s,
-            top + 0.52 * s,
-            x + 0.44 * s,
-            top + 0.70 * s,
+            ox + 20.0 * scale,
+            oy + 6.0 * scale,
+            ox + 9.0 * scale,
+            oy + 17.0 * scale,
             thickness,
             check,
         );
-        line(
+        line_aa(
             pixels,
             surface_width,
             surface_height,
-            x + 0.44 * s,
-            top + 0.70 * s,
-            x + 0.76 * s,
-            top + 0.30 * s,
+            ox + 9.0 * scale,
+            oy + 17.0 * scale,
+            ox + 4.0 * scale,
+            oy + 12.0 * scale,
             thickness,
             check,
         );
     } else {
-        let border = (1.5 * density).max(1.0);
-        rounded_box(
+        paint_rounded_box_aa(
             pixels,
             surface_width,
             surface_height,
             x,
             top,
             size,
-            size,
             radius,
-            palette.text_faint,
+            Some(palette.surface_alt),
+            Some((palette.border, (1.0 * density).max(1.0))),
         );
-        if size > border * 2.0 {
-            rounded_box(
-                pixels,
-                surface_width,
-                surface_height,
-                x + border,
-                top + border,
-                size - border * 2.0,
-                size - border * 2.0,
-                (radius - border * 0.5).max(1.0),
-                palette.surface_alt,
-            );
-        }
+    }
+}
+
+/// Gap between a painted task checkbox and its text, in dp.
+///
+/// The raw `- [ ] ` prefix reserves less room than a 1.15em box needs, so the
+/// renderer shifts the row text right by whatever this gap still lacks —
+/// exactly the way revealing an inline marker moves the text. That keeps the
+/// box at its full size and the gap identical on every font.
+const TASK_CHECKBOX_TEXT_GAP_DP: f32 = 8.0;
+
+/// Left edge and size of a task checkbox inside its own marker cells, plus the
+/// text shift needed to keep a real gap before the first glyph.
+///
+/// The desktop flex row centers the box in the checkbox cells. Centering
+/// matters with proportional fonts (Roboto): its space cells are narrower than
+/// the 1.15em box, so the centred box nearly touches the text. The returned
+/// shift is applied to the row's content by the callers; the box itself keeps
+/// its size and never crosses the content column.
+#[allow(clippy::too_many_arguments)]
+fn task_checkbox_layout(
+    content_left: f32,
+    marker_x: f32,
+    cell: f32,
+    list_chars: usize,
+    box_cells: usize,
+    font: f32,
+    density: f32,
+    space_after: bool,
+) -> (f32, f32, f32) {
+    let size = (font * 1.15).max(16.0 * density);
+    let region_start = marker_x + list_chars as f32 * cell;
+    let region_width = box_cells as f32 * cell;
+    let trailing = if space_after { cell } else { 0.0 };
+    let text_start = region_start + region_width + trailing;
+    let centered = region_start + (region_width - size) * 0.5;
+    let x = centered.max(content_left);
+    let target = TASK_CHECKBOX_TEXT_GAP_DP * density;
+    let shift = (target - (text_start - (x + size))).max(0.0);
+    (x, size, shift)
+}
+
+/// How far a task row's text moves right to clear the checkbox gap.
+///
+/// `marker_open` is the state where the raw `[ ]` source is showing; then the
+/// text stays at the raw prefix, like any other revealed inline element.
+fn task_row_text_shift(
+    painter: &mut Painter,
+    model: &[crate::markdown::MarkdownLine],
+    line: usize,
+    font: f32,
+    face: Face,
+    density: f32,
+    marker_open: bool,
+) -> f32 {
+    let Some(row) = model.get(line) else {
+        return 0.0;
+    };
+    if row.kind != "task" || marker_open {
+        return 0.0;
+    }
+    let Some(task) = crate::markdown::task_prefix(&row.raw) else {
+        return 0.0;
+    };
+    let cell = painter
+        .advance_of_char(' ', font, face, false, false)
+        .max(1.0);
+    task_checkbox_layout(
+        0.0,
+        0.0,
+        cell,
+        task.list_chars(),
+        task.checkbox.chars().count(),
+        font,
+        density,
+        task.space_after,
+    )
+    .2
+}
+
+/// Whether the raw task marker is showing: the caret or a selection touches the
+/// `- [ ]` prefix. Then the text stays at the raw column.
+fn task_row_marker_open(
+    model: &[crate::markdown::MarkdownLine],
+    line: usize,
+    line_start: usize,
+    cursor: usize,
+    selection: (usize, usize),
+    preview: bool,
+) -> bool {
+    !preview
+        && model
+            .get(line)
+            .filter(|row| row.kind == "task")
+            .is_some_and(|row| {
+                task_prefix_revealed(
+                    line_start,
+                    row.prefix_chars,
+                    Some(cursor),
+                    Some(selection),
+                )
+            })
+}
+
+/// Moves every char from the content column onward right by `shift`, leaving
+/// the marker cells (and the checkbox) in place.
+fn apply_task_text_shift(
+    x_offsets: &mut [f32],
+    model: &[crate::markdown::MarkdownLine],
+    line: usize,
+    shift: f32,
+) {
+    if shift <= 0.0 {
+        return;
+    }
+    let prefix = model
+        .get(line)
+        .map_or(0, |row| row.prefix_chars.min(x_offsets.len().saturating_sub(1)));
+    for value in x_offsets.iter_mut().skip(prefix) {
+        *value += shift;
     }
 }
 
@@ -3589,32 +4162,43 @@ fn draw_teardrop_handle(
     }
 }
 
-/// Face for one char of a logical line: fenced and inline code use the code
-/// face, everything else keeps the line's face.
-fn char_face(
+fn char_style(
     model: &[crate::markdown::MarkdownLine],
     line: usize,
     index: usize,
     line_face: Face,
     code_face: Face,
-) -> Face {
+    heading_bold: bool,
+    heading_italic: bool,
+) -> (Face, bool, bool) {
     let Some(model_line) = model.get(line) else {
-        return line_face;
+        return (line_face, heading_bold, heading_italic);
     };
     if matches!(model_line.kind.as_str(), "code" | "code_fence") {
-        return code_face;
+        return (code_face, false, false);
     }
     let content_start = model_line.prefix_chars;
+    let face = line_face;
+    let mut bold = heading_bold;
+    let mut italic = heading_italic;
     for span in &model_line.spans {
-        if span.kind == "inline_code" {
-            let start = content_start + span.start;
-            let end = content_start + span.end;
-            if index >= start && index < end {
-                return code_face;
+        let start = content_start + span.start;
+        let end = content_start + span.end;
+        if index >= start && index < end {
+            match span.kind.as_str() {
+                // Inline code keeps the surrounding text's face: the desktop
+                // marks it with a chip, not a different typeface.
+                "bold" => bold = true,
+                "italic" => italic = true,
+                "bold_italic" => {
+                    bold = true;
+                    italic = true;
+                }
+                _ => {}
             }
         }
     }
-    line_face
+    (face, bold, italic)
 }
 
 fn is_revealable_kind(kind: &str) -> bool {
@@ -3924,8 +4508,11 @@ fn wrap_line_chunks(
         let mut end = start;
         let mut width = 0.0f32;
         while end < chars.len() {
-            let face = char_face(model, line_index, end, line_face, code_face);
-            let (mut step, len) = painter.advance_at(chars, end, font, face);
+            // Measure with the same face/weight/slant that will be painted,
+            // otherwise real italic or bold advances wrap the row differently.
+            let (face, bold, italic) =
+                char_style(model, line_index, end, line_face, code_face, false, false);
+            let (mut step, len) = painter.advance_at(chars, end, font, face, bold, italic);
             if hidden.get(end).copied().unwrap_or(false) {
                 step = 0.0;
             }
@@ -3952,8 +4539,8 @@ fn wrap_line_chunks(
 }
 
 /// Painted width of a line's marker column: quotes pad their marker cells,
-/// bullets pad the indent, the dot and its space. Continuation rows hang under
-/// that column.
+/// bullets pad the indent, the dot and its space, numbered rows pad the indent
+/// and the number. Continuation rows hang under that column.
 fn line_text_indent(
     painter: &mut Painter,
     model: &[crate::markdown::MarkdownLine],
@@ -3975,6 +4562,17 @@ fn line_text_indent(
             text.push('●');
             text.push(' ');
             painter.width(&text, font, face)
+        }
+        "numbered" => {
+            let prefix = row.prefix_chars.min(64);
+            // The number paints bold, so its column has to be measured bold;
+            // a proportional face advances a bold digit further than a plain
+            // one, and the wrapped rows would hang left of the item text.
+            row.raw
+                .chars()
+                .take(prefix)
+                .map(|character| painter.advance_of_char(character, font, face, true, false))
+                .sum()
         }
         "task" => {
             let prefix = row.prefix_chars.min(64);
@@ -4026,11 +4624,13 @@ fn wrap_layout(
                     raw_tables.contains(&header) || selection_tables.contains(&header)
                 })
                 .unwrap_or(false);
-        let hidden = if table.is_some() && !raw_table_here {
-            vec![true; chars.len()]
+        let mut line_chars: Vec<char> = chars.to_vec();
+        let mut hidden = if table.is_some() && !raw_table_here {
+            vec![true; line_chars.len()]
         } else {
-            canonical_hidden(model, line_index, chars.len())
+            canonical_hidden(model, line_index, line_chars.len())
         };
+        keep_inline_code_delims(model, line_index, &mut line_chars, &mut hidden);
         // A folded reading-mode block keeps only its header row; every code
         // line and the closing fence collapse to zero height.
         let folded = if preview {
@@ -4066,11 +4666,12 @@ fn wrap_layout(
                 density,
             ),
         };
-        let text_indent = line_text_indent(painter, model, line_index, font, line_face);
+        let text_indent = line_text_indent(painter, model, line_index, font, line_face)
+            + task_row_text_shift(painter, model, line_index, font, line_face, density, false);
         let (first_indent, continuation_indent) = (text_indent, text_indent);
         for (start, end) in wrap_line_chunks(
             painter,
-            chars,
+            &line_chars,
             &hidden,
             content_width,
             first_indent,
@@ -4151,6 +4752,32 @@ fn blank_markdown_line() -> crate::markdown::MarkdownLine {
     }
 }
 
+fn splice_line(raw: &str, col: usize, insert: &str) -> String {
+    let byte = byte_at(raw, col.min(char_count(raw)));
+    let mut out = String::with_capacity(raw.len() + insert.len());
+    out.push_str(&raw[..byte]);
+    out.push_str(insert);
+    out.push_str(&raw[byte..]);
+    out
+}
+
+fn effective_line_text<'a>(
+    text: &'a str,
+    byte_starts: &[usize],
+    line: usize,
+    preview: Option<(usize, usize, &str)>,
+    scratch: &'a mut String,
+) -> &'a str {
+    let raw = logical_line(text, byte_starts, line);
+    if let Some((preview_line, preview_col, preview_text)) = preview {
+        if line == preview_line {
+            *scratch = splice_line(raw, preview_col, preview_text);
+            return scratch.as_str();
+        }
+    }
+    raw
+}
+
 fn blank_range(chars: &mut [char], start: usize, end: usize) {
     let start = start.min(chars.len());
     let end = end.min(chars.len());
@@ -4161,13 +4788,224 @@ fn blank_range(chars: &mut [char], start: usize, end: usize) {
 
 fn inline_color(kind: &str, base: u32, palette: &SurfacePalette) -> u32 {
     match kind {
-        "inline_code" => palette.inline_code,
+        // Desktop inline code keeps the row's text colour; the chip behind it
+        // is what marks it as code.
+        "inline_code" => base,
         "link" => palette.link,
         "tag" => palette.tag,
-        "grammar" => palette.text_muted,
         "highlight" => palette.heading,
         _ => base,
     }
+}
+
+/// Inline-code delimiters keep their cell when hidden, exactly like the
+/// desktop chip: the backticks become blanks that reserve the chip's left and
+/// right padding instead of collapsing. Revealed delimiters keep their glyph.
+fn keep_inline_code_delims(
+    model: &[crate::markdown::MarkdownLine],
+    line: usize,
+    chars: &mut [char],
+    hidden: &mut [bool],
+) {
+    let Some(row) = model.get(line) else {
+        return;
+    };
+    let base = row.prefix_chars.min(chars.len());
+    for span in &row.spans {
+        if span.kind != "marker" {
+            continue;
+        }
+        let start = (base + span.start).min(chars.len());
+        let end = (base + span.end).min(chars.len());
+        if start >= end
+            || !hidden[start..end].iter().all(|flag| *flag)
+            || !inline_code_delimiter(row, base, span)
+        {
+            continue;
+        }
+        for (character, flag) in chars[start..end].iter_mut().zip(hidden[start..end].iter_mut()) {
+            *character = ' ';
+            *flag = false;
+        }
+    }
+}
+
+fn inline_code_delimiter(
+    row: &crate::markdown::MarkdownLine,
+    base: usize,
+    span: &crate::markdown::LineSpan,
+) -> bool {
+    let start = base + span.start;
+    let end = base + span.end;
+    end > start
+        && row
+            .raw
+            .chars()
+            .skip(start)
+            .take(end - start)
+            .all(|character| character == '`')
+}
+
+/// Char ranges of one line's inline-code chips, delimiters included and
+/// adjacent runs merged, relative to the start of the logical line.
+fn inline_code_chips(
+    model: &[crate::markdown::MarkdownLine],
+    line: usize,
+    char_count: usize,
+) -> Vec<(usize, usize)> {
+    let Some(row) = model.get(line) else {
+        return Vec::new();
+    };
+    let base = row.prefix_chars.min(char_count);
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for span in &row.spans {
+        let delimiter = span.kind == "marker" && inline_code_delimiter(row, base, span);
+        if span.kind != "inline_code" && !delimiter {
+            continue;
+        }
+        let start = (base + span.start).min(char_count);
+        let end = (base + span.end).min(char_count);
+        if start >= end {
+            continue;
+        }
+        if let Some(last) = ranges.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        ranges.push((start, end));
+    }
+    ranges
+}
+
+/// Resolves an explicit school-parsing colour against the editor surface.
+///
+/// The markup is written for paper, where the desktop client's default member
+/// line is black. On a dark surface black, navy and maroon would disappear, so
+/// colours below a readable luma are blended towards white; colours that are
+/// already visible keep their exact hue.
+fn grammar_color_on_surface(color: u32, palette: &SurfacePalette) -> u32 {
+    if !palette_is_dark(palette) {
+        return color;
+    }
+    let mut r = (color >> 16) & 0xff;
+    let mut g = (color >> 8) & 0xff;
+    let mut b = color & 0xff;
+    let luma = |r: u32, g: u32, b: u32| (r * 299 + g * 587 + b * 114) / 1000;
+    if luma(r, g, b) >= 70 {
+        return color;
+    }
+    while luma(r, g, b) < 110 {
+        r = (r + 255) / 2;
+        g = (g + 255) / 2;
+        b = (b + 255) / 2;
+    }
+    (r << 16) | (g << 8) | b
+}
+
+/// Segments of the line under one school-grammar member, as
+/// `(x, y, width, height, corner radius)` in surface pixels.
+///
+/// The desktop client draws wavy lines as native text underlines; the mobile
+/// surface owns its pixels, so every style is painted here. The marks sit just
+/// below the baseline, and the solid/dotted/dash-dot family is dropped a little
+/// further so it does not touch the glyph descenders.
+fn grammar_line_segments(
+    x: f32,
+    width: f32,
+    style: crate::markdown::GrammarLine,
+    ascent: f32,
+    descent: f32,
+    text_top: f32,
+    row_top: f32,
+    row_h: f32,
+) -> Vec<(f32, f32, f32, f32, f32)> {
+    let mut segments = Vec::new();
+    let stroke = 2.0f32;
+    let dot = stroke * 2.0;
+    let baseline = text_top + ascent;
+    let y = baseline + descent * 0.618;
+    let max_y = row_top + row_h - stroke * 1.5 - 1.0;
+    let marked_y = (y + 4.0).min(max_y).max(y);
+    let dot_y = marked_y - (dot - stroke) * 0.5;
+    let snap = |v: f32| v.round();
+    let mut push = |left: f32, w: f32, top: f32, h: f32, radius: f32| {
+        if w > 0.0 {
+            segments.push((left, top, w, h, radius));
+        }
+    };
+    match style {
+        crate::markdown::GrammarLine::None => {}
+        crate::markdown::GrammarLine::Solid => {
+            push(x, width, marked_y, stroke, 0.0);
+        }
+        crate::markdown::GrammarLine::Double => {
+            push(x, width, y, stroke, 0.0);
+            push(x, width, y + stroke + 2.0, stroke, 0.0);
+        }
+        crate::markdown::GrammarLine::Wavy => {
+            // The troughs sit on the solid subject line, so a definition and a
+            // subject on the same row share their bottom edge. The longer period
+            // and taller amplitude keep the wave from reading as a dotted line.
+            let amplitude = (descent * 0.32).clamp(2.5, 4.0);
+            let period = (descent * 1.8).clamp(14.0, 22.0);
+            let step = 1.0f32;
+            let mut offset = 0.0f32;
+            while offset < width {
+                let w = step.min(width - offset);
+                let wave = (offset / period * std::f32::consts::TAU).sin();
+                push(x + offset, w, marked_y - amplitude * (1.0 + wave), stroke, 0.0);
+                offset += step;
+            }
+        }
+        crate::markdown::GrammarLine::Dotted => {
+            let step = 10.0f32;
+            let mut count = 0usize;
+            while count as f32 * step + dot <= width {
+                count += 1;
+            }
+            if count > 0 {
+                let total = (count as f32 - 1.0) * step + dot;
+                let shift = (width - total) * 0.5;
+                for index in 0..count {
+                    push(snap(x + shift + index as f32 * step), dot, dot_y, dot, dot * 0.5);
+                }
+            }
+        }
+        crate::markdown::GrammarLine::DashDot => {
+            let dash = 16.0f32;
+            let gap = 10.0f32;
+            let mut marks: Vec<(f32, f32, bool)> = Vec::new();
+            let mut offset = 0.0f32;
+            loop {
+                if offset + dash > width {
+                    break;
+                }
+                marks.push((offset, dash, false));
+                offset += dash + gap;
+                if offset + dot > width {
+                    break;
+                }
+                marks.push((offset, dot, true));
+                offset += dot + gap;
+            }
+            if marks.is_empty() {
+                push(x, width, marked_y, stroke, 0.0);
+            } else {
+                let total = marks.last().map_or(0.0, |(o, w, _)| o + w);
+                let shift = (width - total) * 0.5;
+                for (offset, w, is_dot) in marks {
+                    if is_dot {
+                        push(snap(x + shift + offset), w, dot_y, dot, dot * 0.5);
+                    } else {
+                        push(snap(x + shift + offset), w, marked_y, stroke, 0.0);
+                    }
+                }
+            }
+        }
+    }
+    segments
 }
 
 fn keyword(language: &str, word: &str) -> bool {
@@ -4852,6 +5690,7 @@ impl SurfaceState {
             self.editor.table_layouts.clear();
             self.editor.code_collapsed = default_folded_code(&self.editor.model);
             self.editor.callout_blocks = callout_block_map(&self.editor.model);
+            self.editor.list_guides = list_block_guide_map(&self.editor.model);
             self.editor.model_dirty = false;
         }
     }
@@ -4915,6 +5754,32 @@ impl SurfaceState {
         (first_line, last_line)
     }
 
+    fn active_dictation_preview(&self) -> Option<(usize, usize, &str)> {
+        if self.editor.dictation_preview.is_empty()
+            || self.editor.preview
+            || self.editor.anchor != self.editor.selection
+        {
+            return None;
+        }
+        let line = line_of(&self.editor.starts, self.editor.selection);
+        if table_header_at(&self.editor.model, line)
+            .is_some_and(|header| !self.table_is_raw(header))
+        {
+            return None;
+        }
+        let line_start = self.editor.starts.get(line).copied().unwrap_or(0);
+        let col = self.editor.selection.saturating_sub(line_start);
+        Some((line, col, &self.editor.dictation_preview))
+    }
+
+    fn preview_paint_key(&self) -> (usize, String) {
+        if self.active_dictation_preview().is_some() {
+            (self.editor.selection, self.editor.dictation_preview.clone())
+        } else {
+            (0, String::new())
+        }
+    }
+
     fn paint_key(&self) -> (usize, usize, usize, usize, usize) {
         let (sel_start, sel_end) = if self.editor.preview {
             (0, 0)
@@ -4953,11 +5818,13 @@ impl SurfaceState {
             || self.editor.wrap_canonical.is_empty();
         if !content_changed {
             let key = self.paint_key();
-            if self.editor.wrap_paint_key == key {
+            let preview_key = self.preview_paint_key();
+            if self.editor.wrap_paint_key == key && self.editor.wrap_preview_key == preview_key {
                 return;
             }
             self.apply_wrap_paint(content_width);
             self.editor.wrap_paint_key = key;
+            self.editor.wrap_preview_key = preview_key;
             return;
         }
         let base = self.font_px();
@@ -5006,8 +5873,10 @@ impl SurfaceState {
         self.editor.wrap_height = self.editor.wrap_canonical_height;
         self.editor.wrap_has_exceptions = false;
         let key = self.paint_key();
+        let preview_key = self.preview_paint_key();
         self.apply_wrap_paint(content_width);
         self.editor.wrap_paint_key = key;
+        self.editor.wrap_preview_key = preview_key;
     }
 
     fn restore_canonical_wrap(&mut self) {
@@ -5034,6 +5903,9 @@ impl SurfaceState {
             self.restore_canonical_wrap();
             return;
         }
+        let preview = self
+            .active_dictation_preview()
+            .map(|(line, col, text)| (line, col, text.to_owned()));
         let (first_line, last_line) = self.visible_line_window();
         let (sel_start, sel_end) = self.selected_range();
         let cursor_line =
@@ -5054,10 +5926,32 @@ impl SurfaceState {
         if self.editor.model.is_empty() {
             exception.fill(false);
         }
+        if let Some((preview_line, _, _)) = &preview {
+            if *preview_line < line_count {
+                exception[*preview_line] = true;
+            }
+        }
         if !exception.iter().any(|flag| *flag) {
             self.restore_canonical_wrap();
             return;
         }
+        let saved_preview_model = if let Some((preview_line, preview_col, preview_text)) = &preview {
+            if !self.editor.model.is_empty() && *preview_line < self.editor.model.len() {
+                let raw = logical_line(&self.editor.text, &self.editor.byte_starts, *preview_line);
+                let spliced = splice_line(raw, *preview_col, preview_text);
+                let replacement =
+                    crate::markdown::preview_line_model(&self.editor.model[*preview_line], &spliced);
+                let orig = std::mem::replace(&mut self.editor.model[*preview_line], replacement);
+                Some((*preview_line, orig))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let preview_ref = preview
+            .as_ref()
+            .map(|(line, col, text)| (*line, *col, text.as_str()));
         let base = self.font_px();
         let base_line = self.line_px();
         let mut effective: Vec<WrapLine> = Vec::with_capacity(self.editor.wrap_canonical.len());
@@ -5072,10 +5966,17 @@ impl SurfaceState {
                 .map(|header| !self.table_is_raw(header))
                 .unwrap_or(false);
             if exception[line] && !grid_table {
-                let raw = logical_line(&self.editor.text, &self.editor.byte_starts, line);
-                let chars: Vec<char> = raw.chars().collect();
+                let mut raw_scratch = String::new();
+                let raw = effective_line_text(
+                    &self.editor.text,
+                    &self.editor.byte_starts,
+                    line,
+                    preview_ref,
+                    &mut raw_scratch,
+                );
+                let mut chars: Vec<char> = raw.chars().collect();
                 let line_start = self.editor.starts.get(line).copied().unwrap_or(0);
-                let hidden = compute_hidden(
+                let mut hidden = compute_hidden(
                     &self.editor.model,
                     line,
                     &chars,
@@ -5085,11 +5986,39 @@ impl SurfaceState {
                     (sel_start, sel_end),
                     false,
                 );
+                keep_inline_code_delims(&self.editor.model, line, &mut chars, &mut hidden);
                 let font = self.font_for_line(line);
                 let line_face = self.line_face(line);
                 let code_face = self.code_face;
-                let text_indent =
-                    line_text_indent(&mut self.painter, &self.editor.model, line, font, line_face);
+                let marker_open = !self.editor.preview
+                    && self
+                        .editor
+                        .model
+                        .get(line)
+                        .filter(|row| row.kind == "task")
+                        .is_some_and(|row| {
+                            task_prefix_revealed(
+                                line_start,
+                                row.prefix_chars,
+                                Some(self.editor.selection),
+                                Some((sel_start, sel_end)),
+                            )
+                        });
+                let text_indent = line_text_indent(
+                    &mut self.painter,
+                    &self.editor.model,
+                    line,
+                    font,
+                    line_face,
+                ) + task_row_text_shift(
+                    &mut self.painter,
+                    &self.editor.model,
+                    line,
+                    font,
+                    line_face,
+                    self.density,
+                    marker_open,
+                );
                 let (first_indent, continuation_indent) = (text_indent, text_indent);
                 for (start, end) in wrap_line_chunks(
                     &mut self.painter,
@@ -5126,6 +6055,9 @@ impl SurfaceState {
             }
             new_count[line] = effective.len() - new_first[line];
         }
+        if let Some((line, orig)) = saved_preview_model {
+            self.editor.model[line] = orig;
+        }
         let (effective_tops, effective_height) = accumulate_tops(&effective);
         self.editor.wrap = effective;
         self.editor.wrap_tops = effective_tops;
@@ -5135,10 +6067,7 @@ impl SurfaceState {
         self.editor.wrap_has_exceptions = true;
     }
 
-    fn visual_for_position(&self, starts: &[usize], position: usize) -> (usize, usize) {
-        let position = position.min(char_count(&self.editor.text));
-        let line = line_of(starts, position);
-        let column = position.saturating_sub(starts.get(line).copied().unwrap_or(0));
+    fn visual_for_line_col(&self, line: usize, column: usize) -> (usize, usize) {
         let first = self.editor.wrap_first.get(line).copied().unwrap_or(0);
         let count = self.editor.wrap_count.get(line).copied().unwrap_or(1).max(1);
         for offset in 0..count {
@@ -5151,6 +6080,25 @@ impl SurfaceState {
             }
         }
         (first, column)
+    }
+
+    fn visual_for_position(&self, starts: &[usize], position: usize) -> (usize, usize) {
+        let position = position.min(char_count(&self.editor.text));
+        let line = line_of(starts, position);
+        let column = position.saturating_sub(starts.get(line).copied().unwrap_or(0));
+        self.visual_for_line_col(line, column)
+    }
+
+    fn visual_for_caret(&self, starts: &[usize]) -> (usize, usize) {
+        let position = self.editor.selection.min(char_count(&self.editor.text));
+        let line = line_of(starts, position);
+        let mut column = position.saturating_sub(starts.get(line).copied().unwrap_or(0));
+        if let Some((preview_line, _, preview_text)) = self.active_dictation_preview() {
+            if preview_line == line {
+                column += preview_text.chars().count();
+            }
+        }
+        self.visual_for_line_col(line, column)
     }
 
     fn draw_editor(&mut self, pixels: &mut [u32]) {
@@ -5166,6 +6114,7 @@ impl SurfaceState {
             self.editor.table_layouts.clear();
             self.editor.code_collapsed = default_folded_code(&self.editor.model);
             self.editor.callout_blocks = callout_block_map(&self.editor.model);
+            self.editor.list_guides = list_block_guide_map(&self.editor.model);
             self.editor.model_dirty = false;
         }
         let advance = self.painter.advance(font_px, Face::Mono);
@@ -5191,6 +6140,12 @@ impl SurfaceState {
         }
         let content_width = (self.width as f32 - gutter - 8.0 * density).max(advance);
         self.ensure_wrap(content_width);
+        let preview_info = self
+            .active_dictation_preview()
+            .map(|(line, col, text)| (line, col, text.to_owned()));
+        let preview_ref = preview_info
+            .as_ref()
+            .map(|(line, col, text)| (*line, *col, text.as_str()));
         let starts = std::mem::take(&mut self.editor.starts);
         let byte_starts = std::mem::take(&mut self.editor.byte_starts);
         let total_visual = self.editor.wrap.len();
@@ -5210,8 +6165,23 @@ impl SurfaceState {
         } else {
             line_of(&starts, self.editor.selection)
         };
-        let (cursor_visual, cursor_offset) =
-            self.visual_for_position(&starts, self.editor.selection);
+        let (cursor_visual, cursor_offset) = {
+            let mut column = self
+                .editor
+                .selection
+                .min(char_count(&self.editor.text))
+                .saturating_sub(starts.get(cursor_line).copied().unwrap_or(0));
+            if let Some((preview_line, _, preview_text)) = preview_ref {
+                if preview_line == cursor_line {
+                    column += preview_text.chars().count();
+                }
+            }
+            if cursor_line == usize::MAX {
+                (0, 0)
+            } else {
+                self.visual_for_line_col(cursor_line, column)
+            }
+        };
         // The desktop hides the wash while a selection is active, so the
         // selected span is the only highlight on screen.
         let show_current_line = self.current_line_highlight
@@ -5222,8 +6192,26 @@ impl SurfaceState {
         let current_line_wash = palette.surface_alt;
         let line_faces: Vec<Face> = (0..starts.len()).map(|line| self.line_face(line)).collect();
         let headings = self.headings;
-        let model = std::mem::take(&mut self.editor.model);
+        let mut model = std::mem::take(&mut self.editor.model);
         let has_model = model.len() == starts.len();
+        let saved_preview_model = if has_model {
+            if let Some((preview_line, preview_col, preview_text)) = preview_ref {
+                if preview_line < model.len() {
+                    let raw = logical_line(&self.editor.text, &byte_starts, preview_line);
+                    let spliced = splice_line(raw, preview_col, preview_text);
+                    let replacement =
+                        crate::markdown::preview_line_model(&model[preview_line], &spliced);
+                    let orig = std::mem::replace(&mut model[preview_line], replacement);
+                    Some((preview_line, orig))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let mut painter = std::mem::take(&mut self.painter);
         let mut prepared_line = usize::MAX;
         let mut prepared_heading: Option<HeadingStyle> = None;
@@ -5235,9 +6223,14 @@ impl SurfaceState {
         let mut colors: Vec<u32> = Vec::new();
         let mut hidden: Vec<bool> = Vec::new();
         let mut faces: Vec<Face> = Vec::new();
+        let mut bold_chars: Vec<bool> = Vec::new();
+        let mut italic_chars: Vec<bool> = Vec::new();
         let mut x_offsets: Vec<f32> = Vec::new();
         let mut overlays: Vec<(usize, usize, u32)> = Vec::new();
+        let mut code_chips: Vec<(usize, usize)> = Vec::new();
+        let mut grammar_lines: Vec<(usize, usize, crate::markdown::GrammarLine, u32)> = Vec::new();
         let mut continuation_indent = 0.0f32;
+        let mut task_shift = 0.0f32;
         let (start_visual, start_offset) =
             self.visual_for_position(&starts, selection_start);
         let (end_visual, end_offset) = self.visual_for_position(&starts, selection_end);
@@ -5555,7 +6548,14 @@ impl SurfaceState {
                     None
                 };
                 line_start = starts.get(chunk.line).copied().unwrap_or(0);
-                let raw = logical_line(&self.editor.text, &byte_starts, chunk.line);
+                let mut raw_scratch = String::new();
+                let raw = effective_line_text(
+                    &self.editor.text,
+                    &byte_starts,
+                    chunk.line,
+                    preview_ref,
+                    &mut raw_scratch,
+                );
                 chars.clear();
                 chars.extend(raw.chars());
                 colors.clear();
@@ -5605,6 +6605,8 @@ impl SurfaceState {
                         )
                     });
                 overlays.clear();
+                code_chips.clear();
+                grammar_lines.clear();
                 if !self.editor.language.is_empty() {
                     colors = code_colors(raw, &self.editor.language, &palette);
                 } else if has_model {
@@ -5731,6 +6733,17 @@ impl SurfaceState {
                                 _ => {}
                             }
                         }
+                        if line.kind == "numbered" {
+                            // The desktop paints the list number in the accent
+                            // colour and bold, so an idle numbered row reads as
+                            // a list item instead of a paragraph that starts
+                            // with digits.
+                            let start = line.indent.min(chars.len());
+                            let end = line.prefix_chars.min(chars.len());
+                            for color in colors[start..end].iter_mut() {
+                                *color = palette.accent;
+                            }
+                        }
                         let content_start = line.prefix_chars.min(chars.len());
                         for span in &line.spans {
                             let start = content_start + span.start;
@@ -5740,21 +6753,44 @@ impl SurfaceState {
                                     for index in start.min(chars.len())..end.min(chars.len()) {
                                         hidden[index] = true;
                                     }
+                                } else {
+                                    // Revealed markup stays muted, like the
+                                    // desktop live preview.
+                                    for index in start.min(chars.len())..end.min(chars.len()) {
+                                        colors[index] = palette.marker;
+                                    }
                                 }
                                 continue;
                             }
+                            let text_color = span
+                                .text_color
+                                .map(|color| grammar_color_on_surface(color, &palette));
                             for index in start.min(chars.len())..end.min(chars.len()) {
-                                colors[index] = inline_color(&span.kind, base, &palette);
+                                colors[index] = text_color
+                                    .unwrap_or_else(|| inline_color(&span.kind, base, &palette));
                             }
-                            if (span.kind == "highlight" || span.kind == "inline_code") && end > start {
-                                let color = if span.kind == "inline_code" {
-                                    palette.inline_code_background
-                                } else {
-                                    palette.highlight
-                                };
-                                overlays.push((start.min(chars.len()), end.min(chars.len()), color));
+                            if let Some(line_style) = span.grammar_line {
+                                if line_style != crate::markdown::GrammarLine::None
+                                    && end > start
+                                {
+                                    let color = span
+                                        .line_color
+                                        .or(span.text_color)
+                                        .map(|color| grammar_color_on_surface(color, &palette))
+                                        .unwrap_or(base);
+                                    grammar_lines.push((start, end, line_style, color));
+                                }
+                            }
+                            if span.kind == "highlight" && end > start {
+                                overlays.push((
+                                    start.min(chars.len()),
+                                    end.min(chars.len()),
+                                    palette.highlight,
+                                ));
                             }
                         }
+                        code_chips = inline_code_chips(&model, chunk.line, chars.len());
+                        keep_inline_code_delims(&model, chunk.line, &mut chars, &mut hidden);
                         // Plain title text resets its colour to the quote base
                         // above, so the callout header reapplies its own tint
                         // after the span pass.
@@ -5770,29 +6806,66 @@ impl SurfaceState {
                     }
                 }
                 let line_face = line_faces.get(chunk.line).copied().unwrap_or(Face::Mono);
+                task_shift = if has_model {
+                    task_row_text_shift(
+                        &mut painter,
+                        &model,
+                        chunk.line,
+                        chunk.font,
+                        line_face,
+                        density,
+                        task_prefix_open,
+                    )
+                } else {
+                    0.0
+                };
                 continuation_indent = if has_model {
                     line_text_indent(&mut painter, &model, chunk.line, chunk.font, line_face)
+                        + task_shift
                 } else {
                     0.0
                 };
                 faces.clear();
                 faces.resize(chars.len(), line_face);
+                bold_chars.clear();
+                bold_chars.resize(chars.len(), false);
+                italic_chars.clear();
+                italic_chars.resize(chars.len(), false);
                 if let Some(line) = model.get(chunk.line) {
                     let content_start = line.prefix_chars.min(chars.len());
                     for span in &line.spans {
-                        if span.kind == "inline_code" {
-                            let start = (content_start + span.start).min(chars.len());
-                            let end = (content_start + span.end).min(chars.len());
-                            for value in faces[start..end].iter_mut() {
-                                *value = self.code_face;
-                            }
+                        let start = (content_start + span.start).min(chars.len());
+                        let end = (content_start + span.end).min(chars.len());
+                        if end <= start {
+                            continue;
                         }
+                        match span.kind.as_str() {
+                            "bold" => bold_chars[start..end].fill(true),
+                            "italic" => italic_chars[start..end].fill(true),
+                            "bold_italic" => {
+                                bold_chars[start..end].fill(true);
+                                italic_chars[start..end].fill(true);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if line.kind == "numbered" {
+                        let start = line.indent.min(chars.len());
+                        let end = line.prefix_chars.min(chars.len());
+                        bold_chars[start..end].fill(true);
                     }
                 }
                 x_offsets.clear();
+                let heading_bold = prepared_heading.is_some_and(|style| style.bold);
+                let heading_italic = prepared_heading.is_some_and(|style| style.italic);
                 line_x_offsets(&mut x_offsets, &mut painter, &chars, &hidden, chunk.font, |index| {
-                    faces.get(index).copied().unwrap_or(line_face)
+                    (
+                        faces.get(index).copied().unwrap_or(line_face),
+                        bold_chars.get(index).copied().unwrap_or(false) || heading_bold,
+                        italic_chars.get(index).copied().unwrap_or(false) || heading_italic,
+                    )
                 });
+                apply_task_text_shift(&mut x_offsets, &model, chunk.line, task_shift);
             }
             let chunk_start = chunk.start.min(chars.len());
             let chunk_end = chunk.end.min(chars.len());
@@ -5816,6 +6889,72 @@ impl SurfaceState {
                     palette.border,
                 );
             }
+            // Desktop-style inline-code chip: rounded, vertically inset, and
+            // wide enough to include the (blank) delimiter cells.
+            let chip_inset = (row_h / 12.0).round().max(1.0);
+            let chip_radius = (2.0 * density).round().min((row_h * 0.5).max(1.0));
+            for (chip_start, chip_end) in &code_chips {
+                let start = (*chip_start).max(chunk_start);
+                let end = (*chip_end).min(chunk_end);
+                let offset_start = local_x(start);
+                let offset_end = local_x(end);
+                if offset_end > offset_start {
+                    rounded_box(
+                        pixels,
+                        self.width,
+                        self.height,
+                        text_x + row_shift + offset_start,
+                        y + chip_inset,
+                        offset_end - offset_start,
+                        (row_h - 2.0 * chip_inset).max(1.0),
+                        chip_radius,
+                        palette.inline_code_background,
+                    );
+                }
+            }
+            // One vertical guide per nesting level of a list row, hanging under
+            // the ancestor marker instead of in front of the row's own marker.
+            // Rows are painted edge to edge, so the segments join into a
+            // continuous line down the block.
+            if has_model {
+                if let Some(columns) = self.editor.list_guides.get(chunk.line) {
+                    let thickness = 2.0;
+                    // The guide runs under the ancestor marker, so its cell is
+                    // measured from this row's own marker. With a proportional
+                    // text face a space is narrower than a bullet or a digit,
+                    // and the line would sit left of the marker it belongs to.
+                    let marker = model
+                        .get(chunk.line)
+                        .map(|row| row.indent)
+                        .unwrap_or(0)
+                        .min(chars.len().saturating_sub(1));
+                    let marker_advance = x_offsets
+                        .get(marker + 1)
+                        .map(|next| next - x_offsets[marker])
+                        .filter(|width| *width > 0.0)
+                        .unwrap_or_else(|| {
+                            painter.advance_of_char(' ', chunk.font, row_face, false, false)
+                        });
+                    for &column in columns {
+                        let index = column.floor() as usize;
+                        if index >= chars.len() {
+                            continue;
+                        }
+                        let left = x_offsets.get(index).copied().unwrap_or(0.0);
+                        let center = left + marker_advance * column.fract();
+                        rect(
+                            pixels,
+                            self.width,
+                            self.height,
+                            (text_x + center - thickness * 0.5).round(),
+                            y,
+                            thickness,
+                            row_h,
+                            palette.border,
+                        );
+                    }
+                }
+            }
             for (overlay_start, overlay_end, color) in &overlays {
                 let start = (*overlay_start).max(chunk_start);
                 let end = (*overlay_end).min(chunk_end);
@@ -5835,8 +6974,22 @@ impl SurfaceState {
                 }
             }
             for (idx, find_start, find_end) in &find_ranges {
-                let start = (*find_start).max(absolute_start).min(absolute_end);
-                let end = (*find_end).max(absolute_start).min(absolute_end);
+                let (adj_start, adj_end) = if let Some((preview_line, preview_col, preview_text)) = preview_ref {
+                    if chunk.line == preview_line {
+                        let shift_at = line_start + preview_col;
+                        let delta = preview_text.chars().count();
+                        (
+                            if *find_start >= shift_at { *find_start + delta } else { *find_start },
+                            if *find_end > shift_at { *find_end + delta } else { *find_end },
+                        )
+                    } else {
+                        (*find_start, *find_end)
+                    }
+                } else {
+                    (*find_start, *find_end)
+                };
+                let start = adj_start.max(absolute_start).min(absolute_end);
+                let end = adj_end.max(absolute_start).min(absolute_end);
                 if end > start {
                     let raw_start = (start - line_start).clamp(chunk_start, chunk_end);
                     let raw_end = (end - line_start).clamp(chunk_start, chunk_end);
@@ -5886,6 +7039,13 @@ impl SurfaceState {
                     }
                 }
             }
+            let task_text_boundary = if task_shift > 0.0 {
+                model
+                    .get(chunk.line)
+                    .map_or(usize::MAX, |row| row.prefix_chars)
+            } else {
+                usize::MAX
+            };
             let mut index = chunk_start;
             while index < chunk_end {
                 if hidden[index] {
@@ -5894,21 +7054,34 @@ impl SurfaceState {
                 }
                 let color = colors[index];
                 let face = faces.get(index).copied().unwrap_or(Face::Mono);
+                let bold = bold_chars[index];
+                let italic = italic_chars[index];
                 let mut segment = String::new();
                 let start_idx = index;
                 while index < chunk_end {
                     if hidden[index] {
                         break;
                     }
-                    if colors[index] != color || faces[index] != face {
+                    // The blank marker cells share the text's style, so without
+                    // an explicit break the run would start at column zero and
+                    // the task shift applied to `x_offsets` would be lost.
+                    if index == task_text_boundary && index > start_idx {
+                        break;
+                    }
+                    if colors[index] != color
+                        || faces[index] != face
+                        || bold_chars[index] != bold
+                        || italic_chars[index] != italic
+                    {
                         break;
                     }
                     segment.push(chars[index]);
                     index += 1;
                 }
                 let segment_x = text_x + row_shift + local_x(start_idx);
-                let italic = prepared_heading.is_some_and(|style| style.italic);
-                painter.draw(
+                let italic = italic || prepared_heading.is_some_and(|style| style.italic);
+                let bold = bold || prepared_heading.is_some_and(|style| style.bold);
+                painter.draw_styled(
                     pixels,
                     self.width,
                     self.height,
@@ -5919,20 +7092,83 @@ impl SurfaceState {
                     color,
                     face,
                     italic,
+                    bold,
                 );
-                if prepared_heading.is_some_and(|style| style.bold) {
-                    painter.draw(
-                        pixels,
-                        self.width,
-                        self.height,
-                        segment_x + (0.6 * density).round(),
+            }
+            if has_model && !grammar_lines.is_empty() {
+                let (ascent, descent) = painter.font_line_span(chunk.font, row_face);
+                for &(start, end, style, color) in &grammar_lines {
+                    let start = start.max(chunk_start).min(chars.len());
+                    let end = end.min(chunk_end).min(chars.len());
+                    if end <= start {
+                        continue;
+                    }
+                    let x0 = text_x + row_shift + local_x(start);
+                    let x1 = text_x + row_shift + local_x(end);
+                    if x1 <= x0 {
+                        continue;
+                    }
+                    for (sx, sy, sw, sh, radius) in grammar_line_segments(
+                        x0,
+                        x1 - x0,
+                        style,
+                        ascent,
+                        descent,
                         text_y,
-                        &segment,
-                        chunk.font,
-                        color,
-                        face,
-                        italic,
-                    );
+                        y,
+                        row_h,
+                    ) {
+                        if radius > 0.0 {
+                            rounded_box(
+                                pixels,
+                                self.width,
+                                self.height,
+                                sx,
+                                sy,
+                                sw,
+                                sh,
+                                radius,
+                                color,
+                            );
+                        } else {
+                            rect(pixels, self.width, self.height, sx, sy, sw, sh, color);
+                        }
+                    }
+                }
+            }
+            // Underline the ephemeral streaming dictation draft. The text
+            // itself is already shaped and wrapped into this row, so only the
+            // rule is painted here.
+            if let Some((preview_line, preview_col, preview_text)) = preview_ref {
+                if chunk.line == preview_line {
+                    let leading_ws = preview_text
+                        .chars()
+                        .take_while(|character| character.is_whitespace())
+                        .count();
+                    let preview_len = preview_text.chars().count();
+                    let start = (preview_col + leading_ws).max(chunk_start).min(chars.len());
+                    let end = (preview_col + preview_len).min(chunk_end).min(chars.len());
+                    if end > start {
+                        let x0 = text_x + row_shift + local_x(start);
+                        let x1 = text_x + row_shift + local_x(end);
+                        if x1 > x0 {
+                            let (ascent, descent) = painter.font_line_span(chunk.font, row_face);
+                            let stroke = (1.5 * density).round().max(2.0);
+                            let underline_y = (text_y + ascent + descent * 0.618)
+                                .min(y + row_h - stroke);
+                            rounded_box(
+                                pixels,
+                                self.width,
+                                self.height,
+                                x0,
+                                underline_y,
+                                x1 - x0,
+                                stroke,
+                                stroke * 0.5,
+                                palette.accent,
+                            );
+                        }
+                    }
                 }
             }
             // Header chrome of a fenced block: language, fold count and the
@@ -6046,19 +7282,16 @@ impl SurfaceState {
                             let index = task.indent_chars.min(chars.len().saturating_sub(1));
                             let cell_width =
                                 (local_x(index + 1) - local_x(index)).max(1.0);
-                            // Desktop: a box two cells wide, clamped to 12..18pt.
-                            let size =
-                                // Obsidian: --checkbox-size is 1.15em.
-                                (chunk.font * 1.15).max(16.0 * density);
-                            let box_cells = task.checkbox.chars().count() as f32;
-                            // Keep the box inside its own marker cells: the
-                            // trailing prefix space then reads as a real gap
-                            // between the box and the text.
-                            let box_x = text_x
-                                + row_shift
-                                + local_x(index)
-                                + task.list_chars() as f32 * cell_width
-                                + (box_cells * cell_width - size).min(0.0);
+                            let (box_x, size, _) = task_checkbox_layout(
+                                text_x + row_shift,
+                                text_x + row_shift + local_x(index),
+                                cell_width,
+                                task.list_chars(),
+                                task.checkbox.chars().count(),
+                                chunk.font,
+                                density,
+                                task.space_after,
+                            );
                             paint_task_checkbox(
                                 pixels,
                                 self.width,
@@ -6134,6 +7367,13 @@ impl SurfaceState {
             let number = (chunk.line + 1).to_string();
             let number_width = painter.width(&number, number_font_px, Face::Ui);
             let number_y = y + ((chunk.height - number_font_px) * 0.5).max(0.0);
+            // The current line's number follows the caret, like the desktop
+            // gutter; reading mode has no caret, so every number stays muted.
+            let number_color = if chunk.line == cursor_line {
+                palette.accent
+            } else {
+                palette.marker
+            };
             painter.draw(
                 pixels,
                 self.width,
@@ -6142,7 +7382,7 @@ impl SurfaceState {
                 number_y,
                 &number,
                 number_font_px,
-                palette.marker,
+                number_color,
                 Face::Ui,
                 false,
             );
@@ -6188,6 +7428,9 @@ impl SurfaceState {
                     palette.accent,
                 );
             }
+        }
+        if let Some((line, orig)) = saved_preview_model {
+            model[line] = orig;
         }
         self.editor.model = model;
         self.editor.starts = starts;
@@ -6300,15 +7543,19 @@ impl SurfaceState {
                     if let Some(task) = crate::markdown::task_prefix(&line.raw) {
                         let font = self.font_for_line(chunk.line);
                         let face = self.line_face(chunk.line);
-                        let cell = self.painter.advance_of_char(' ', font, face).max(1.0);
+                        let cell = self.painter.advance_of_char(' ', font, face, false, false).max(1.0);
                         let indent = task.indent_chars.min(64);
                         let indent_w = self.painter.width(&" ".repeat(indent), font, face);
-                        let size = (font * 1.15).max(16.0 * self.density);
-                        let box_cells = task.checkbox.chars().count() as f32;
-                        let bx = gutter
-                            + indent_w
-                            + task.list_chars() as f32 * cell
-                            + (box_cells * cell - size).min(0.0);
+                        let (bx, size, _) = task_checkbox_layout(
+                            gutter,
+                            gutter + indent_w,
+                            cell,
+                            task.list_chars(),
+                            task.checkbox.chars().count(),
+                            font,
+                            self.density,
+                            task.space_after,
+                        );
                         let row_top = top_inset
                             + self
                                 .editor
@@ -6679,9 +7926,20 @@ impl SurfaceState {
         .to_string()
     }
 
+    fn set_dictation_preview(&mut self, text: &str) {
+        let sanitized = text.replace(['\n', '\r'], " ");
+        if self.editor.dictation_preview == sanitized {
+            return;
+        }
+        self.editor.dictation_preview = sanitized;
+        self.invalidate();
+        self.scroll_to_cursor();
+    }
+
     fn insert(&mut self, text: &str) {
         self.invalidate();
         self.editor.insertion_handle_visible = false;
+        self.editor.dictation_preview.clear();
         if text.is_empty() {
             return;
         }
@@ -6755,6 +8013,7 @@ impl SurfaceState {
     fn delete(&mut self, before: usize, after: usize) {
         self.invalidate();
         self.editor.insertion_handle_visible = false;
+        self.editor.dictation_preview.clear();
         let sel_before = self.selection_now();
         let (selection_start, selection_end) = self.selected_range();
         if selection_end > selection_start {
@@ -6818,6 +8077,7 @@ impl SurfaceState {
     fn replace_range(&mut self, start: usize, end: usize, text: &str) {
         self.invalidate();
         self.editor.insertion_handle_visible = false;
+        self.editor.dictation_preview.clear();
         let length = char_count(&self.editor.text);
         let start = start.min(length);
         let end = end.max(start).min(length);
@@ -6916,6 +8176,7 @@ impl SurfaceState {
 
     fn after_history_change(&mut self) {
         self.editor.insertion_handle_visible = false;
+        self.editor.dictation_preview.clear();
         self.mark_edited();
         self.invalidate();
         self.scroll_to_cursor();
@@ -6951,7 +8212,7 @@ impl SurfaceState {
         let line_h = self.line_px();
         let (_, _, content) = self.editor_metrics();
         self.ensure_wrap(content);
-        let (visual, _) = self.visual_for_position(&self.editor.starts, self.editor.selection);
+        let (visual, _) = self.visual_for_caret(&self.editor.starts);
         let top = self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0);
         let row_h = self
             .editor
@@ -6981,7 +8242,7 @@ impl SurfaceState {
         let line_h = self.line_px();
         let (_, _, content) = self.editor_metrics();
         self.ensure_wrap(content);
-        let (visual, _) = self.visual_for_position(&self.editor.starts, self.editor.selection);
+        let (visual, _) = self.visual_for_caret(&self.editor.starts);
         let top = self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0);
         let row_h = self
             .editor
@@ -7040,14 +8301,14 @@ impl SurfaceState {
     /// Markdown markers hidden on a non-cursor line. Hit-testing and the
     /// selection handles share this, so taps and grips agree with the glyphs
     /// the editor actually paints.
-    fn hidden_markers(&self, line: usize, chars: &[char]) -> Vec<bool> {
+    fn hidden_markers(&self, line: usize, chars: &mut Vec<char>) -> Vec<bool> {
         let line_start = self.editor.starts.get(line).copied().unwrap_or(0);
         let cursor_line = if self.editor.preview {
             None
         } else {
             Some(line_of(&self.editor.starts, self.editor.selection))
         };
-        compute_hidden(
+        let mut hidden = compute_hidden(
             &self.editor.model,
             line,
             chars,
@@ -7056,6 +8317,33 @@ impl SurfaceState {
             self.editor.selection,
             self.selected_range(),
             self.editor.preview,
+        );
+        // The delimiter cells the desktop chip keeps must reserve the same
+        // width here, or taps and selection grips drift off the glyphs.
+        keep_inline_code_delims(&self.editor.model, line, chars, &mut hidden);
+        hidden
+    }
+
+    /// Text shift that keeps a task checkbox gap on the line, or 0 when the
+    /// marker is revealed or the line is not a task.
+    fn task_shift_at(&mut self, line: usize, font: f32, face: Face) -> f32 {
+        let line_start = self.editor.starts.get(line).copied().unwrap_or(0);
+        let marker_open = task_row_marker_open(
+            &self.editor.model,
+            line,
+            line_start,
+            self.editor.selection,
+            self.selected_range(),
+            self.editor.preview,
+        );
+        task_row_text_shift(
+            &mut self.painter,
+            &self.editor.model,
+            line,
+            font,
+            face,
+            self.density,
+            marker_open,
         )
     }
 
@@ -7070,19 +8358,85 @@ impl SurfaceState {
         let Some(chunk) = self.editor.wrap.get(visual).copied() else {
             return 0;
         };
+        let preview_info = self
+            .active_dictation_preview()
+            .filter(|(line, _, _)| *line == chunk.line)
+            .map(|(line, col, text)| (line, col, text.to_owned()));
+        let preview_ref = preview_info
+            .as_ref()
+            .map(|(line, col, text)| (*line, *col, text.as_str()));
         let line_start = self.editor.starts.get(chunk.line).copied().unwrap_or(0);
-        let raw = logical_line(&self.editor.text, &self.editor.byte_starts, chunk.line);
-        let chars: Vec<char> = raw.chars().collect();
-        let hidden = self.hidden_markers(chunk.line, &chars);
+        let mut raw_scratch = String::new();
+        let raw = effective_line_text(
+            &self.editor.text,
+            &self.editor.byte_starts,
+            chunk.line,
+            preview_ref,
+            &mut raw_scratch,
+        );
+        let saved_preview_model = if preview_ref.is_some() && chunk.line < self.editor.model.len() {
+            let replacement =
+                crate::markdown::preview_line_model(&self.editor.model[chunk.line], raw);
+            let orig = std::mem::replace(&mut self.editor.model[chunk.line], replacement);
+            Some((chunk.line, orig))
+        } else {
+            None
+        };
+        let mut chars: Vec<char> = raw.chars().collect();
+        let hidden = self.hidden_markers(chunk.line, &mut chars);
         let line_face = self.line_face(chunk.line);
         let code_face = self.code_face;
         let model = &self.editor.model;
-        let continuation_indent =
-            line_text_indent(&mut self.painter, model, chunk.line, chunk.font, line_face);
+        let marker_open = !self.editor.preview
+            && model
+                .get(chunk.line)
+                .filter(|row| row.kind == "task")
+                .is_some_and(|row| {
+                    task_prefix_revealed(
+                        line_start,
+                        row.prefix_chars,
+                        Some(self.editor.selection),
+                        Some(self.selected_range()),
+                    )
+                });
+        let task_shift = task_row_text_shift(
+            &mut self.painter,
+            model,
+            chunk.line,
+            chunk.font,
+            line_face,
+            self.density,
+            marker_open,
+        );
+        let continuation_indent = line_text_indent(
+            &mut self.painter,
+            model,
+            chunk.line,
+            chunk.font,
+            line_face,
+        ) + task_shift;
         let mut x_offsets = Vec::new();
+        let heading = model
+            .get(chunk.line)
+            .filter(|line| line.kind == "heading")
+            .map(|line| heading_at(&self.headings, line.level));
+        let heading_bold = heading.is_some_and(|style| style.bold);
+        let heading_italic = heading.is_some_and(|style| style.italic);
         line_x_offsets(&mut x_offsets, &mut self.painter, &chars, &hidden, chunk.font, |index| {
-            char_face(model, chunk.line, index, line_face, code_face)
+            char_style(
+                model,
+                chunk.line,
+                index,
+                line_face,
+                code_face,
+                heading_bold,
+                heading_italic,
+            )
         });
+        apply_task_text_shift(&mut x_offsets, model, chunk.line, task_shift);
+        if let Some((line, orig)) = saved_preview_model {
+            self.editor.model[line] = orig;
+        }
         let chunk_start = chunk.start.min(chars.len());
         let chunk_end = chunk.end.min(chars.len());
         let base_x = x_offsets.get(chunk_start).copied().unwrap_or(0.0);
@@ -7106,6 +8460,14 @@ impl SurfaceState {
             if dist < best_dist {
                 best_dist = dist;
                 best_col = col;
+            }
+        }
+        if let Some((_, preview_col, preview_text)) = preview_ref {
+            let preview_len = preview_text.chars().count();
+            if best_col > preview_col + preview_len {
+                best_col -= preview_len;
+            } else if best_col > preview_col {
+                best_col = preview_col;
             }
         }
         (line_start + best_col).min(char_count(&self.editor.text))
@@ -7202,15 +8564,31 @@ impl SurfaceState {
                 if let Some(chunk) = self.editor.wrap.get(visual).copied() {
                     row_h = chunk.height;
                     let raw = logical_line(&self.editor.text, &self.editor.byte_starts, chunk.line);
-                    let chars: Vec<char> = raw.chars().collect();
-                    let hidden = self.hidden_markers(chunk.line, &chars);
+                    let mut chars: Vec<char> = raw.chars().collect();
+                    let hidden = self.hidden_markers(chunk.line, &mut chars);
                     let line_face = self.line_face(chunk.line);
                     let code_face = self.code_face;
                     let model = &self.editor.model;
                     let mut x_offsets = Vec::new();
-                    line_x_offsets(&mut x_offsets, &mut self.painter, &chars, &hidden, chunk.font, |index| {
-                        char_face(model, chunk.line, index, line_face, code_face)
-                    });
+                    let heading = model
+            .get(chunk.line)
+            .filter(|line| line.kind == "heading")
+            .map(|line| heading_at(&self.headings, line.level));
+        let heading_bold = heading.is_some_and(|style| style.bold);
+        let heading_italic = heading.is_some_and(|style| style.italic);
+        line_x_offsets(&mut x_offsets, &mut self.painter, &chars, &hidden, chunk.font, |index| {
+            char_style(
+                model,
+                chunk.line,
+                index,
+                line_face,
+                code_face,
+                heading_bold,
+                heading_italic,
+            )
+        });
+        let task_shift = self.task_shift_at(chunk.line, chunk.font, line_face);
+        apply_task_text_shift(&mut x_offsets, &self.editor.model, chunk.line, task_shift);
                     let chunk_start = chunk.start.min(chars.len());
                     let base_x = x_offsets.get(chunk_start).copied().unwrap_or(0.0);
                     let col = (chunk_start + offset).min(chars.len());
@@ -7230,22 +8608,67 @@ impl SurfaceState {
             })
             .to_string()
         } else {
-            let (visual, offset) = self.visual_for_position(&self.editor.starts, self.editor.selection);
+            let (visual, offset) = self.visual_for_caret(&self.editor.starts);
             let top = self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0);
             let mut row_h = line_h;
             let mut cursor_x = text_x + 1.0 * self.density;
             if let Some(chunk) = self.editor.wrap.get(visual).copied() {
                 row_h = chunk.height;
-                let raw = logical_line(&self.editor.text, &self.editor.byte_starts, chunk.line);
-                let chars: Vec<char> = raw.chars().collect();
-                let hidden = self.hidden_markers(chunk.line, &chars);
+                let preview_info = self
+                    .active_dictation_preview()
+                    .filter(|(line, _, _)| *line == chunk.line)
+                    .map(|(line, col, text)| (line, col, text.to_owned()));
+                let preview_ref = preview_info
+                    .as_ref()
+                    .map(|(line, col, text)| (*line, *col, text.as_str()));
+                let mut raw_scratch = String::new();
+                let raw = effective_line_text(
+                    &self.editor.text,
+                    &self.editor.byte_starts,
+                    chunk.line,
+                    preview_ref,
+                    &mut raw_scratch,
+                );
+                let saved_preview_model =
+                    if preview_ref.is_some() && chunk.line < self.editor.model.len() {
+                        let replacement = crate::markdown::preview_line_model(
+                            &self.editor.model[chunk.line],
+                            raw,
+                        );
+                        let orig =
+                            std::mem::replace(&mut self.editor.model[chunk.line], replacement);
+                        Some((chunk.line, orig))
+                    } else {
+                        None
+                    };
+                let mut chars: Vec<char> = raw.chars().collect();
+                let hidden = self.hidden_markers(chunk.line, &mut chars);
                 let line_face = self.line_face(chunk.line);
                 let code_face = self.code_face;
                 let model = &self.editor.model;
                 let mut x_offsets = Vec::new();
-                line_x_offsets(&mut x_offsets, &mut self.painter, &chars, &hidden, chunk.font, |index| {
-                    char_face(model, chunk.line, index, line_face, code_face)
-                });
+                let heading = model
+            .get(chunk.line)
+            .filter(|line| line.kind == "heading")
+            .map(|line| heading_at(&self.headings, line.level));
+        let heading_bold = heading.is_some_and(|style| style.bold);
+        let heading_italic = heading.is_some_and(|style| style.italic);
+        line_x_offsets(&mut x_offsets, &mut self.painter, &chars, &hidden, chunk.font, |index| {
+            char_style(
+                model,
+                chunk.line,
+                index,
+                line_face,
+                code_face,
+                heading_bold,
+                heading_italic,
+            )
+        });
+        let task_shift = self.task_shift_at(chunk.line, chunk.font, line_face);
+        apply_task_text_shift(&mut x_offsets, &self.editor.model, chunk.line, task_shift);
+                if let Some((line, orig)) = saved_preview_model {
+                    self.editor.model[line] = orig;
+                }
                 let chunk_start = chunk.start.min(chars.len());
                 let base_x = x_offsets.get(chunk_start).copied().unwrap_or(0.0);
                 let col = (chunk_start + offset).min(chars.len());
@@ -7517,6 +8940,8 @@ fn face_from_jni(value: i32) -> Face {
     match value {
         1 => Face::Mono,
         2 => Face::Serif,
+        3 => Face::SourceSans3,
+        4 => Face::Roboto,
         _ => Face::Ui,
     }
 }
@@ -7985,6 +9410,7 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceSetEdit
         state.content_kind = 2;
         if state.editor.text != text {
             state.editor.text = text;
+            state.editor.dictation_preview.clear();
             state.editor.model_dirty = true;
             state.editor.wrap_dirty = true;
             state.editor.starts_dirty = true;
@@ -8253,6 +9679,22 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceTouch(
         _ => String::new(),
     };
     to_java(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetDictationPreview(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    text: JString<'_>,
+) {
+    let text = env
+        .get_string(&text)
+        .map(String::from)
+        .unwrap_or_default();
+    let _ = with_surface(id, |state| {
+        state.set_dictation_preview(&text);
+    });
 }
 
 #[no_mangle]
@@ -8641,7 +10083,7 @@ mod tests {
             let chars: Vec<char> = text.chars().collect();
             let cells = line_cell_offsets(&chars, &[]);
             let mut offsets = Vec::new();
-            line_x_offsets(&mut offsets, &mut painter, &chars, &[], px, |_| Face::Mono);
+            line_x_offsets(&mut offsets, &mut painter, &chars, &[], px, |_| (Face::Mono, false, false));
             assert_eq!(offsets.len(), cells.len(), "{text}");
             for (x, cell_index) in offsets.iter().zip(cells.iter()) {
                 assert!(
@@ -8658,7 +10100,7 @@ mod tests {
         let px = 15.0;
         let chars: Vec<char> = "a😀b".chars().collect();
         let mut offsets = Vec::new();
-        line_x_offsets(&mut offsets, &mut painter, &chars, &[], px, |_| Face::Ui);
+        line_x_offsets(&mut offsets, &mut painter, &chars, &[], px, |_| (Face::Ui, false, false));
         // Without system fonts every non-emoji glyph falls back to 0.6 * px;
         // the emoji keeps its square advance in proportional mode.
         assert_eq!(offsets, vec![0.0, 9.0, 24.0, 33.0]);
@@ -8881,12 +10323,115 @@ mod tests {
     }
 
     #[test]
+    fn task_checkbox_shift_closes_the_gap_on_narrow_cells() {
+        // Roboto's space advance is 0.25em, so three checkbox cells are
+        // narrower than the 1.15em box. The box keeps its size and centering;
+        // the text shifts right by the shortfall.
+        let font = 44.0;
+        let cell = 11.0;
+        let density = 2.75;
+        let size_expected = font * 1.15;
+        let content_left = 66.0;
+        let (x, size, shift) = task_checkbox_layout(
+            content_left,
+            content_left,
+            cell,
+            2,
+            3,
+            font,
+            density,
+            true,
+        );
+        assert_eq!(size, size_expected, "the box keeps its size");
+        assert!(x >= content_left, "the box must not reach into the gutter");
+        let region_start = content_left + 2.0 * cell;
+        let region_end = region_start + 3.0 * cell;
+        let box_center = x + size * 0.5;
+        assert!((box_center - (region_start + region_end) * 0.5).abs() < 0.01);
+        assert!(shift > 0.0, "the text moves right to clear the gap");
+        let text_start = content_left + 2.0 * cell + 3.0 * cell + cell;
+        let gap = text_start + shift - (x + size);
+        assert!(
+            (gap - TASK_CHECKBOX_TEXT_GAP_DP * density).abs() < 0.01,
+            "gap after shift was {gap}"
+        );
+    }
+
+    #[test]
+    fn task_checkbox_shift_is_zero_when_the_cells_are_wide() {
+        // A monospace row has room for the box and a full cell before the
+        // text, so it keeps the desktop-style centering and the raw columns.
+        let font = 44.0;
+        let cell = 26.4;
+        let content_left = 66.0;
+        let (x, size, shift) =
+            task_checkbox_layout(content_left, content_left, cell, 2, 3, font, 2.75, true);
+        let region_start = content_left + 2.0 * cell;
+        let region_end = region_start + 3.0 * cell;
+        let box_center = x + size * 0.5;
+        assert!((box_center - (region_start + region_end) * 0.5).abs() < 0.01);
+        assert_eq!(shift, 0.0);
+    }
+
+    #[test]
+    fn task_text_shift_moves_only_the_content() {
+        let model = crate::markdown::model("- [ ] task");
+        let mut offsets = vec![0.0, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0];
+        apply_task_text_shift(&mut offsets, &model, 0, 5.0);
+        let prefix = model[0].prefix_chars;
+        assert_eq!(offsets[..prefix], [0.0, 4.0, 8.0, 12.0, 16.0, 20.0][..prefix]);
+        assert!(offsets[prefix..].iter().all(|value| value % 4.0 == 5.0 % 4.0));
+    }
+
+    #[test]
+    fn task_text_shift_reaches_eight_dp_with_roboto() {
+        let mut painter = Painter::new();
+        let density = 2.75;
+        let font = 18.0 * density;
+        let face = Face::Roboto;
+        let raw = "- [ ] Невыполненная задача";
+        let model = crate::markdown::model(raw);
+        let row = &model[0];
+        assert_eq!(row.kind, "task");
+        let shift = task_row_text_shift(&mut painter, &model, 0, font, face, density, false);
+        assert!(shift > 0.0, "shift was {shift}");
+        let cell = painter.advance_of_char(' ', font, face, false, false);
+        let (box_x, size, _) = task_checkbox_layout(
+            0.0,
+            0.0,
+            cell,
+            2,
+            3,
+            font,
+            density,
+            true,
+        );
+        let mut chars: Vec<char> = raw.chars().collect();
+        let mut hidden = canonical_hidden(&model, 0, chars.len());
+        clear_closed_task_prefix(&model, 0, 0, &mut hidden, None, None);
+        blank_range(&mut chars, 0, row.prefix_chars);
+        let mut offsets: Vec<f32> = Vec::new();
+        line_x_offsets(&mut offsets, &mut painter, &chars, &hidden, font, |_| {
+            (face, false, false)
+        });
+        for value in offsets.iter_mut().skip(row.prefix_chars) {
+            *value += shift;
+        }
+        let text_x = offsets[row.prefix_chars];
+        let gap = text_x - (box_x + size);
+        assert!(
+            (gap - TASK_CHECKBOX_TEXT_GAP_DP * density).abs() < 0.5,
+            "gap was {gap}, shift {shift}, cell {cell}"
+        );
+    }
+
+    #[test]
     fn task_checkbox_paints_like_obsidian() {
         let palette = SurfacePalette::default();
         let (w, h) = (80usize, 60usize);
         let mut open = vec![0u32; w * h];
         paint_task_checkbox(&mut open, w, h, 10.0, 0.0, 60.0, 40.0, false, &palette, 1.0);
-        // The border is the faint text colour; the inside is the editor bg.
+        // The ring uses the border colour; the inside is the hover surface.
         let border = open[30 * w + 10];
         assert_ne!(border, 0, "the open checkbox has a border");
         assert_eq!(
@@ -8898,12 +10443,17 @@ mod tests {
         let mut done = vec![0u32; w * h];
         paint_task_checkbox(&mut done, w, h, 10.0, 0.0, 60.0, 40.0, true, &palette, 1.0);
         assert_eq!(
-            done[30 * w + 30],
+            done[45 * w + 14],
             logical(palette.accent),
             "the done checkbox is filled with the accent"
         );
         assert!(
-            done.iter().any(|pixel| *pixel == logical(0xffffff)),
+            done.iter().any(|pixel| {
+                let r = pixel & 0xff;
+                let g = (pixel >> 8) & 0xff;
+                let b = (pixel >> 16) & 0xff;
+                r > 200 && g > 200 && b > 200
+            }),
             "the done checkbox carries a light check mark"
         );
     }
@@ -9068,7 +10618,7 @@ mod tests {
                             && target_x <= text_start + full_width
                         {
                             let max_error =
-                                painter.advance_of_char('M', font, face).max(4.0) + 2.0;
+                                painter.advance_of_char('M', font, face, false, false).max(4.0) + 2.0;
                             assert!(
                                 (caret_x - (cell_x + target_x)).abs() <= max_error,
                                 "caret is off the tap: line {line} col {col} tap {target_x} caret_x {caret_x} text_start {text_start} full {full_width}"
@@ -9412,6 +10962,60 @@ mod tests {
     }
 
     #[test]
+    fn numbered_continuation_rows_hang_under_the_text() {
+        let text = "1. aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa";
+        let starts = line_starts(text).0;
+        let model = crate::markdown::model(text);
+        let mut painter = Painter::new();
+        let line_fonts = vec![(15.0, Face::Mono)];
+        let rows = wrap_layout(
+            text,
+            &starts,
+            200.0,
+            &mut painter,
+            &line_fonts,
+            &model,
+            Face::Mono,
+            15.0,
+            22.0,
+            1.0,
+            false,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+        );
+        assert!(rows.len() > 1, "the numbered item wraps");
+        let indent = line_text_indent(&mut painter, &model, 0, 15.0, Face::Mono);
+        let cell = painter.advance(15.0, Face::Mono);
+        assert!(
+            indent >= 2.5 * cell,
+            "the indent and the number reserve their column: {indent}"
+        );
+        let max_chars = ((200.0 - indent) / cell).floor() as usize + 1;
+        for row in &rows {
+            let len = row.end - row.start;
+            assert!(
+                len <= max_chars,
+                "a numbered row ignores the hanging indent: {len} > {max_chars}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_lists_use_the_desktop_guide_columns() {
+        let model = crate::markdown::model(
+            "1. one\n    1. nested\n        1. deep\n\n- tail\n  - tight\n",
+        );
+        let guides = list_block_guide_map(&model);
+        assert!(guides[0].is_empty(), "a top-level item has no guide");
+        assert_eq!(guides[1], vec![0.5], "the guide hangs under the parent number");
+        assert_eq!(guides[2], vec![0.5, 4.5]);
+        assert!(guides[3].is_empty(), "a blank line ends the block");
+        assert!(guides[4].is_empty(), "a top-level bullet has no guide");
+        assert_eq!(guides[5], vec![0.5], "the next block measures its own step");
+    }
+
+    #[test]
     fn quote_wrap_reserves_the_marker_column_and_gap() {
         let chars: Vec<char> = "x ".repeat(80).chars().collect();
         let hidden = vec![false; chars.len()];
@@ -9584,5 +11188,201 @@ mod tests {
         assert_eq!(rows[1].height, 0.0, "the separator line has no height");
         assert!(rows[0].height > 22.0, "table rows carry vertical padding");
     }
+
+    #[test]
+    fn wavy_line_sits_on_the_solid_line_bottom() {
+        let solid = grammar_line_segments(
+            0.0,
+            100.0,
+            crate::markdown::GrammarLine::Solid,
+            30.0,
+            8.0,
+            0.0,
+            0.0,
+            40.0,
+        );
+        let wavy = grammar_line_segments(
+            0.0,
+            100.0,
+            crate::markdown::GrammarLine::Wavy,
+            30.0,
+            8.0,
+            0.0,
+            0.0,
+            40.0,
+        );
+        let solid_bottom = solid[0].1 + solid[0].3;
+        let wavy_bottom = wavy
+            .iter()
+            .map(|segment| segment.1 + segment.3)
+            .fold(0.0f32, f32::max);
+        let wavy_top = wavy
+            .iter()
+            .map(|segment| segment.1)
+            .fold(f32::MAX, f32::min);
+        assert!((solid_bottom - wavy_bottom).abs() <= 1.0);
+        assert!(solid_bottom - wavy_top >= 6.0, "wave is too flat");
+    }
+
+    #[test]
+    fn dark_theme_lightens_black_grammar_colors() {
+        let palette = SurfacePalette::default();
+        let black = grammar_color_on_surface(0x000000, &palette);
+        assert_ne!(black, 0x000000);
+        let luma = |rgb: u32| {
+            let r = (rgb >> 16) & 0xff;
+            let g = (rgb >> 8) & 0xff;
+            let b = rgb & 0xff;
+            (r * 299 + g * 587 + b * 114) / 1000
+        };
+        assert!(luma(black) >= 110, "black became {black:06x}");
+
+        // A colour that already contrasts with the dark surface keeps its hue.
+        assert_eq!(grammar_color_on_surface(0xff0000, &palette), 0xff0000);
+    }
+
+    #[test]
+    fn light_theme_keeps_grammar_colors_verbatim() {
+        let palette = SurfacePalette {
+            editor_background: 0xffffff,
+            ..SurfacePalette::default()
+        };
+        assert_eq!(grammar_color_on_surface(0x000000, &palette), 0x000000);
+    }
+
+    #[test]
+    fn inline_code_delimiters_keep_their_cell_as_chip_padding() {
+        let model = crate::markdown::model("a `x` b");
+        let mut chars: Vec<char> = "a `x` b".chars().collect();
+        let mut hidden = canonical_hidden(&model, 0, chars.len());
+        keep_inline_code_delims(&model, 0, &mut chars, &mut hidden);
+
+        // The backticks become blanks: they reserve the chip's padding but
+        // paint nothing. Nothing stays collapsed.
+        assert_eq!(chars.iter().collect::<String>(), "a  x  b");
+        assert!(!hidden.iter().any(|flag| *flag));
+        assert_eq!(inline_code_chips(&model, 0, chars.len()), vec![(2, 5)]);
+    }
+
+    #[test]
+    fn other_markers_still_collapse() {
+        let model = crate::markdown::model("**b** `c`");
+        let mut chars: Vec<char> = "**b** `c`".chars().collect();
+        let mut hidden = canonical_hidden(&model, 0, chars.len());
+        keep_inline_code_delims(&model, 0, &mut chars, &mut hidden);
+
+        // Bold markers stay hidden, inline-code delimiters become blanks.
+        assert!(hidden[0] && hidden[1] && hidden[3] && hidden[4]);
+        assert!(!hidden[6] && !hidden[8]);
+        assert_eq!(chars[6], ' ');
+        assert_eq!(chars[8], ' ');
+    }
+
+    #[test]
+    fn inline_code_chip_follows_the_heading_prefix() {
+        let line = "## Заголовок с `кодом`";
+        let model = crate::markdown::model(line);
+        let chips = inline_code_chips(&model, 0, line.chars().count());
+        let start = "## Заголовок с ".chars().count();
+        assert_eq!(chips, vec![(start, start + 7)]);
+    }
+
+    #[test]
+    fn inline_code_chip_maps_inside_a_grammar_member() {
+        let line = "::p{green}[**a** `b`]";
+        let model = crate::markdown::model(line);
+        let chips = inline_code_chips(&model, 0, line.chars().count());
+        let covered: Vec<String> = chips
+            .iter()
+            .map(|(start, end)| {
+                line.chars()
+                    .skip(*start)
+                    .take(end - start)
+                    .collect::<String>()
+            })
+            .collect();
+        assert_eq!(covered, vec!["`b`".to_string()]);
+    }
+
+    #[test]
+    fn revealed_delimiters_keep_their_glyph() {
+        let model = crate::markdown::model("`x`");
+        let mut chars: Vec<char> = "`x`".chars().collect();
+        let mut hidden = vec![false; chars.len()];
+        keep_inline_code_delims(&model, 0, &mut chars, &mut hidden);
+        assert_eq!(chars.iter().collect::<String>(), "`x`");
+    }
+
+    #[test]
+    fn dictation_preview_is_ephemeral_reflows_and_is_replaced_on_insert() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 180, 320, 1.0);
+        state.editor.text = "hello world".to_string();
+        state.editor.language.clear();
+        state.editor.selection = 5;
+        state.editor.anchor = 5;
+        state.mark_edited();
+
+        let (_, _, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        assert_eq!(state.editor.wrap.len(), 1);
+        assert_eq!(state.editor.wrap[0].end, 11);
+
+        // Draft splices visually at the caret, wraps across lines, and leaves
+        // document text and undo history untouched.
+        state.set_dictation_preview(" brave new streaming phrase");
+        assert_eq!(state.editor.text, "hello world");
+        assert!(!state.editor.history.can_undo());
+        assert_eq!(state.editor.selection, 5);
+
+        state.ensure_wrap(content);
+        assert!(state.editor.wrap.len() >= 2, "draft should reflow across visual rows");
+        let (caret_visual, caret_offset) = state.visual_for_caret(&state.editor.starts);
+        let chunk = state.editor.wrap[caret_visual];
+        assert_eq!(
+            chunk.start + caret_offset,
+            5 + " brave new streaming phrase".chars().count()
+        );
+
+        // Painting produces accent-coloured underline pixels on the visual row
+        // without corrupting the stored markdown model.
+        let mut pixels = vec![logical(palette().editor_background); state.width * state.height];
+        state.draw_editor(&mut pixels);
+        assert_eq!(state.editor.model.len(), 1);
+        assert_eq!(state.editor.model[0].raw, "hello world");
+        let accent = logical(palette().accent);
+        let accent_pixels = pixels.iter().filter(|&&p| p == accent).count();
+        assert!(accent_pixels > 0, "expected underline and caret pixels in accent colour");
+
+        // Finalized phrase atomically clears the draft and records one undo step.
+        state.insert(" Brave new phrase.");
+        assert!(state.editor.dictation_preview.is_empty());
+        assert_eq!(state.editor.text, "hello Brave new phrase. world");
+        assert!(state.editor.history.can_undo());
+    }
+
+    #[test]
+    fn dictation_preview_works_in_code_files_without_markdown_model() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 160, 240, 1.0);
+        state.editor.text = "let x = 1;".to_string();
+        state.editor.language = "rust".to_string();
+        state.editor.selection = 10;
+        state.editor.anchor = 10;
+        state.mark_edited();
+
+        state.set_dictation_preview(" // comment that wraps across rows");
+        let (_, _, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        assert!(state.editor.model.is_empty());
+        assert!(state.editor.wrap.len() >= 2);
+        let (caret_visual, caret_offset) = state.visual_for_caret(&state.editor.starts);
+        assert_eq!(
+            state.editor.wrap[caret_visual].start + caret_offset,
+            10 + " // comment that wraps across rows".chars().count()
+        );
+    }
 }
+
 // touch
+
+
+

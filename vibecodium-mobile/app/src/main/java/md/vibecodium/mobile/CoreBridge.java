@@ -115,6 +115,8 @@ public final class CoreBridge {
 
     public static native void nativeTreeSetScrollX(int id, float x);
 
+    public static native void nativeEditorSetDictationPreview(int id, String text);
+
     public static native String nativeEditorInsert(int id, String text);
 
     public static native String nativeEditorReplace(int id, int start, int end, String text);
@@ -199,6 +201,35 @@ public final class CoreBridge {
 
     /** Toggles the table under the caret between grid and raw source. */
     public static native boolean nativeEditorToggleTableSource(int id);
+
+    // ------------------------------------------------------------- dictation
+
+    /** Gives cpal's AAudio backend the JVM and application Context. */
+    public static native void nativeInitAndroidContext(android.content.Context context);
+
+    /** Creates the dictation handle; `dataDir` is the app's files directory. */
+    public static native String nativeDictationInit(String dataDir);
+
+    /** Starts microphone recognition; `termsJson` is a JSON array of hotwords. */
+    public static native String nativeDictationStart(String termsJson, boolean english);
+
+    public static native void nativeDictationPause();
+
+    public static native void nativeDictationStop();
+
+    public static native void nativeDictationClose();
+
+    /** Drains draft/final updates, levels and the current phase as JSON. */
+    public static native String nativeDictationTake();
+
+    /** Installed tier, download progress, disk usage and missing bytes. */
+    public static native String nativeDictationStatus(String tier, boolean english);
+
+    public static native String nativeDictationInstall(String tier, boolean english);
+
+    public static native void nativeDictationCancel();
+
+    public static native String nativeDictationRemove();
 
     public static int[] rasterizeEmoji(String text, float px) {
         if (text == null || text.isEmpty()) return null;

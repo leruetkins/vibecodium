@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Bundle
@@ -19,11 +20,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
-import android.view.ActionMode
 import android.view.Choreographer
 import android.view.KeyEvent
-import android.view.Menu
-import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
@@ -75,6 +73,21 @@ private const val BAND_TRIGGER_RATIO = 0.75f
 
 /** Smallest band origin move worth a repaint. */
 private const val BAND_MIN_MOVE_RATIO = 0.15f
+
+/**
+ * Where the Compose selection toolbar should sit and which clipboard actions
+ * are available. All rectangles are in window pixels.
+ */
+data class SelectionToolbarState(
+    /** Top line of the selection (or the caret line) — the toolbar floats above it. */
+    val anchor: RectF,
+    /** Bottom of the caret / selection end — the expanded menu opens under it. */
+    val caret: RectF,
+    val canCut: Boolean,
+    val canCopy: Boolean,
+    val canPaste: Boolean,
+    val hasSelection: Boolean,
+)
 
 /**
  * Shared TextureView plumbing: one native ANativeWindow per view and a single
@@ -718,8 +731,8 @@ class NativeTreeView(
     }
 
     private fun startTreeFling(vy: Float) {
-        val viewport = runCatching { JSONObject(CoreBridge.nativeTreeViewport(surfaceId)) }.getOrNull()
-            ?: return
+        val viewport = runCatching { JSONObject(CoreBridge.nativeTreeViewport(surfaceId)) }.getOrNull() ?: return
+
         val scroll = viewport.optDouble("scroll", 0.0).toFloat()
         val maxY = viewport.optDouble("max_y", 0.0).toFloat()
         if (maxY <= 0f) return
@@ -1150,16 +1163,10 @@ class NativeEditorView(
         }
     }
 
-    private companion object {
-        const val MENU_COPY = 1
-        const val MENU_CUT = 2
-        const val MENU_PASTE = 3
-        const val MENU_SELECT_ALL = 4
-    }
-
     private var mirrorText = ""
     private var mirrorSelection = 0
     private var mirrorAnchor = 0
+    private var dictationPreview = ""
     private var lastLanguage = ""
     @Volatile
     private var lastPath: String? = null
@@ -1189,8 +1196,8 @@ class NativeEditorView(
     private var draggingHandle = -1
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
-    private var actionMode: ActionMode? = null
-    private var insertionActionMode: ActionMode? = null
+    private var selectionToolbarVisible = false
+    private var onSelectionToolbarChange: ((SelectionToolbarState?) -> Unit)? = null
     private var magnifier: Magnifier? = null
     private val hideInsertionRunnable = Runnable { applyInsertionHandleVisible(false) }
     private var bottomInset = -1f
@@ -1292,108 +1299,7 @@ class NativeEditorView(
             longPressWordEnd = maxOf(mirrorAnchor, mirrorSelection)
             requestRender()
             helper.invalidateRoot()
-            showSelectionActions()
-        }
-    }
-
-    private val selectionCallback = object : ActionMode.Callback2() {
-        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-            if (selectionNonEmpty()) {
-                menu.add(Menu.NONE, MENU_COPY, 0, "Copy")
-                if (!inPreview) {
-                    menu.add(Menu.NONE, MENU_CUT, 1, "Cut")
-                }
-            }
-            if (!inPreview) {
-                menu.add(Menu.NONE, MENU_PASTE, 2, "Paste")
-            }
-            menu.add(Menu.NONE, MENU_SELECT_ALL, 3, "Select all")
-            return true
-        }
-
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
-
-        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            when (item.itemId) {
-                MENU_COPY -> copySelection()
-                MENU_CUT -> {
-                    copySelection()
-                    applyDelete(0, 0)
-                }
-                MENU_PASTE -> pasteClipboard()
-                MENU_SELECT_ALL -> {
-                    selectNative(0, mirrorText.length)
-                    mode.invalidate()
-                    mode.invalidateContentRect()
-                    return true
-                }
-            }
-            mode.finish()
-            return true
-        }
-
-        override fun onDestroyActionMode(mode: ActionMode) {
-            actionMode = null
-        }
-
-        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
-            syncHandles()
-            val start = startHandle
-            val end = endHandle
-            if (start == null || end == null) {
-                outRect.set(0, 0, 0, 0)
-                return
-            }
-            val left = minOf(start.x - handleSize, end.x).toInt().coerceAtLeast(0)
-            val right = maxOf(start.x, end.x + handleSize).toInt().coerceAtMost(width)
-            val top = (minOf(start.y, end.y) - handleRowHeight).toInt().coerceAtLeast(0)
-            val bottom = (maxOf(start.y, end.y) + handleSize).toInt().coerceAtMost(height)
-            outRect.set(left, top, right, bottom)
-        }
-    }
-
-    private val insertionCallback = object : ActionMode.Callback2() {
-        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val hasClip = clipboard?.hasPrimaryClip() == true
-            if (hasClip) {
-                menu.add(Menu.NONE, MENU_PASTE, 0, "Paste")
-            }
-            menu.add(Menu.NONE, MENU_SELECT_ALL, 1, "Select all")
-            return true
-        }
-
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
-
-        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            when (item.itemId) {
-                MENU_PASTE -> pasteClipboard()
-                MENU_SELECT_ALL -> {
-                    selectNative(0, mirrorText.length)
-                    mode.finish()
-                    showSelectionActions()
-                    return true
-                }
-            }
-            mode.finish()
-            return true
-        }
-
-        override fun onDestroyActionMode(mode: ActionMode) {
-            insertionActionMode = null
-        }
-
-        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
-            val ins = insertionHandle
-            if (ins == null) {
-                outRect.set(0, 0, 0, 0)
-                return
-            }
-            val left = (ins.x - handleSize).toInt().coerceAtLeast(0)
-            val right = (ins.x + handleSize).toInt().coerceAtMost(width)
-            val top = (ins.y - handleRowHeight * 1.5f).toInt().coerceAtLeast(0)
-            val bottom = (ins.y + handleSize).toInt().coerceAtMost(height)
-            outRect.set(left, top, right, bottom)
+            showActionsForSelection()
         }
     }
 
@@ -1511,7 +1417,6 @@ class NativeEditorView(
     init {
         textureView.isOpaque = true
         ViewCompat.setAccessibilityDelegate(this, helper)
-        addView(scrollbarOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         bottomInset = idleBottomInsetPx
     }
 
@@ -1589,13 +1494,15 @@ class NativeEditorView(
     fun setEditorPreview(preview: Boolean) {
         if (preview == inPreview) return
         inPreview = preview
+        if (preview) dictationPreview = ""
         postRenderTask {
             CoreBridge.nativeEditorSetPreview(surfaceId, preview)
+            if (preview) CoreBridge.nativeEditorSetDictationPreview(surfaceId, "")
         }
         stopFling()
         recycleVelocity()
-        actionMode?.finish()
-        insertionActionMode?.finish()
+        hideSelectionToolbar()
+        hideSelectionToolbar()
         if (preview) {
             applyInsertionHandleVisible(false)
             hideKeyboard()
@@ -1816,8 +1723,8 @@ class NativeEditorView(
         if (gainFocus || inPreview) {
             startCaretBlink()
         } else {
-            actionMode?.finish()
-            insertionActionMode?.finish()
+            hideSelectionToolbar()
+            hideSelectionToolbar()
             if (inPreview) {
                 stopCaretBlink()
                 applyInsertionHandleVisible(false)
@@ -1842,7 +1749,7 @@ class NativeEditorView(
         if (visibility != View.VISIBLE) {
             wasHidden = true
             saveViewport()
-            actionMode?.finish()
+            hideSelectionToolbar()
             removeCallbacks(caretBlink)
             clearFocus()
             hideKeyboard()
@@ -1877,8 +1784,8 @@ class NativeEditorView(
     }
 
     private fun refreshLayoutInfo() {
-        val info = runCatching { JSONObject(CoreBridge.nativeEditorLayoutInfo(surfaceId)) }
-            .getOrNull() ?: return
+        val info = runCatching { JSONObject(CoreBridge.nativeEditorLayoutInfo(surfaceId)) }.getOrNull() ?: return
+
         layoutRowHeight = info.optDouble(
             "row_height",
             (22.0 * resources.displayMetrics.density).roundToInt().toDouble(),
@@ -1966,6 +1873,7 @@ class NativeEditorView(
             lastLanguage,
         )
         CoreBridge.nativeEditorSelection(surfaceId, mirrorAnchor, mirrorSelection)
+        if (dictationPreview.isNotEmpty()) CoreBridge.nativeEditorSetDictationPreview(surfaceId, dictationPreview)
         CoreBridge.nativeEditorSetBottomInset(
             surfaceId,
             if (bottomInset >= 0f) bottomInset else idleBottomInsetPx,
@@ -2029,6 +1937,7 @@ class NativeEditorView(
         composingStart = -1
         composingEnd = -1
         lastLanguage = nextLanguage
+        dictationPreview = ""
         refreshLines()
         val viewport = if (pathChanged) loadViewport(path) else null
         if (pathChanged) {
@@ -2166,11 +2075,28 @@ class NativeEditorView(
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { moveCaretBy(-1, event.isShiftPressed); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { moveCaretBy(1, event.isShiftPressed); return true }
+            KeyEvent.KEYCODE_DPAD_UP -> { moveCaretVertically(-1, event.isShiftPressed); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> { moveCaretVertically(1, event.isShiftPressed); return true }
+            KeyEvent.KEYCODE_MOVE_HOME -> {
+                if (event.isCtrlPressed) moveCaretDocumentEdge(false, event.isShiftPressed)
+                else moveCaretLineEdge(false, event.isShiftPressed)
+                return true
+            }
+            KeyEvent.KEYCODE_MOVE_END -> {
+                if (event.isCtrlPressed) moveCaretDocumentEdge(true, event.isShiftPressed)
+                else moveCaretLineEdge(true, event.isShiftPressed)
+                return true
+            }
+            KeyEvent.KEYCODE_PAGE_UP -> { moveCaretVertically(-10, event.isShiftPressed); return true }
+            KeyEvent.KEYCODE_PAGE_DOWN -> { moveCaretVertically(10, event.isShiftPressed); return true }
+        }
         if (event.isCtrlPressed) {
             when (keyCode) {
                 KeyEvent.KEYCODE_A -> {
-                    selectNative(0, mirrorText.length)
-                    showSelectionActions()
+                    selectAllText()
                     return true
                 }
                 KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_X -> {
@@ -2211,6 +2137,11 @@ class NativeEditorView(
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_ENTER) {
+            // Fast typing leaves a word composing; a newline must end it, or
+            // the next composition replaces the line break instead of moving
+            // to the next line.
+            composingStart = -1
+            composingEnd = -1
             applyInsert("\n")
             return true
         }
@@ -2324,6 +2255,10 @@ class NativeEditorView(
             }
             composingStart = start
             composingEnd = mirrorSelection
+            // Publish the new composition range to the IME. Without this the
+            // update sent by applyInsert/applyReplace still carries the old
+            // range, and some keyboards keep their caps state in between.
+            notifySelectionChanged()
             return true
         }
 
@@ -2378,6 +2313,30 @@ class NativeEditorView(
             if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_MULTIPLE) {
                 return true
             }
+            val repeat = if (event.action == KeyEvent.ACTION_MULTIPLE) maxOf(1, event.repeatCount) else 1
+            val shift = event.isShiftPressed
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { moveCaretBy(-repeat, shift); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { moveCaretBy(repeat, shift); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { moveCaretVertically(-repeat, shift); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { moveCaretVertically(repeat, shift); return true }
+                KeyEvent.KEYCODE_MOVE_HOME -> {
+                    if (event.isCtrlPressed) moveCaretDocumentEdge(false, shift)
+                    else moveCaretLineEdge(false, shift)
+                    return true
+                }
+                KeyEvent.KEYCODE_MOVE_END -> {
+                    if (event.isCtrlPressed) moveCaretDocumentEdge(true, shift)
+                    else moveCaretLineEdge(true, shift)
+                    return true
+                }
+                KeyEvent.KEYCODE_PAGE_UP -> { moveCaretVertically(-10 * repeat, shift); return true }
+                KeyEvent.KEYCODE_PAGE_DOWN -> { moveCaretVertically(10 * repeat, shift); return true }
+                KeyEvent.KEYCODE_A -> if (event.isCtrlPressed) { selectAllText(); return true }
+                KeyEvent.KEYCODE_C -> if (event.isCtrlPressed) { copySelectionToClipboard(); return true }
+                KeyEvent.KEYCODE_X -> if (event.isCtrlPressed) { cutSelectionToClipboard(); return true }
+                KeyEvent.KEYCODE_V -> if (event.isCtrlPressed) { pasteFromClipboard(); return true }
+            }
             return when (event.keyCode) {
                 KeyEvent.KEYCODE_DEL -> {
                     if (selectionNonEmpty()) {
@@ -2410,11 +2369,23 @@ class NativeEditorView(
                     } else {
                         1
                     }
+                    composingStart = -1
+                    composingEnd = -1
                     applyInsert("\n".repeat(count))
                     true
                 }
                 else -> super.sendKeyEvent(event)
             }
+        }
+
+        override fun performContextMenuAction(id: Int): Boolean {
+            when (id) {
+                android.R.id.selectAll -> { selectAllText(); return true }
+                android.R.id.copy -> { copySelectionToClipboard(); return true }
+                android.R.id.cut -> { cutSelectionToClipboard(); return true }
+                android.R.id.paste -> { pasteFromClipboard(); return true }
+            }
+            return super.performContextMenuAction(id)
         }
 
         override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence {
@@ -2436,7 +2407,14 @@ class NativeEditorView(
 
         override fun getCursorCapsMode(reqModes: Int): Int {
             val cursor = mirrorSelection.coerceIn(0, mirrorText.length)
-            return TextUtils.getCapsMode(mirrorText, cursor, reqModes)
+            var mode = TextUtils.getCapsMode(mirrorText, cursor, reqModes)
+            if (lastLanguage.isEmpty() &&
+                reqModes and TextUtils.CAP_MODE_SENTENCES != 0 &&
+                cursorAtMarkdownLineStart(mirrorText, cursor)
+            ) {
+                mode = mode or TextUtils.CAP_MODE_SENTENCES
+            }
+            return mode
         }
 
         override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText {
@@ -2459,6 +2437,11 @@ class NativeEditorView(
             composingStart = -1
             composingEnd = -1
             selectNative(start, end)
+            val min = minOf(start, end)
+            val max = maxOf(start, end)
+            if (min == 0 && max == mirrorText.length && mirrorText.isNotEmpty()) {
+                showSelectionActions()
+            }
             return true
         }
     }
@@ -2488,7 +2471,8 @@ class NativeEditorView(
         if (inPreview) return null
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_ACTION_NONE
@@ -2504,8 +2488,8 @@ class NativeEditorView(
     private fun selectionNonEmpty(): Boolean = mirrorAnchor != mirrorSelection
 
     private fun syncHandles() {
-        val info = runCatching { JSONObject(CoreBridge.nativeEditorSelectionHandles(surfaceId)) }
-            .getOrNull() ?: return
+        val info = runCatching { JSONObject(CoreBridge.nativeEditorSelectionHandles(surfaceId)) }.getOrNull() ?: return
+
         handleSize = info.optDouble("size", handleSize.toDouble()).toFloat()
         handleRowHeight = info.optDouble("row_height", handleRowHeight.toDouble()).toFloat()
 
@@ -2516,6 +2500,7 @@ class NativeEditorView(
                 startHandle = null
                 endHandle = null
                 insertionHandle = null
+                notifySelectionToolbar()
                 return
             }
             startHandle = PointF(
@@ -2540,32 +2525,102 @@ class NativeEditorView(
                 insertionHandle = null
             }
         }
+        if (selectionToolbarVisible) notifySelectionToolbar()
+    }
+
+    /** Builds the Compose selection-toolbar state from the current handles. */
+    private fun selectionToolbarState(): SelectionToolbarState? {
+        val location = IntArray(2)
+        getLocationInWindow(location)
+        val offsetX = location[0].toFloat()
+        val offsetY = location[1].toFloat()
+        val hasSelection = selectionNonEmpty()
+        val anchor: RectF
+        val caret: RectF
+        if (hasSelection) {
+            val start = startHandle ?: return null
+            val end = endHandle ?: return null
+            val top = minOf(start.y, end.y) - handleRowHeight + offsetY
+            anchor = RectF(
+                minOf(start.x, end.x) + offsetX,
+                top,
+                maxOf(start.x, end.x) + offsetX,
+                top + handleRowHeight,
+            )
+            val bottom = end.y + offsetY
+            caret = RectF(end.x + offsetX, bottom - handleRowHeight, end.x + offsetX, bottom)
+        } else {
+            val cursor = insertionHandle ?: return null
+            val bottom = cursor.y + offsetY
+            anchor = RectF(
+                cursor.x + offsetX,
+                bottom - handleRowHeight,
+                cursor.x + offsetX,
+                bottom,
+            )
+            caret = anchor
+        }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        return SelectionToolbarState(
+            anchor = anchor,
+            caret = caret,
+            canCut = hasSelection && !inPreview,
+            canCopy = hasSelection && !inPreview,
+            canPaste = !inPreview && clipboard?.hasPrimaryClip() == true,
+            hasSelection = hasSelection,
+        )
+    }
+
+    private fun notifySelectionToolbar() {
+        if (!selectionToolbarVisible) return
+        val state = selectionToolbarState()
+        if (state == null) {
+            selectionToolbarVisible = false
+            onSelectionToolbarChange?.invoke(null)
+        } else {
+            onSelectionToolbarChange?.invoke(state)
+        }
+    }
+
+    private fun hideSelectionToolbar() {
+        if (!selectionToolbarVisible) return
+        selectionToolbarVisible = false
+        onSelectionToolbarChange?.invoke(null)
     }
 
     private fun showSelectionActions() {
-        if (!selectionNonEmpty()) {
-            actionMode?.finish()
+        if (!selectionNonEmpty() || inPreview) {
+            hideSelectionToolbar()
             return
         }
         stopCaretBlink()
-        insertionActionMode?.finish()
+        selectionToolbarVisible = true
         syncHandles()
-        val current = actionMode
-        if (current == null) {
-            actionMode = runCatching { startActionMode(selectionCallback, ActionMode.TYPE_FLOATING) }.getOrNull()
-        } else {
-            current.invalidate()
-            current.invalidateContentRect()
-        }
+        notifySelectionToolbar()
     }
 
     private fun showInsertionActions() {
         if (inPreview) return
-        actionMode?.finish()
-        insertionActionMode?.finish()
+        selectionToolbarVisible = true
         syncHandles()
-        if (insertionHandle == null) return
-        insertionActionMode = runCatching { startActionMode(insertionCallback, ActionMode.TYPE_FLOATING) }.getOrNull()
+        if (insertionHandle == null) {
+            hideSelectionToolbar()
+            return
+        }
+        notifySelectionToolbar()
+    }
+
+    /** Selection bar for a word, or the caret bar when the line has no word. */
+    private fun showActionsForSelection() {
+        if (selectionNonEmpty()) {
+            showSelectionActions()
+        } else if (!inPreview) {
+            requestFocus()
+            startCaretBlink()
+            applyInsertionHandleVisible(true)
+            onCaretPlaced?.invoke()
+            showInsertionActions()
+        }
     }
 
     fun applyInsertionHandleVisible(visible: Boolean) {
@@ -2577,7 +2632,7 @@ class NativeEditorView(
             syncHandles()
         } else {
             insertionHandle = null
-            insertionActionMode?.finish()
+            hideSelectionToolbar()
         }
     }
 
@@ -2606,10 +2661,68 @@ class NativeEditorView(
             startCaretBlink()
         }
         syncHandles()
-        actionMode?.invalidateContentRect()
+        notifySelectionToolbar()
         notifySelectionChanged()
         requestRender()
         helper.invalidateRoot()
+    }
+
+    fun setSelectionRange(start: Int, end: Int) {
+        selectNative(start, end)
+    }
+
+    private fun lineIndexAt(offset: Int): Int {
+        if (lineStarts.isEmpty()) return 0
+        val index = lineStarts.binarySearch(offset)
+        return if (index >= 0) index else (-index - 2).coerceIn(0, lineStarts.lastIndex)
+    }
+
+    private fun lineEndOffset(line: Int): Int {
+        val start = lineStarts.getOrElse(line) { 0 }.coerceIn(0, mirrorText.length)
+        return if (line + 1 < lineStarts.size) {
+            (lineStarts[line + 1] - 1).coerceIn(start, mirrorText.length)
+        } else {
+            mirrorText.length
+        }
+    }
+
+    private fun moveCaretTo(target: Int, extend: Boolean) {
+        val clamped = target.coerceIn(0, mirrorText.length)
+        hideSelectionToolbar()
+        if (extend) selectNative(mirrorAnchor, clamped) else selectNative(clamped, clamped)
+        CoreBridge.nativeEditorScrollToCursor(surfaceId)
+        requestRender()
+    }
+
+    fun moveCaretBy(delta: Int, extend: Boolean) {
+        if (inPreview || delta == 0) return
+        val head = mirrorSelection.coerceIn(0, mirrorText.length)
+        val target = runCatching { Character.offsetByCodePoints(mirrorText, head, delta) }
+            .getOrDefault(head + delta)
+        moveCaretTo(target, extend)
+    }
+
+    fun moveCaretVertically(lines: Int, extend: Boolean) {
+        if (inPreview || lines == 0 || lineStarts.isEmpty()) return
+        val head = mirrorSelection.coerceIn(0, mirrorText.length)
+        val line = lineIndexAt(head)
+        val targetLine = (line + lines).coerceIn(0, lineStarts.lastIndex)
+        val column = head - lineStarts[line].coerceIn(0, mirrorText.length)
+        val start = lineStarts[targetLine].coerceIn(0, mirrorText.length)
+        val target = (start + column).coerceIn(start, lineEndOffset(targetLine))
+        moveCaretTo(target, extend)
+    }
+
+    fun moveCaretLineEdge(toEnd: Boolean, extend: Boolean) {
+        if (inPreview || lineStarts.isEmpty()) return
+        val head = mirrorSelection.coerceIn(0, mirrorText.length)
+        val line = lineIndexAt(head)
+        moveCaretTo(if (toEnd) lineEndOffset(line) else lineStarts[line], extend)
+    }
+
+    fun moveCaretDocumentEdge(toEnd: Boolean, extend: Boolean) {
+        if (inPreview) return
+        moveCaretTo(if (toEnd) mirrorText.length else 0, extend)
     }
 
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
@@ -2640,7 +2753,7 @@ class NativeEditorView(
                 postRenderTask {
                     CoreBridge.nativeEditorSetScroll(surfaceId, scrollForRust, knownScrollX)
                 }
-                insertionActionMode?.finish()
+                hideSelectionToolbar()
                 val handle = handleAt(event.x, event.y)
                 if (handle >= 0) {
                     draggingHandle = handle
@@ -2656,12 +2769,9 @@ class NativeEditorView(
                             updateMagnifier(point.x, point.y - handleRowHeight / 2f)
                         }
                     }
-                    actionMode?.finish()
-                    insertionActionMode?.finish()
+                    hideSelectionToolbar()
+                    hideSelectionToolbar()
                     recycleVelocity()
-                    if (handle == 2) {
-                        postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
-                    }
                     return true
                 }
                 postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
@@ -2732,6 +2842,7 @@ class NativeEditorView(
                     val totalDx = x - downX
                     if (kotlin.math.abs(totalDy) > threshold || kotlin.math.abs(totalDx) > threshold) {
                         dragged = true
+                        hideSelectionToolbar()
                         removeCallbacks(longPress)
                         // A wide table pans sideways; a vertical gesture keeps
                         // scrolling the document.
@@ -2819,10 +2930,10 @@ class NativeEditorView(
                     if (selectionNonEmpty()) {
                         showSelectionActions()
                     } else {
-                        if (!wasDragged && releasedHandle == 2) {
-                            showInsertionActions()
-                        }
+                        // A tap on the droplet must not cover it with a toolbar;
+                        // the caret toolbar is available via long-press.
                         applyInsertionHandleVisible(true)
+                        post { syncHandles() }
                     }
                     return true
                 }
@@ -2845,7 +2956,7 @@ class NativeEditorView(
                     }
                     saveViewport()
                     requestRender()
-                    showSelectionActions()
+                    showActionsForSelection()
                     return true
                 }
                 if (!dragged) {
@@ -2864,7 +2975,7 @@ class NativeEditorView(
                         requestFocus()
                         requestRender()
                         helper.invalidateRoot()
-                        showSelectionActions()
+                        showActionsForSelection()
                         return true
                     } else {
                         if (handleCodeTap(event.x, event.y)) {
@@ -2880,12 +2991,13 @@ class NativeEditorView(
                         if (selectionNonEmpty()) {
                             showSelectionActions()
                         } else {
-                            actionMode?.finish()
-                            insertionActionMode?.finish()
+                            hideSelectionToolbar()
+                            hideSelectionToolbar()
                             if (!inPreview) {
                                 requestFocus()
                                 startCaretBlink()
                                 applyInsertionHandleVisible(true)
+                                post { syncHandles() }
                                 onTextChanged(mirrorText, mirrorSelection)
                                 onCaretPlaced?.invoke()
                             } else {
@@ -2965,21 +3077,27 @@ class NativeEditorView(
             }
         } else {
             val ins = insertionHandle ?: return -1
-            val left = ins.x - handleSize / 2f - reach
-            val right = ins.x + handleSize / 2f + reach
-            val top = ins.y - 4f * resources.displayMetrics.density
-            val bottom = ins.y + handleSize + reach
-            return if (x in left..right && y in top..bottom) 2 else -1
+            val density = resources.displayMetrics.density
+            // The teardrop hangs below the caret row. Keep the grab zone below
+            // the caret line and as tall as one full text row, so the drop is
+            // easy to catch without stealing taps in the line above it.
+            val halfWidth = 26f * density
+            val top = ins.y - 1f * density
+            val bottom = ins.y + maxOf(handleRowHeight * 1.6f, 44f * density)
+            return if (
+                x in (ins.x - halfWidth)..(ins.x + halfWidth) &&
+                y in top..bottom
+            ) 2 else -1
         }
     }
 
     private fun refreshSelectionFromNative() {
-        val state = runCatching { JSONObject(CoreBridge.nativeEditorSelectionState(surfaceId)) }
-            .getOrNull() ?: return
+        val state = runCatching { JSONObject(CoreBridge.nativeEditorSelectionState(surfaceId)) }.getOrNull() ?: return
+
         mirrorSelection = state.optInt("selection", mirrorSelection).coerceIn(0, mirrorText.length)
         mirrorAnchor = state.optInt("anchor", mirrorAnchor).coerceIn(0, mirrorText.length)
         syncHandles()
-        actionMode?.invalidateContentRect()
+        notifySelectionToolbar()
         notifySelectionChanged()
         requestRender()
         helper.invalidateRoot()
@@ -3173,8 +3291,8 @@ class NativeEditorView(
         stopFling()
         recycleVelocity()
         dismissMagnifier()
-        actionMode?.finish()
-        insertionActionMode?.finish()
+        hideSelectionToolbar()
+        hideSelectionToolbar()
         removeCallbacks(longPress)
         removeCallbacks(caretBlink)
         removeCallbacks(saveAfterFling)
@@ -3209,7 +3327,7 @@ class NativeEditorView(
         mirrorSelection = selection
         mirrorAnchor = anchor
         syncHandles()
-        actionMode?.invalidateContentRect()
+        notifySelectionToolbar()
         notifySelectionChanged()
     }
 
@@ -3222,7 +3340,7 @@ class NativeEditorView(
         mirrorAnchor = state.optInt("anchor", selection).coerceIn(0, text.length)
         refreshLines()
         syncHandles()
-        actionMode?.invalidateContentRect()
+        notifySelectionToolbar()
         notifySelectionChanged()
         if (notify) onTextChanged(text, selection)
     }
@@ -3260,6 +3378,9 @@ class NativeEditorView(
         scheduleBandRender(target, force = true)
         scrollbarOverlay.update(knownScroll, scrollMaxY)
         onScrollChanged?.invoke(knownScroll, scrollMaxY, false)
+        if (insertionHandle != null && !selectionNonEmpty()) {
+            syncHandles()
+        }
     }
 
     private fun syncAfterEdit() {
@@ -3270,6 +3391,38 @@ class NativeEditorView(
     fun setOnHistoryChanged(listener: ((Boolean, Boolean) -> Unit)?) {
         onHistoryChanged = listener
         reportHistoryState()
+    }
+
+    /**
+     * Compose owns the floating selection toolbar: this listener receives its
+     * anchor and clipboard state, or null when the bar should disappear.
+     */
+    fun setOnSelectionToolbarChange(listener: ((SelectionToolbarState?) -> Unit)?) {
+        onSelectionToolbarChange = listener
+        if (selectionToolbarVisible) notifySelectionToolbar()
+    }
+
+    fun dismissSelectionToolbar() {
+        hideSelectionToolbar()
+    }
+
+    fun cutSelectionToClipboard() {
+        if (copySelection()) applyDelete(0, 0)
+    }
+
+    fun copySelectionToClipboard() {
+        copySelection()
+    }
+
+    fun pasteFromClipboard() {
+        pasteClipboard()
+    }
+
+    fun selectAllText() {
+        composingStart = -1
+        composingEnd = -1
+        selectNative(0, mirrorText.length)
+        showSelectionActions()
     }
 
     fun undo() = applyHistory(undo = true)
@@ -3292,13 +3445,14 @@ class NativeEditorView(
                 else CoreBridge.nativeEditorRedo(surfaceId),
             )
         }.getOrNull() ?: return
+        dictationPreview = ""
         mirrorText = state.optString("text")
         mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
         mirrorAnchor = state.optInt("anchor", mirrorSelection).coerceIn(0, mirrorText.length)
         refreshLines()
         syncAfterEdit()
         syncHandles()
-        actionMode?.finish()
+        hideSelectionToolbar()
         startCaretBlink()
         onTextChanged(mirrorText, mirrorSelection)
         notifySelectionChanged()
@@ -3321,8 +3475,9 @@ class NativeEditorView(
             if (selectionNonEmpty()) applyDelete(0, 0)
             return
         }
-        val state = runCatching { JSONObject(CoreBridge.nativeEditorInsert(surfaceId, text)) }.getOrNull()
-            ?: return
+        val state = runCatching { JSONObject(CoreBridge.nativeEditorInsert(surfaceId, text)) }.getOrNull() ?: return
+        dictationPreview = ""
+
         mirrorText = state.optString("text")
         mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
         mirrorAnchor = mirrorSelection
@@ -3333,7 +3488,7 @@ class NativeEditorView(
         syncAfterEdit()
         syncHandles()
         if (!showHandle) applyInsertionHandleVisible(false)
-        actionMode?.finish()
+        hideSelectionToolbar()
         startCaretBlink()
         onTextChanged(mirrorText, mirrorSelection)
         if (showHandle) applyInsertionHandleVisible(true)
@@ -3341,10 +3496,78 @@ class NativeEditorView(
         requestRender()
     }
 
+    private fun dictationJoined(text: String): String {
+        val clean = text.trim().replace('\n', ' ').replace('\r', ' ')
+        if (clean.isEmpty()) return ""
+        val needsSpace = !selectionNonEmpty() &&
+            mirrorSelection > 0 &&
+            !mirrorText[mirrorSelection - 1].isWhitespace()
+        return if (needsSpace) " $clean" else clean
+    }
+
+    /** Shows or clears the ephemeral underlined streaming dictation draft. */
+    fun setDictationPreview(text: String) {
+        if (inPreview) return
+        val next = if (text.isBlank()) "" else dictationJoined(text)
+        if (next == dictationPreview) return
+        dictationPreview = next
+        CoreBridge.nativeEditorSetDictationPreview(surfaceId, next)
+        syncScrollFromNative()
+        if (next.isNotEmpty()) {
+            applyInsertionHandleVisible(false)
+            hideSelectionToolbar()
+        }
+        startCaretBlink()
+        requestRender()
+    }
+
+    /** Inserts one finalized dictation phrase as a normal editor edit. */
+    fun insertDictation(text: String) {
+        if (inPreview || text.isEmpty()) return
+        dictationPreview = ""
+
+
+        dictationPreview = ""
+        val joined = dictationJoined(text)
+        if (joined.isNotEmpty()) applyInsert(joined)
+    }
+
+    /**
+     * Applies a formatting command to the current selection or caret and keeps
+     * the touched text selected, so markers can be removed or extended without
+     * selecting the range again.
+     */
+    fun applyFormatting(action: FormattingAction) {
+        if (inPreview) return
+        var anchor = mirrorAnchor
+        var selection = mirrorSelection
+        if (action.isGrammar && anchor == selection) {
+            MarkdownFormatting.wordRangeAt(mirrorText, anchor)?.let { (start, end) ->
+                anchor = start
+                selection = end
+            }
+        }
+        val edit = MarkdownFormatting.apply(mirrorText, anchor, selection, action)
+        if (edit.start == edit.end && edit.replacement.isEmpty()) return
+        applyReplace(edit.start, edit.end, edit.replacement)
+        val start = (edit.start + edit.selectStart).coerceIn(0, mirrorText.length)
+        val end = (edit.start + edit.selectEnd).coerceIn(0, mirrorText.length)
+        selectNative(start, end)
+        if (start == end) {
+            applyInsertionHandleVisible(true)
+        } else {
+            showSelectionActions()
+        }
+        // Keep the tab's stored selection in sync with the range kept after
+        // formatting; applyReplace reported the plain end-of-edit caret.
+        onTextChanged(mirrorText, mirrorSelection)
+    }
+
     private fun applyReplace(start: Int, end: Int, text: String) {
         val state = runCatching {
             JSONObject(CoreBridge.nativeEditorReplace(surfaceId, start, end, text))
         }.getOrNull() ?: return
+        dictationPreview = ""
         mirrorText = state.optString("text")
         mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
         mirrorAnchor = mirrorSelection
@@ -3352,7 +3575,7 @@ class NativeEditorView(
         syncAfterEdit()
         syncHandles()
         applyInsertionHandleVisible(false)
-        actionMode?.finish()
+        hideSelectionToolbar()
         startCaretBlink()
         onTextChanged(mirrorText, mirrorSelection)
         notifySelectionChanged()
@@ -3360,8 +3583,9 @@ class NativeEditorView(
     }
 
     private fun applyDelete(before: Int, after: Int) {
-        val state = runCatching { JSONObject(CoreBridge.nativeEditorDelete(surfaceId, before, after)) }
-            .getOrNull() ?: return
+        val state = runCatching { JSONObject(CoreBridge.nativeEditorDelete(surfaceId, before, after)) }.getOrNull() ?: return
+        dictationPreview = ""
+
         mirrorText = state.optString("text")
         mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
         mirrorAnchor = mirrorSelection
@@ -3369,7 +3593,7 @@ class NativeEditorView(
         syncAfterEdit()
         syncHandles()
         applyInsertionHandleVisible(false)
-        actionMode?.finish()
+        hideSelectionToolbar()
         startCaretBlink()
         onTextChanged(mirrorText, mirrorSelection)
         notifySelectionChanged()

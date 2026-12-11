@@ -112,6 +112,29 @@ data class ThemePalette(
     val fontInterface: String,
     val fontMonospace: String,
 ) {
+    /**
+     * Desktop-style inline-code chip. The GPUI editor paints the chip behind
+     * the glyphs instead of tinting the text: a lifted surface in dark themes
+     * (the selected-row tone) and a slightly darkened code background in
+     * light ones. Mirrors `Theme::inline_code_bg` on the desktop.
+     */
+    val inlineCodeChip: Color
+        get() = if (dark) {
+            Color(
+                red = (surfaceAlt.red + 0.08f).coerceAtMost(1f),
+                green = (surfaceAlt.green + 0.08f).coerceAtMost(1f),
+                blue = (surfaceAlt.blue + 0.08f).coerceAtMost(1f),
+                alpha = 1f,
+            )
+        } else {
+            Color(
+                red = codeBackground.red * 0.96f,
+                green = codeBackground.green * 0.96f,
+                blue = codeBackground.blue * 0.96f,
+                alpha = 1f,
+            )
+        }
+
     val codeColors: CodeColors
         get() = CodeColors(
             background = codeBackground,
@@ -151,7 +174,7 @@ data class ThemePalette(
         .put("link", link.rgb())
         .put("tag", tag.rgb())
         .put("inlineCode", inlineCode.rgb())
-        .put("inlineCodeBackground", inlineCodeBackground.blendOver(codeBackground).rgb())
+        .put("inlineCodeBackground", inlineCodeChip.rgb())
         .put("highlight", highlight.blendOver(background).rgb())
         .put("treeBackground", surfaceAlt.rgb())
         .put("treeText", text.rgb())
@@ -194,7 +217,7 @@ data class ThemePalette(
         .put("link", link.toArgb())
         .put("tag", tag.toArgb())
         .put("inlineCode", inlineCode.toArgb())
-        .put("inlineCodeBackground", inlineCodeBackground.toArgb())
+        .put("inlineCodeBackground", inlineCodeChip.toArgb())
         .put("highlight", highlight.toArgb())
         .put("titlebar", titlebar.toArgb())
         .put("statusBar", statusBar.toArgb())

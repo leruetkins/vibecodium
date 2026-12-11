@@ -11,6 +11,14 @@ pub mod vault;
 #[path = "../../../src/trash.rs"]
 pub mod trash;
 
+// Dictation is UI-independent: the desktop worker, cpal capture and the
+// sherpa-onnx engine are shared by path so Android and desktop cannot drift.
+#[path = "../../../src/speech/mod.rs"]
+pub mod speech;
+
+#[path = "../../../src/dictation/mod.rs"]
+pub mod dictation;
+
 /// The desktop vault delegates attachment bookkeeping to `crate::images`.
 /// The mobile core has no attachment UI yet, so it provides the same function
 /// signatures with no-ops; this keeps `vault.rs` and `trash.rs` reused verbatim

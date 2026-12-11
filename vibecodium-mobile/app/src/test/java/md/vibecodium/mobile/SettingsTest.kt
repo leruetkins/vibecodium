@@ -15,6 +15,10 @@ class SettingsTest {
         assertEquals(600, settings.autoSaveDelayMs)
         assertTrue(settings.highlightCurrentLine)
         assertEquals(false, settings.highlightWrappedLineInGutter)
+        assertEquals("accurate", settings.dictationModel)
+        assertTrue(settings.dictationShowButton)
+        assertTrue(settings.dictationInlinePreview)
+        assertEquals("auto", settings.dictationLanguage)
     }
 
     @Test
@@ -30,6 +34,10 @@ class SettingsTest {
             headings = HeadingsSettings(
                 h1 = HeadingStyle(26, "#123456", bold = false, italic = true),
             ),
+            dictationModel = "light",
+            dictationShowButton = false,
+            dictationInlinePreview = false,
+            dictationLanguage = "ru",
         )
         assertEquals(original, AppSettingsJson.decode(AppSettingsJson.encode(original)))
     }
@@ -75,6 +83,15 @@ class SettingsTest {
     fun unknownEditorModeFallsBackToSource() {
         val settings = AppSettingsJson.decode("""{"defaultEditorMode":"Sideways"}""")
         assertEquals(EditorMode.Source, settings.defaultEditorMode)
+    }
+
+    @Test
+    fun unknownDictationValuesFallBackToTheDesktopDefaults() {
+        val settings = AppSettingsJson.decode(
+            """{"dictationModel":"huge","dictationLanguage":"klingon"}""",
+        )
+        assertEquals("accurate", settings.dictationModel)
+        assertEquals("auto", settings.dictationLanguage)
     }
 
     @Test

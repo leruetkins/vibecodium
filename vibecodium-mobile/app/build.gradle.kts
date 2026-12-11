@@ -25,8 +25,9 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "0.2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
@@ -50,6 +51,12 @@ android {
                 "proguard-rules.pro",
             )
             signingConfig = signingConfigs.findByName("release")
+        }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.findByName("release")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
         }
     }
 
@@ -77,6 +84,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.customview:customview:1.1.0")
     implementation("androidx.activity:activity-compose:1.10.1")
@@ -93,4 +101,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Real org.json for local JVM tests; android.jar only has stubs.
     testImplementation("org.json:json:20240303")
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

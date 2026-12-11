@@ -78,6 +78,11 @@ data class MarkdownSpan(
     /** Char offsets relative to [MarkdownLine.content]. */
     val start: Int,
     val end: Int,
+    /** School-parsing line: solid, double, wavy, dotted, dashdot or none. */
+    val lineStyle: String? = null,
+    /** Explicit `{line/text}` colours of a grammar member, 0xRRGGBB. */
+    val lineColor: Int? = null,
+    val textColor: Int? = null,
 )
 
 /** One source line classified by the shared Rust markdown engine. */
@@ -149,7 +154,13 @@ enum class DrawerMode { Files, Search, Bookmarks, Recent }
 enum class EditorMode { Source, Preview }
 
 /** Editor font family. [nativeValue] matches the Rust core's `Face` enum. */
-enum class EditorFontFace(val nativeValue: Int) { System(0), Mono(1), Serif(2) }
+enum class EditorFontFace(val nativeValue: Int) {
+    System(0),
+    Mono(1),
+    Serif(2),
+    SourceSans3(3),
+    Roboto(4),
+}
 
 /** Which progress counter the UI should show while a sync is running. */
 enum class SyncProgressKind { Preparing, ReadingLocal, Transferring }
@@ -379,13 +390,16 @@ object CoreJson {
             } else {
                 spansRaw.split(';').mapNotNull { token ->
                     val parts = token.split(':')
-                    if (parts.size != 3) {
+                    if (parts.size != 3 && parts.size != 6) {
                         null
                     } else {
                         MarkdownSpan(
                             kind = parts[0],
                             start = parts[1].toIntOrNull() ?: 0,
                             end = parts[2].toIntOrNull() ?: 0,
+                            lineStyle = parts.getOrNull(3)?.takeUnless { it == "none" },
+                            lineColor = parts.getOrNull(4)?.toRgb(),
+                            textColor = parts.getOrNull(5)?.toRgb(),
                         )
                     }
                 }
@@ -419,3 +433,7 @@ object CoreJson {
 
 private fun nullableString(value: JSONObject, key: String): String? =
     if (value.isNull(key)) null else value.optString(key).takeIf { it.isNotBlank() }
+
+/** `ff0000` or `-` (unset) from the compact span token. */
+private fun String.toRgb(): Int? =
+    takeUnless { this == "-" }?.toIntOrNull(16)

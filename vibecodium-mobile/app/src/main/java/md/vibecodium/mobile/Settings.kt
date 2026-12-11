@@ -156,6 +156,14 @@ data class AppSettings(
     val darkThemeName: String = "",
     /** ARGB accent override; null lets the theme decide. */
     val accentColor: Int? = null,
+    /** Dictation model tier: `light` or `accurate` (desktop-compatible default). */
+    val dictationModel: String = "accurate",
+    /** Whether the floating microphone button is shown in the editor. */
+    val dictationShowButton: Boolean = true,
+    /** Show the streaming dictation draft underlined at the caret in the editor. */
+    val dictationInlinePreview: Boolean = true,
+    /** Draft language: `auto` follows the device locale, otherwise `ru`/`en`. */
+    val dictationLanguage: String = "auto",
 )
 
 /**
@@ -219,6 +227,10 @@ object AppSettingsJson {
             .put("lightThemeName", settings.lightThemeName)
             .put("darkThemeName", settings.darkThemeName)
             .put("accentColor", settings.accentColor ?: JSONObject.NULL)
+            .put("dictationModel", settings.dictationModel)
+            .put("dictationShowButton", settings.dictationShowButton)
+            .put("dictationInlinePreview", settings.dictationInlinePreview)
+            .put("dictationLanguage", settings.dictationLanguage)
             .toString()
     }
 
@@ -275,6 +287,12 @@ object AppSettingsJson {
                 } else {
                     null
                 },
+                dictationModel = value.optString("dictationModel", "accurate")
+                    .takeIf { it == "light" || it == "accurate" } ?: "accurate",
+                dictationShowButton = value.optBoolean("dictationShowButton", true),
+                dictationInlinePreview = value.optBoolean("dictationInlinePreview", true),
+                dictationLanguage = value.optString("dictationLanguage", "auto")
+                    .takeIf { it == "auto" || it == "ru" || it == "en" } ?: "auto",
             )
         }.getOrDefault(AppSettings())
     }

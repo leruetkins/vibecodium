@@ -1,5 +1,6 @@
 package md.vibecodium.mobile
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.WindowManager
@@ -11,6 +12,11 @@ import md.vibecodium.mobile.ui.VibecodiumApp
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: VibecodiumController
+
+    companion object {
+        private const val ACTION_NOTE = "md.vibecodium.mobile.NOTE"
+        private const val ACTION_DICTATE = "md.vibecodium.mobile.DICTATE"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,6 +34,22 @@ class MainActivity : ComponentActivity() {
         setContent {
             VibecodiumApp(controller)
         }
+        deliver(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        deliver(intent)
+    }
+
+    private fun deliver(intent: Intent?) {
+        if (intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        when (intent.action) {
+            ACTION_NOTE -> controller.handleQuickAction(dictate = false)
+            ACTION_DICTATE -> controller.handleQuickAction(dictate = true)
+        }
     }
 
     override fun onResume() {
@@ -39,6 +61,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        controller.stopDictationNow()
         controller.flushBlocking()
         super.onStop()
     }

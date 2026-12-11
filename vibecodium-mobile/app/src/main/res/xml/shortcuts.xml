@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="note"
+        android:icon="@drawable/shortcut_note"
+        android:shortcutShortLabel="@string/shortcut_note_short"
+        android:shortcutLongLabel="@string/shortcut_note_long">
+        <intent
+            android:action="md.vibecodium.mobile.NOTE"
+            android:targetPackage="md.vibecodium.mobile"
+            android:targetClass="md.vibecodium.mobile.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="dictate"
+        android:icon="@drawable/shortcut_dictate"
+        android:shortcutShortLabel="@string/shortcut_dictate_short"
+        android:shortcutLongLabel="@string/shortcut_dictate_long">
+        <intent
+            android:action="md.vibecodium.mobile.DICTATE"
+            android:targetPackage="md.vibecodium.mobile"
+            android:targetClass="md.vibecodium.mobile.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "VibecodiumMobile"
 include(":app")
+include(":baselineprofile")

@@ -83,6 +83,14 @@ pub struct LineSpan {
     /// Char offsets relative to `MarkdownLine::content`.
     pub start: usize,
     pub end: usize,
+    /// Underline the grammar member gets in school parsing.
+    #[serde(skip)]
+    pub grammar_line: Option<crate::markdown::GrammarLine>,
+    /// Explicit `{line/text}` colours of a grammar member, 0xRRGGBB.
+    #[serde(skip)]
+    pub line_color: Option<u32>,
+    #[serde(skip)]
+    pub text_color: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,6 +144,9 @@ fn is_zero_usize(value: &usize) -> bool {
 /// Inline spans are the bulk of a large note's JSON. The shell only needs
 /// `kind` and the two char offsets, so one compact string per line replaces an
 /// array of objects: `"text:0:7;bold:7:13"`.
+///
+/// A grammar member appends its line style and colours, so the shell can paint
+/// school parsing without a second parse: `grammar:2:9:double:-:ff0000`.
 fn serialize_spans<S>(spans: &[LineSpan], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
@@ -150,8 +161,34 @@ where
         out.push_str(&span.start.to_string());
         out.push(':');
         out.push_str(&span.end.to_string());
+        if span.kind == "grammar" {
+            out.push(':');
+            out.push_str(grammar_line_name(span.grammar_line.unwrap_or(GrammarLine::None)));
+            out.push(':');
+            push_span_color(&mut out, span.line_color);
+            out.push(':');
+            push_span_color(&mut out, span.text_color);
+        }
     }
     serializer.serialize_str(&out)
+}
+
+fn push_span_color(out: &mut String, color: Option<u32>) {
+    match color {
+        Some(rgb) => out.push_str(&format!("{rgb:06x}")),
+        None => out.push('-'),
+    }
+}
+
+fn grammar_line_name(line: GrammarLine) -> &'static str {
+    match line {
+        GrammarLine::None => "none",
+        GrammarLine::Solid => "solid",
+        GrammarLine::Double => "double",
+        GrammarLine::Wavy => "wavy",
+        GrammarLine::Dotted => "dotted",
+        GrammarLine::DashDot => "dashdot",
+    }
 }
 
 pub fn model(text: &str) -> Vec<MarkdownLine> {
@@ -201,6 +238,44 @@ pub fn model(text: &str) -> Vec<MarkdownLine> {
     }
 
     result
+}
+
+/// Builds a single-line `MarkdownLine` for an ephemeral dictation draft spliced
+/// into `orig.raw`, preserving code-block or table context from `orig`.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn preview_line_model(orig: &MarkdownLine, spliced: &str) -> MarkdownLine {
+    match orig.kind.as_str() {
+        "table" | "table_row" | "table_separator" => {
+            table_line(spliced, &orig.kind, split_cells(spliced))
+        }
+        "code" => {
+            let state = CodeBlockState {
+                block_id: orig.block_id.unwrap_or(0),
+                kind: CodeBlockKind::InsideCode,
+                lang: orig.language.clone(),
+            };
+            let kind = classify_line(spliced, Some((state.kind, state.lang.as_deref())));
+            line_model(spliced, &kind, Some(&state), orig.language.clone())
+        }
+        "code_fence" => {
+            let kind_enum = if orig.is_opening == Some(true) {
+                CodeBlockKind::OpeningFence
+            } else {
+                CodeBlockKind::ClosingFence
+            };
+            let state = CodeBlockState {
+                block_id: orig.block_id.unwrap_or(0),
+                kind: kind_enum,
+                lang: orig.language.clone(),
+            };
+            let kind = classify_line(spliced, Some((state.kind, state.lang.as_deref())));
+            line_model(spliced, &kind, Some(&state), orig.language.clone())
+        }
+        _ => {
+            let kind = classify_line(spliced, None);
+            line_model(spliced, &kind, None, None)
+        }
+    }
 }
 
 fn line_model(
@@ -326,6 +401,46 @@ fn spans_to_model(spans: &[SyntaxSpan]) -> Vec<LineSpan> {
     let mut result = Vec::new();
     let mut offset = 0usize;
     for span in spans {
+        // A grammar member carries its own nested inline markup. Project it as
+        // separate spans so emphasis markers hide like every other marker and
+        // each run keeps the member's line and colours.
+        if let SyntaxSpan::Grammar {
+            kind,
+            line_color,
+            text_color,
+            content,
+            ..
+        } = span
+        {
+            let grammar_line = Some(kind.line());
+            let line_color = line_color.map(grammar_color_u32);
+            let text_color = text_color.map(grammar_color_u32);
+            for visible in content {
+                let (text, nested_kind, url) = span_parts(&visible.span);
+                let nested_kind = match &visible.span {
+                    // Plain content stays a grammar span so the outer markers
+                    // still pair with it when the caret reveals the member.
+                    SyntaxSpan::Text(_) => "grammar",
+                    _ => nested_kind,
+                };
+                let length = text.chars().count();
+                if length == 0 {
+                    continue;
+                }
+                result.push(LineSpan {
+                    kind: nested_kind.to_string(),
+                    text: text.to_string(),
+                    url,
+                    start: offset,
+                    end: offset + length,
+                    grammar_line,
+                    line_color,
+                    text_color,
+                });
+                offset += length;
+            }
+            continue;
+        }
         let (text, kind, url) = span_parts(span);
         let length = text.chars().count();
         if length > 0 {
@@ -335,11 +450,18 @@ fn spans_to_model(spans: &[SyntaxSpan]) -> Vec<LineSpan> {
                 url,
                 start: offset,
                 end: offset + length,
+                grammar_line: None,
+                line_color: None,
+                text_color: None,
             });
             offset += length;
         }
     }
     result
+}
+
+fn grammar_color_u32(color: GrammarColor) -> u32 {
+    ((color.0 as u32) << 16) | ((color.1 as u32) << 8) | (color.2 as u32)
 }
 
 fn span_parts(span: &SyntaxSpan) -> (&str, &'static str, Option<String>) {
@@ -451,6 +573,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grammar_members_keep_their_line_and_colors() {
+        let lines = model("::p{red/blue}[сказуемое]");
+        let grammar = lines[0]
+            .spans
+            .iter()
+            .find(|span| span.kind == "grammar")
+            .expect("grammar span");
+        assert_eq!(grammar.grammar_line, Some(GrammarLine::Double));
+        assert_eq!(grammar.line_color, Some(0xff0000));
+        assert_eq!(grammar.text_color, Some(0x0000ff));
+        assert_eq!(grammar.text, "сказуемое");
+
+        let json = serde_json::to_string(&lines).expect("json");
+        assert!(json.contains(":double:ff0000:0000ff"));
+    }
+
+    #[test]
+    fn grammar_without_colors_serializes_unset_ones() {
+        let lines = model("::под[подлежащее]");
+        let json = serde_json::to_string(&lines).expect("json");
+        assert!(json.contains(":solid:-:-"));
+    }
+
+    #[test]
+    fn grammar_projects_nested_markup_as_separate_spans() {
+        let lines = model("::p{green}[**очень** спит]");
+        let spans = &lines[0].spans;
+        assert!(spans.iter().any(|span| {
+            span.kind == "bold"
+                && span.text == "очень"
+                && span.grammar_line == Some(GrammarLine::Double)
+                && span.line_color == Some(0x008000)
+        }));
+        assert!(spans
+            .iter()
+            .any(|span| span.kind == "marker" && span.text == "**"));
+        assert!(spans.iter().any(|span| {
+            span.kind == "grammar"
+                && span.text == " спит"
+                && span.grammar_line == Some(GrammarLine::Double)
+        }));
+    }
+
+    #[test]
     fn classifies_headings_and_inline_spans() {
         let lines = model("# Title\n\n**bold** and `code`\n\n> quote\n\n- [x] done\n");
         assert_eq!(lines[0].kind, "heading");
@@ -471,6 +637,25 @@ mod tests {
         assert_eq!(lines[6].checked, Some(true));
         assert_eq!(lines[6].content, "done");
         assert_eq!(lines[6].marker, "- [x] ");
+    }
+
+    #[test]
+    fn numbered_lists_keep_their_indent_marker_and_number() {
+        let lines = model("1. one\n    2. nested\n        - bullet\n");
+        assert_eq!(lines[0].kind, "numbered");
+        assert_eq!(lines[0].num.as_deref(), Some("1"));
+        assert_eq!(lines[0].marker, "1. ");
+        assert_eq!(lines[0].prefix_chars, 3);
+
+        assert_eq!(lines[1].kind, "numbered");
+        assert_eq!(lines[1].indent, 4);
+        assert_eq!(lines[1].num.as_deref(), Some("2"));
+        assert_eq!(lines[1].marker, "    2. ");
+        assert_eq!(lines[1].prefix_chars, 7);
+        assert_eq!(lines[1].content, "nested");
+
+        assert_eq!(lines[2].kind, "bullet");
+        assert_eq!(lines[2].indent, 8);
     }
 
     #[test]
