@@ -197,3 +197,77 @@
         assert_eq!(replacement, "\n```\n\n```\n");
         assert_eq!(cursor, 5);
     }
+
+    /// Applies `apply_toggle_grammar` to `selection` inside `doc` and returns
+    /// the resulting document with the cursor and anchor byte offsets.
+    fn grammar_doc(doc: &str, selection: &str, tag: &str) -> (String, usize, Option<usize>) {
+        let start = doc.find(selection).expect("selection must be in the document");
+        let char_start = doc[..start].chars().count();
+        let char_end = char_start + selection.chars().count();
+        let res = apply_toggle_grammar(doc, char_start, char_end, tag);
+        let mut out = doc.to_string();
+        out.replace_range(res.byte_range.clone(), &res.new_text);
+        (out, res.new_cursor, res.new_anchor)
+    }
+
+    #[test]
+    fn test_grammar_wraps_selection_with_the_default_colour() {
+        let (out, cursor, anchor) = grammar_doc("Кошка спит", "Кошка", "s");
+        assert_eq!(out, "::s{black}[Кошка] спит");
+        assert_eq!(anchor, Some("::s{black}[".len()));
+        assert_eq!(cursor, "::s{black}[Кошка".len());
+    }
+
+    #[test]
+    fn test_grammar_unwraps_a_fully_selected_member() {
+        let (out, _, _) = grammar_doc("::s[Кошка] спит", "::s[Кошка]", "s");
+        assert_eq!(out, "Кошка спит");
+
+        let (out, _, _) = grammar_doc("::s{black}[Кошка] спит", "::s{black}[Кошка]", "s");
+        assert_eq!(out, "Кошка спит");
+    }
+
+    #[test]
+    fn test_grammar_switches_the_member_kind_and_adds_the_colour() {
+        let (out, _, _) = grammar_doc("::s[Кошка] спит", "Кошка", "p");
+        assert_eq!(out, "::p{black}[Кошка] спит");
+
+        let (out, _, _) = grammar_doc("::s[Кошка] спит", "::s[Кошка]", "a");
+        assert_eq!(out, "::a{black}[Кошка] спит");
+    }
+
+    #[test]
+    fn test_grammar_switch_keeps_line_colours() {
+        let (out, _, _) = grammar_doc("::s{red/blue}[Кошка] спит", "Кошка", "p");
+        assert_eq!(out, "::p{red/blue}[Кошка] спит");
+
+        let (out, _, _) = grammar_doc("::s{red/blue}[Кошка] спит", "::s{red/blue}[Кошка]", "a");
+        assert_eq!(out, "::a{red/blue}[Кошка] спит");
+    }
+
+    #[test]
+    fn test_grammar_inserts_an_empty_member_at_the_cursor() {
+        let res = apply_toggle_grammar("", 0, 0, "i");
+        assert_eq!(res.new_text, "::i{black}[]");
+        assert_eq!(res.byte_range, 0..0);
+        assert_eq!(res.new_anchor, Some("::i{black}[".len()));
+        assert_eq!(res.new_cursor, "::i{black}[".len());
+    }
+
+    #[test]
+    fn test_grammar_switches_russian_tags_and_keeps_the_script() {
+        let (out, _, _) = grammar_doc("::под[Кошка] спит", "Кошка", "p");
+        assert_eq!(out, "::ска{black}[Кошка] спит");
+
+        let (out, _, _) = grammar_doc("::под{red}[Кошка] спит", "Кошка", "a");
+        assert_eq!(out, "::обс{red}[Кошка] спит");
+
+        let (out, _, _) = grammar_doc("::под[Кошка] спит", "::под[Кошка]", "a");
+        assert_eq!(out, "::обс{black}[Кошка] спит");
+    }
+
+    #[test]
+    fn test_grammar_unwraps_a_russian_member() {
+        let (out, _, _) = grammar_doc("::под{black}[Кошка] спит", "Кошка", "s");
+        assert_eq!(out, "Кошка спит");
+    }

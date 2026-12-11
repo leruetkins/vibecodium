@@ -155,7 +155,22 @@ impl TabSession {
         let initial = doc.checkpoint_state_at(start).unwrap_or_default();
         let start_byte = doc.line_start_byte(start);
         let end_byte = doc.line_end_byte(end.saturating_sub(1)).max(start_byte);
-        let slice = doc.slice_to_string(start_byte..end_byte);
+        let mut slice = doc.slice_to_string(start_byte..end_byte);
+        // The dictation draft is spliced after the caret line's anchor so the
+        // whole visual window reflows around it. It exists only in this cache;
+        // the document, undo and save paths never see it.
+        if let Some((line, col, text)) = &self.dictation_preview {
+            if *line >= start && *line < end && !text.contains('\n') {
+                let line_start = doc.line_start_byte(*line);
+                let line_end = doc.line_end_byte(*line);
+                let line_text = doc.slice_to_string(line_start..line_end);
+                let byte_col: usize = line_text.chars().take(*col).map(|c| c.len_utf8()).sum();
+                let at = line_start.saturating_sub(start_byte) + byte_col;
+                if at <= slice.len() && slice.is_char_boundary(at) {
+                    slice.insert_str(at, text);
+                }
+            }
+        }
 
         let tables = doc.ensure_table_index_for_window(start, end);
         let (cursor_line, cursor_col) = self.line_col(doc);
@@ -171,6 +186,7 @@ impl TabSession {
             wrap_cols,
             typography,
             self.source_mode,
+            &self.collapsed_code_blocks,
             initial,
             |line, line_text| {
                 if self.source_mode {
@@ -282,6 +298,28 @@ impl TabSession {
         self.visual_cache_dirty = false;
     }
 
+    /// Unfolds the block whose body holds `line`, if it is folded. Returns
+    /// whether anything changed, i.e. whether the heights must be measured
+    /// again.
+    fn expand_collapsed_block_at(&mut self, line: usize) -> bool {
+        if self.collapsed_code_blocks.is_empty() {
+            return false;
+        }
+        let block_id = match self.window.code_state(line) {
+            Some(state) if state.kind == crate::markdown::CodeBlockKind::InsideCode => {
+                Some(state.block_id)
+            }
+            _ => None,
+        };
+        match block_id {
+            Some(block_id) if self.collapsed_code_blocks.remove(&block_id) => {
+                self.visual_cache_dirty = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn refresh_estimate_basis(&mut self) {
         let rows = self.window.visual_rows.len();
         let lines = self.window.line_count();
@@ -373,6 +411,19 @@ impl TabSession {
                 wrap_cols,
             )
         {
+            self.rebuild_visual_cache_with_headings(
+                doc,
+                word_wrap,
+                wrap_cols,
+                typography,
+                anchor_line,
+                suppress_selection_reveal,
+            );
+        }
+        // A caret inside a folded body has no row to be painted on. Checked
+        // after the rebuild so the window already holds the caret line even
+        // when it arrived by a jump; a fold that had to open is measured again.
+        if self.expand_collapsed_block_at(cursor_line_now) {
             self.rebuild_visual_cache_with_headings(
                 doc,
                 word_wrap,

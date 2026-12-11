@@ -14,6 +14,7 @@ pub fn item_label_key(item_id: &str) -> Option<&'static str> {
         "tb-indent-dropdown" => "editor.context.formatting",
         "tb-lists-dropdown" => "editor.toolbar.lists",
         "tb-align-dropdown" => "editor.toolbar.alignment",
+        "tb-grammar-dropdown" => "editor.toolbar.grammar",
         _ => return None,
     })
 }

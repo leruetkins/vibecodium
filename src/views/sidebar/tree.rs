@@ -31,11 +31,33 @@ use crate::views::scrollbar::{overlay_scrollbar, ScrollbarGeometry, ScrollbarSty
 /// exact, so the scrollbar still reflects the full list.
 ///
 /// The value reproduces the row stride used before virtualization: the label line box
-/// (`text_xs` = 12px at gpui's default `phi()` line height -> 19px) plus 8px of vertical
-/// padding (`py_1`), plus the 2px the container gap used to add. Text rhythm and total
-/// content height are therefore unchanged, while the explicit height makes the geometry
-/// exact instead of relying on text metrics.
-const SIDEBAR_ROW_H: f32 = 29.0;
+/// (`SIDEBAR_LABEL_FONT_SIZE` = 13px at gpui's default `phi()` line height -> 21px) plus
+/// 8px of vertical padding. Text rhythm and total content height are therefore unchanged,
+/// while the explicit height makes the geometry exact instead of relying on text metrics.
+pub(super) const SIDEBAR_ROW_H: f32 = 29.0;
+pub(super) const SIDEBAR_ROOT_DROP_ZONE_H: f32 = 40.0;
+
+/// Logical indent for a tree row, snapped so every depth lands on a whole
+/// device pixel. A plain `depth * 14` is 24.5 device px at 175%, which makes
+/// alternate levels land on half pixels and look thicker/blurrier.
+fn tree_indent(depth: usize, base_logical: f32, scale: f32) -> f32 {
+    let base = (base_logical * scale).round();
+    let step = (14.0 * scale).round();
+    (base + depth as f32 * step) / scale
+}
+
+/// Gap between a tree icon and its neighbours, snapped to device pixels.
+fn tree_gap(scale: f32) -> f32 {
+    (6.0 * scale).round() / scale
+}
+
+/// Icon size snapped to a whole number of device pixels.
+fn tree_icon_size(logical: f32, scale: f32) -> f32 {
+    (logical * scale).round() / scale
+}
+
+/// Font size of a sidebar tree label, in pixels.
+const SIDEBAR_LABEL_FONT_SIZE: f32 = 13.0;
 
 /// Pixels of rows rendered above and below the viewport, so fast scrolling does not
 /// expose blank edges before the next frame catches up.
@@ -161,14 +183,18 @@ fn clamp_sidebar_scroll_top(raw: f32, max_offset: f32) -> f32 {
 /// [`AppView::render_sidebar_row`]. The tree is flattened instead of walked recursively
 /// during render, so collapsed folders and the active search filter cost nothing beyond
 /// this cheap data row.
-struct SidebarRow {
-    is_folder: bool,
+pub(super) struct SidebarRow {
+    pub(super) is_folder: bool,
     /// Folders only: whether the folder is currently expanded.
     is_expanded: bool,
+    /// Folders only: whether the active quick filter itself expanded the folder
+    /// (its name or a descendant matches), as opposed to `expanded_folders`.
+    /// Such folders are collapsed through `search_collapsed_folders`.
+    auto_expanded: bool,
     /// Whether this row is selected (active note or selected folder).
     is_selected: bool,
     name: String,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     depth: usize,
 }
 
@@ -192,10 +218,16 @@ pub struct SidebarTreeDragState {
     pub is_dragging: bool,
     /// Folder currently highlighted as the drop destination.
     pub target: Option<PathBuf>,
+    /// Guards against spawning duplicate 60fps edge auto-scroll tasks for one drag.
+    pub autoscroll_spawned: bool,
+    /// Armed once the drag moves upward from a top-edge grab or enters from below.
+    pub top_edge_armed: bool,
+    /// Armed once the drag moves downward from a bottom-edge grab or enters from above.
+    pub bottom_edge_armed: bool,
 }
 
 /// Distance in pixels the pointer must travel before a press turns into a drag.
-const SIDEBAR_DRAG_THRESHOLD: f32 = 4.0;
+pub(super) const SIDEBAR_DRAG_THRESHOLD: f32 = 4.0;
 
 /// How long a moved row stays fully highlighted before it starts fading out.
 const SIDEBAR_MOVE_FLASH_HOLD: std::time::Duration =
@@ -240,6 +272,23 @@ fn sidebar_drop_moves(drag: &SidebarTreeDragState, dest_folder: &Path) -> bool {
         .map(|parent| parent == dest_folder)
         .unwrap_or(false);
     !same_parent && !(drag.is_folder && dest_folder.starts_with(&drag.source_path))
+}
+
+/// Whether a folder row is drawn expanded.
+///
+/// Without a filter the persisted `expanded_folders` set rules. While the quick
+/// filter is active, a folder with a matching name or descendant is expanded so
+/// the hits are visible (`auto_expanded`), and only a manual collapse hides it.
+fn sidebar_folder_expanded(
+    auto_expanded: bool,
+    stored_expanded: bool,
+    manually_collapsed: bool,
+) -> bool {
+    if auto_expanded {
+        !manually_collapsed
+    } else {
+        stored_expanded
+    }
 }
 
 impl AppView {
@@ -297,6 +346,13 @@ impl AppView {
         // slice we render matches the offset we are about to apply. Virtualization shifts
         // the child indices (two spacers are inserted), so `scroll_to_top_of_item` can no
         // longer be used — the target offset is computed from the height index directly.
+        //
+        // Clearing the quick filter widens the tree back from a few matches to the whole
+        // vault, so the folder picked in the results can end up far from the filtered
+        // scroll offset: the falling edge of the filter centers it.
+        let is_filtering = !self.state.search_query.trim().is_empty();
+        let filter_just_cleared =
+            self.sidebar_filter_was_active.replace(is_filtering) && !is_filtering;
         let mut scroll_request = false;
         if !self.initial_sidebar_scroll_done.get() {
             self.initial_sidebar_scroll_done.set(true);
@@ -312,9 +368,11 @@ impl AppView {
                 sidebar_scroll_top = -self.state.session.sidebar_scroll_top;
                 scroll_request = true;
             }
-        } else if self.need_scroll_sidebar_to_active.get() {
+        } else if self.need_scroll_sidebar_to_active.get()
+            || (filter_just_cleared && self.selected_sidebar_folder.is_some())
+        {
             self.need_scroll_sidebar_to_active.set(false);
-            // Same as above: revealing the active file wins over the cursor.
+            // Same as above: revealing the active row wins over the cursor.
             self.sidebar_smart_target_y.set(None);
             if let Some(ix) = selected_row_index {
                 let half = ((sidebar_viewport_h / SIDEBAR_ROW_H) as usize / 2).max(1);
@@ -333,7 +391,23 @@ impl AppView {
         // the slice (dropping the rows at the bottom). One frame later prepaint clamps and
         // the rows come back, which is the flicker. Clamping here makes the slice independent
         // of that stale overshoot; writing the value back keeps the next frame stable too.
-        let max_y = f32::from(self.sidebar_scroll_handle.max_offset().height);
+        let is_dragging_active = self
+            .sidebar_tree_drag
+            .as_ref()
+            .map(|drag| drag.is_dragging)
+            .unwrap_or(false);
+        let root_drop_extra_h = if is_dragging_active && self.state.workspace_path.is_some() {
+            SIDEBAR_ROOT_DROP_ZONE_H
+        } else {
+            0.0
+        };
+        let measured_h = f32::from(self.sidebar_scroll_handle.bounds().size.height);
+        let max_y = if measured_h > 0.0 {
+            (height_index.top_of(sidebar_rows.len()) as f32 + root_drop_extra_h - measured_h)
+                .max(0.0)
+        } else {
+            f32::from(self.sidebar_scroll_handle.max_offset().height)
+        };
         let clamped_top = clamp_sidebar_scroll_top(sidebar_scroll_top, max_y);
         // Only write back when the value actually moved, so a settled list does not issue a
         // redundant scroll write every frame.
@@ -434,11 +508,6 @@ impl AppView {
 
         // While an entry is dragged, the end of the list becomes a drop zone for the
         // workspace root — the same way the bookmarks list lets a note leave its group.
-        let is_dragging_active = self
-            .sidebar_tree_drag
-            .as_ref()
-            .map(|drag| drag.is_dragging)
-            .unwrap_or(false);
         if is_dragging_active {
             if let Some(root) = self.state.workspace_path.clone() {
                 tree_elements.push(self.render_sidebar_root_drop_zone(root, theme, cx));
@@ -486,12 +555,12 @@ impl AppView {
             // Keeps the drag ghost glued to the pointer even over spacers and gaps
             // between rows, where no row listener runs.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if let Some(ref mut drag) = this.sidebar_tree_drag {
-                    drag.pointer_x = event.position.x.into();
-                    drag.pointer_y = event.position.y.into();
-                    if drag.is_dragging {
-                        cx.notify();
-                    }
+                if this.sidebar_tree_drag.is_some() {
+                    this.update_sidebar_tree_drag_pointer(
+                        event.position.x.into(),
+                        event.position.y.into(),
+                        cx,
+                    );
                 }
             }))
             // A drag released over empty space (not a row, not the root zone) has no
@@ -519,6 +588,9 @@ impl AppView {
             let smart_enabled = smart;
             viewport = viewport
                 .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    if this.sidebar_tree_drag.as_ref().is_some_and(|d| d.is_dragging) {
+                        return;
+                    }
                     if this.sidebar_middle_active {
                         // Middle-button smart scroll: explicit gesture, works
                         // even when the Ctrl mode is disabled in settings.
@@ -533,6 +605,7 @@ impl AppView {
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     if !hovered {
                         this.sidebar_smart_last_mouse_y.set(None);
+                        this.hovered_sidebar_entry = None;
                         cx.notify();
                     }
                 }))
@@ -601,7 +674,10 @@ impl AppView {
                     .border_color(theme.border)
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .child("⇅ СКМ-скролл"),
+                    .child(crate::i18n::t(
+                        "app.middle_scroll_hint_short",
+                        &self.config.ui.language,
+                    )),
             );
         }
 
@@ -620,7 +696,9 @@ impl AppView {
                     }
                     cx.stop_propagation();
                     let pointer_y: f32 = event.position.y.into();
-                    this.set_sidebar_scroll_top(geometry.offset_for_track_click(pointer_y));
+                    let target_y = geometry.offset_for_track_click(pointer_y);
+                    this.set_sidebar_scroll_top(target_y);
+                    this.sidebar_scrollbar_drag.begin(pointer_y, target_y);
                     cx.notify();
                 }),
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -707,7 +785,7 @@ impl AppView {
     /// `Div` subtree for every node in the vault (thousands of them, all laid out every
     /// frame), we produce one cheap data row per visible node and let the caller lay out
     /// only the slice that is actually on screen.
-    fn flatten_sidebar_tree(
+    pub(super) fn flatten_sidebar_tree(
         &self,
         nodes: &[FileNode],
         depth: usize,
@@ -718,6 +796,10 @@ impl AppView {
     ) {
         let query = self.state.search_query.trim().to_lowercase();
         let is_filtering = !query.is_empty();
+        // Manual collapses are scoped to the query they were made under: any
+        // other search text expands every folder with a hit again.
+        let collapsed = (is_filtering && self.state.search_collapsed_query == query)
+            .then_some(&self.state.search_collapsed_folders);
 
         for node in nodes {
             match node {
@@ -730,9 +812,14 @@ impl AppView {
                         continue;
                     }
 
-                    // Auto-expand while filtering when the folder itself or a descendant matches.
-                    let is_expanded = self.state.expanded_folders.contains(path)
-                        || (is_filtering && (folder_matches_self || folder_has_matching_descendant));
+                    // Auto-expand while filtering when the folder itself or a descendant
+                    // matches, unless the user collapsed it under this same query.
+                    let auto_expanded = is_filtering && (folder_matches_self || folder_has_matching_descendant);
+                    let is_expanded = sidebar_folder_expanded(
+                        auto_expanded,
+                        self.state.expanded_folders.contains(path),
+                        collapsed.is_some_and(|set| set.contains(path)),
+                    );
 
                     let is_selected = active_path.map(|p| p == path).unwrap_or(false);
                     if is_selected {
@@ -742,6 +829,7 @@ impl AppView {
                     out.push(SidebarRow {
                         is_folder: true,
                         is_expanded,
+                        auto_expanded,
                         is_selected,
                         name: name.clone(),
                         path: path.clone(),
@@ -766,6 +854,7 @@ impl AppView {
                     out.push(SidebarRow {
                         is_folder: false,
                         is_expanded: false,
+                        auto_expanded: false,
                         is_selected,
                         name: name.clone(),
                         path: path.clone(),
@@ -795,48 +884,15 @@ impl AppView {
             cx.notify();
             return;
         }
-        let source = drag.source_path;
-
-        let result = if drag.is_folder {
-            crate::views::sidebar::folder_actions::move_folder(&source, &dest_folder)
-        } else {
-            crate::views::sidebar::file_actions::move_file(&source, &dest_folder)
-        };
-
-        match result {
-            Ok(new_path) => {
-                // A file that is not open in a tab gets a brief frame where it landed;
-                // an open file is already visible in the editor.
-                let is_open = self.state.find_document_by_path(&source).is_some()
-                    || self.state.open_tabs.contains(&source);
-                self.state.handle_file_renamed(&source, &new_path);
-                self.state.expanded_folders.remove(&source);
-                self.state.expanded_folders.insert(dest_folder.clone());
-                self.state.expanded_folders.insert(new_path.clone());
-                self.state.reload_file_tree();
-                self.state.publish_snapshot();
-                self.state.status_text = if drag.is_folder {
-                    self.t("sidebar.folder_moved")
-                } else {
-                    self.t("sidebar.file_moved")
-                };
-
-                if drag.is_folder || !is_open {
-                    self.sidebar_move_flash = Some(new_path.clone());
-                    self.sidebar_move_flash_seq = self.sidebar_move_flash_seq.wrapping_add(1);
-                    self.schedule_sidebar_move_flash_clear(new_path, cx);
-                }
-            }
-            Err(e) => {
-                let msg = self.t_fmt("sidebar.error_moving", &[&e]);
-                self.push_notification(
-                    crate::views::notification::NotificationType::Error,
-                    None,
-                    msg,
-                    Some(6000),
-                    cx,
-                );
-            }
+        if let Err(e) = self.perform_or_confirm_move(drag.source_path, dest_folder, drag.is_folder, cx) {
+            let msg = self.t_fmt("sidebar.error_moving", &[&e]);
+            self.push_notification(
+                crate::views::notification::NotificationType::Error,
+                None,
+                msg,
+                Some(6000),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -891,7 +947,7 @@ impl AppView {
     }
 
     /// Clears the move flash after a second, so the frame is a highlight rather than state.
-    fn schedule_sidebar_move_flash_clear(
+    pub(crate) fn schedule_sidebar_move_flash_clear(
         &self,
         flash_path: PathBuf,
         cx: &mut Context<Self>,
@@ -940,7 +996,7 @@ impl AppView {
 
         div()
             .id("sidebar-tree-root-drop-zone")
-            .h(px(40.0))
+            .h(px(SIDEBAR_ROOT_DROP_ZONE_H))
             .w_full()
             .flex_shrink_0()
             .rounded_md()
@@ -1063,17 +1119,42 @@ impl AppView {
             let is_folder_selected = (self.folder_context_menu.is_open && self.folder_context_menu.folder_path == row.path)
                 || row.is_selected;
 
-            let chevron = if row.is_expanded {
-                icons::icon(icons::ICON_CHEVRON_DOWN, 12.0, theme.text_muted)
+            let scale = window.scale_factor();
+            let chevron_size = tree_icon_size(12.0, scale);
+            let folder_size = tree_icon_size(14.0, scale);
+            let is_chevron_hovered = self.sidebar_chevron_hovered.as_deref() == Some(row.path.as_path());
+            let chevron_color = if is_chevron_hovered {
+                theme.accent
             } else {
-                icons::icon(icons::ICON_CHEVRON_RIGHT, 12.0, theme.text_muted)
+                theme.text_muted
+            };
+            let chevron = if row.is_expanded {
+                icons::icon(
+                    if is_chevron_hovered {
+                        icons::ICON_CHEVRON_DOWN_BOLD
+                    } else {
+                        icons::ICON_CHEVRON_DOWN
+                    },
+                    chevron_size,
+                    chevron_color,
+                )
+            } else {
+                icons::icon(
+                    if is_chevron_hovered {
+                        icons::ICON_CHEVRON_RIGHT_BOLD
+                    } else {
+                        icons::ICON_CHEVRON_RIGHT
+                    },
+                    chevron_size,
+                    chevron_color,
+                )
             };
             let folder_svg = if row.is_expanded {
-                icons::icon(icons::ICON_FOLDER_OPEN, 14.0, theme.accent)
+                icons::icon(icons::ICON_FOLDER_OPEN, folder_size, theme.accent)
             } else {
-                icons::icon(icons::ICON_FOLDER, 14.0, theme.accent)
+                icons::icon(icons::ICON_FOLDER, folder_size, theme.accent)
             };
-            let indent = (row.depth * 14) as f32 + 4.0;
+            let indent = tree_indent(row.depth, 4.0, scale);
             let label_color = if is_folder_selected || is_dragged || is_move_flash {
                 theme.accent
             } else {
@@ -1089,13 +1170,14 @@ impl AppView {
             );
 
             let folder_path_context = row.path.clone();
+            let is_auto_expanded = row.auto_expanded;
 
             let row_element = div()
                 .id(SharedString::from(format!("fld-{}", row.path.to_string_lossy())))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_1p5()
+                .gap(px(tree_gap(scale)))
                 .h(px(SIDEBAR_ROW_H))
                 .flex_shrink_0()
                 .pl(px(indent))
@@ -1133,13 +1215,65 @@ impl AppView {
                         .bg(theme.selection_bg)
                         .text_color(theme.accent)
                 })
-                .child(chevron)
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "fld-chevron-{}",
+                            row.path.to_string_lossy()
+                        )))
+                        .flex()
+                        .items_center()
+                        .h_full()
+                        .cursor_pointer()
+                        // A single click on the chevron toggles the folder and does
+                        // not select it; the folder icon and the rest of the row keep
+                        // the select/double-click behaviour. Hovering the chevron
+                        // draws it bold and accent as an affordance.
+                        .on_mouse_up(MouseButton::Left, cx.listener({
+                            let path = row.path.clone();
+                            move |this, event: &gpui::MouseUpEvent, _, cx| {
+                                cx.stop_propagation();
+                                let Some(drag) = this.sidebar_tree_drag.take() else {
+                                    return;
+                                };
+                                if drag.is_dragging {
+                                    this.execute_sidebar_tree_move(drag, cx);
+                                } else if drag.source_path == path && event.click_count <= 1 {
+                                    // Ignore the second click of a double click, so it
+                                    // does not undo what the first one just toggled.
+                                    if is_auto_expanded {
+                                        this.state.toggle_search_collapsed_folder(path.clone());
+                                    } else {
+                                        this.state.toggle_folder(path.clone());
+                                    }
+                                }
+                                cx.notify();
+                            }
+                        }))
+                        .on_hover(cx.listener({
+                            let path = row.path.clone();
+                            move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    if this.sidebar_chevron_hovered.as_ref() != Some(&path) {
+                                        this.sidebar_chevron_hovered = Some(path.clone());
+                                        cx.notify();
+                                    }
+                                } else if this.sidebar_chevron_hovered.as_deref()
+                                    == Some(path.as_path())
+                                {
+                                    this.sidebar_chevron_hovered = None;
+                                    cx.notify();
+                                }
+                            }
+                        }))
+                        .child(chevron),
+                )
                 .child(folder_svg)
                 .child(if is_renaming {
                     self.render_bookmark_rename_input(theme, window, cx)
                 } else {
                     div()
-                        .text_xs()
+                        .text_size(px(SIDEBAR_LABEL_FONT_SIZE))
                         .text_color(label_color)
                         .truncate()
                         .child(label)
@@ -1153,15 +1287,12 @@ impl AppView {
                         if this.folder_context_menu.is_open || this.file_context_menu.is_open {
                             return;
                         }
-                        this.sidebar_tree_drag = Some(SidebarTreeDragState {
-                            source_path: path.clone(),
-                            is_folder: true,
-                            start_y: event.position.y.into(),
-                            pointer_x: event.position.x.into(),
-                            pointer_y: event.position.y.into(),
-                            is_dragging: false,
-                            target: None,
-                        });
+                        this.sidebar_tree_drag = Some(this.new_sidebar_tree_drag_state(
+                            path.clone(),
+                            true,
+                            event.position.x.into(),
+                            event.position.y.into(),
+                        ));
                         cx.notify();
                     }
                 }))
@@ -1179,13 +1310,15 @@ impl AppView {
                         }
                         if drag.is_dragging {
                             drag.target = Some(path.clone());
+                            this.start_sidebar_drag_autoscroll(cx);
                             cx.notify();
                         }
                     }
                 }))
                 .on_mouse_up(MouseButton::Left, cx.listener({
                     let path = row.path.clone();
-                    move |this, _, _, cx| {
+                    let was_expanded = row.is_expanded;
+                    move |this, event: &gpui::MouseUpEvent, _, cx| {
                         let Some(drag) = this.sidebar_tree_drag.take() else {
                             return;
                         };
@@ -1193,7 +1326,25 @@ impl AppView {
                             this.execute_sidebar_tree_move(drag, cx);
                         } else if drag.source_path == path {
                             this.selected_sidebar_folder = Some(path.clone());
-                            this.state.toggle_folder(path.clone());
+                            // A double-click on the name or the folder icon
+                            // opens/closes the folder; the chevron also opens it
+                            // with a single click.
+                            if event.click_count == 2 {
+                                if is_auto_expanded {
+                                    this.state.toggle_search_collapsed_folder(path.clone());
+                                } else {
+                                    this.state.toggle_folder(path.clone());
+                                }
+                            } else {
+                                // The filter may have shown this folder only through
+                                // auto-expanded parents; keep that chain expanded so the
+                                // selection stays reachable once the filter is cleared.
+                                this.state.reveal_path_in_tree(&path);
+                                // A folder picked in the filtered list keeps the expansion
+                                // it was shown with, so clearing the filter does not close
+                                // what the user just picked.
+                                this.state.set_folder_expanded(path.clone(), was_expanded);
+                            }
                             cx.notify();
                         }
                     }
@@ -1203,6 +1354,12 @@ impl AppView {
                     let x: f32 = event.position.x.into();
                     let y: f32 = event.position.y.into();
                     this.open_folder_context_menu(folder_path_context.clone(), x, y, cx);
+                }))
+                .on_hover(cx.listener({
+                    let path = row.path.clone();
+                    move |this, hovered: &bool, _, cx| {
+                        this.set_sidebar_row_hovered(path.clone(), true, *hovered, cx);
+                    }
                 }));
 
             if is_move_flash {
@@ -1221,9 +1378,16 @@ impl AppView {
                 row_element.into_any_element()
             }
         } else {
-            let is_selected = row.is_selected;
-            let indent = (row.depth * 14 + 18) as f32 + 4.0;
-            let display_name = row.name.strip_suffix(".md").unwrap_or(&row.name).to_string();
+            // A file targeted by the open context menu is drawn selected too, so the
+            // menu visibly belongs to that row (folders already behave this way).
+            let is_selected = row.is_selected
+                || (self.file_context_menu.is_open
+                    && self.file_context_menu.file_path == row.path);
+            let scale = window.scale_factor();
+            let indent = tree_indent(row.depth, 22.0, scale);
+            let display_name = self
+                .pending_rename_label_stripping(&row.path, &[".md"])
+                .unwrap_or_else(|| row.name.strip_suffix(".md").unwrap_or(&row.name).to_string());
             let base_color = if is_selected || is_dragged || is_move_flash {
                 theme.accent
             } else {
@@ -1240,7 +1404,7 @@ impl AppView {
 
             let file_svg = icons::icon(
                 icons::ICON_FILE_TEXT,
-                13.0,
+                tree_icon_size(13.0, scale),
                 if is_selected || is_dragged || is_move_flash {
                     theme.accent
                 } else {
@@ -1258,7 +1422,7 @@ impl AppView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_1p5()
+                .gap(px(tree_gap(scale)))
                 .h(px(SIDEBAR_ROW_H))
                 .flex_shrink_0()
                 .pl(px(indent))
@@ -1302,7 +1466,7 @@ impl AppView {
                     self.render_bookmark_rename_input(theme, window, cx)
                 } else {
                     div()
-                        .text_xs()
+                        .text_size(px(SIDEBAR_LABEL_FONT_SIZE))
                         .truncate()
                         .child(label)
                         .into_any_element()
@@ -1313,15 +1477,12 @@ impl AppView {
                         if this.folder_context_menu.is_open || this.file_context_menu.is_open {
                             return;
                         }
-                        this.sidebar_tree_drag = Some(SidebarTreeDragState {
-                            source_path: path.clone(),
-                            is_folder: false,
-                            start_y: event.position.y.into(),
-                            pointer_x: event.position.x.into(),
-                            pointer_y: event.position.y.into(),
-                            is_dragging: false,
-                            target: None,
-                        });
+                        this.sidebar_tree_drag = Some(this.new_sidebar_tree_drag_state(
+                            path.clone(),
+                            false,
+                            event.position.x.into(),
+                            event.position.y.into(),
+                        ));
                         cx.notify();
                     }
                 }))
@@ -1347,6 +1508,7 @@ impl AppView {
                                 this.state.workspace_path.as_deref()
                                     != Some(parent.as_path())
                             });
+                            this.start_sidebar_drag_autoscroll(cx);
                             cx.notify();
                         }
                     }
@@ -1366,12 +1528,19 @@ impl AppView {
                 }))
                 .on_mouse_down(MouseButton::Right, cx.listener({
                     let file_path = row.path.clone();
-                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    move |this, event: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         let x: f32 = event.position.x.into();
                         let y: f32 = event.position.y.into();
-                        this.select_note(file_path.clone(), false, window, cx);
+                        // The file is only marked as the menu target here; opening it
+                        // would replace the note the user is reading.
                         this.open_file_context_menu(file_path.clone(), x, y, cx);
+                    }
+                }))
+                .on_hover(cx.listener({
+                    let file_path = row.path.clone();
+                    move |this, hovered: &bool, _, cx| {
+                        this.set_sidebar_row_hovered(file_path.clone(), false, *hovered, cx);
                     }
                 }));
 
@@ -1397,6 +1566,21 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_auto_expanded_folder_can_be_collapsed_by_hand() {
+        // The filter expands a folder with a matching descendant...
+        assert!(sidebar_folder_expanded(true, false, false));
+        // ...and a manual collapse wins over that auto-expansion...
+        assert!(!sidebar_folder_expanded(true, false, true));
+        // ...even when the folder is also in the persisted expanded set.
+        assert!(!sidebar_folder_expanded(true, true, true));
+        // Clicking it again re-expands it.
+        assert!(sidebar_folder_expanded(true, true, false));
+        // Without a filter only the persisted set decides.
+        assert!(sidebar_folder_expanded(false, true, false));
+        assert!(!sidebar_folder_expanded(false, false, false));
+    }
 
     #[test]
     fn scroll_offset_is_clamped_into_range_before_slicing() {

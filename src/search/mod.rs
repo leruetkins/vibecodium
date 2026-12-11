@@ -12,4 +12,5 @@ pub mod locate;
 pub mod pages;
 pub mod query;
 pub mod tokenize;
+pub(crate) mod wiki;
 pub mod worker;

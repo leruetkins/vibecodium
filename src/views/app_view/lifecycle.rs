@@ -305,6 +305,9 @@ impl AppView {
         if self.bookmark_rename.is_some() {
             self.bookmark_rename_blink.suspend_visible(cx);
         }
+        if self.properties_state.editing.is_some() {
+            self.properties_state.blink.suspend_visible(cx);
+        }
     }
 
     /// Re-arms blinking for whichever caret holds in-app focus. Used when the OS window
@@ -340,6 +343,11 @@ impl AppView {
         if self.bookmark_rename.is_some() {
             self.bookmark_rename_blink
                 .enable(BlinkTarget::SidebarRename, cx);
+        }
+        if self.properties_state.editing.is_some() {
+            self.properties_state
+                .blink
+                .enable_view(Self::properties_blink_ref, cx);
         }
     }
 
@@ -565,6 +573,9 @@ impl AppView {
             }
             self.set_editor_scroll_top(0.0);
         }
+        self.properties_state.menu = None;
+        self.properties_state.editing = None;
+        self.clamp_cursor_past_hidden_frontmatter();
         // Same guard as at startup: re-apply once measured (a no-op write
         // when the direct write above already landed), then validate cursor
         // visibility against the fresh cache — no extra rebuilds involved.
@@ -595,7 +606,7 @@ impl AppView {
         }
         window_state.save(&crate::state::app_data_dir());
 
-        self.commit_title_rename_internal();
+        self.commit_title_rename_immediate();
         if self.state.active_document().map(|d| d.is_dirty).unwrap_or(false) {
             self.state.save_active_note();
         }
@@ -617,16 +628,28 @@ impl AppView {
         self.state.session.sidebar_scroll_top = sidebar_offset_y;
         self.state.session.sidebar_width = self.sidebar_width;
         self.state.session.sidebar_mode = self.sidebar_mode.clone();
+        self.state.session.right_sidebar_width = self.right_sidebar_width;
+        self.state.session.right_sidebar_collapsed = self.right_sidebar_collapsed;
         self.state.session.recent_files_sort_order = self.recent_files_sort_order;
         self.state.session.recent_files = self.state.recent_files.clone();
+        self.state.session.expanded_bookmark_groups = self.expanded_bookmark_groups.clone();
         // Restored on the next launch by `AppView::new`.
         self.state.session.find_replace_open = self.find_bar.replace_open;
-        self.state.queue_session_state_save(true);
-    }
+        if let Some(graph_scale) = self.current_graph_target_scale() {
+            self.state.session.graph_scale = graph_scale;
+        }
+        self.save_graph_panels();
+        self.state.queue_session_state_save(true);    }
 
     /// Completely flushes data, closes child windows, unloads plugins, cancels subscriptions,
     /// and frees document buffers on application shutdown.
     pub fn prepare_shutdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Captured before `unload_all_plugins` drops the active right-sidebar
+        // leaf, so the pressed outline/tab state survives the restart.
+        self.state.session.right_sidebar_outline_open = self.outline.open;
+        self.state.session.right_sidebar_panel = Some(self.outline.panel.as_str().to_string());
+        self.state.session.right_sidebar_leaf = self.active_right_leaf.clone();
+        self.finish_dictation(cx);
         self.state.save_dirty_documents();
         self.state.sync.close();
         self.catalog_window_manager.close_if_open(cx);
@@ -687,6 +710,17 @@ impl AppView {
                         }
                     }
                     crate::state::FsChangeEvent::Modified(path) => {
+                        let is_note = path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| {
+                                e.eq_ignore_ascii_case("md")
+                                    || e.eq_ignore_ascii_case("markdown")
+                                    || e.eq_ignore_ascii_case("txt")
+                            });
+                        if is_note {
+                            self.state.wiki_index.refresh_paths(vec![path.clone()]);
+                        }
                         if self.state.handle_file_modified(&path) {
                             any_handled = true;
                         }
@@ -738,6 +772,30 @@ impl AppView {
                 self.state.publish_snapshot();
                 cx.notify();
             }
+        }
+    }
+
+    /// Repaints the right-sidebar link panels when the background wiki index
+    /// finishes a batch. The worker only bumps a revision counter, so without
+    /// this poll the panels keep showing the list cached on the first paint.
+    ///
+    /// Called from the 150 ms background loop in `main.rs`, like the search
+    /// and sync polls.
+    pub fn poll_wiki_index(&mut self, cx: &mut Context<Self>) {
+        self.prune_graph_views();
+        self.prune_folder_hierarchy_tab(cx);
+        let revision = self.state.wiki_index.revision();
+        if revision == self.last_wiki_revision {
+            return;
+        }
+        self.last_wiki_revision = revision;
+        if !self.graph_views.borrow().is_empty() {
+            cx.notify();
+        }
+        if self.outline.open
+            && self.outline.panel != crate::views::right_sidebar::RightSidebarPanel::Outline
+        {
+            cx.notify();
         }
     }
 
@@ -821,10 +879,11 @@ impl AppView {
         }
     }
 
-    /// Status-bar representation of a running sync pass: the sync icon spins
-    /// and the label names the current stage and file count. Reads the
-    /// polled snapshot instead of locking the service on every frame.
-    pub(super) fn sync_status_bar(&self) -> Option<(&'static str, String)> {
+    /// Status-bar representation of a sync pass: the icon, the label, and whether
+    /// the icon should spin. Only a pass that is actually running spins; the static
+    /// states (login, offline, failed, unsynced, deletions) use a still icon.
+    /// Reads the polled snapshot instead of locking the service on every frame.
+    pub(super) fn sync_status_bar(&self) -> Option<(&'static str, String, bool)> {
         use crate::sync::progress::Stage;
         match self.last_sync_status.as_ref()? {
             crate::sync::SyncStatus::Running(progress) => {
@@ -839,23 +898,27 @@ impl AppView {
                     let (done, total) = (count.done.to_string(), count.total.to_string());
                     self.t_fmt("settings.sync.progress", &[&self.t(key), &done, &total])
                 };
-                Some((icons::ICON_REFRESH, label))
+                Some((icons::ICON_REFRESH, label, true))
             }
             crate::sync::SyncStatus::Login => {
-                Some((icons::ICON_REFRESH, self.t("settings.sync.login")))
+                Some((icons::ICON_REFRESH, self.t("settings.sync.login"), false))
             }
-            crate::sync::SyncStatus::Offline => {
-                Some((icons::ICON_TRIANGLE_ALERT, self.t("settings.sync.offline")))
-            }
+            crate::sync::SyncStatus::Offline => Some((
+                icons::ICON_TRIANGLE_ALERT,
+                self.t("settings.sync.offline"),
+                false,
+            )),
             crate::sync::SyncStatus::Failed(error) => {
-                Some((icons::ICON_TRIANGLE_ALERT, error.clone()))
+                Some((icons::ICON_TRIANGLE_ALERT, error.clone(), false))
             }
             crate::sync::SyncStatus::Unsynced { first, .. } => {
-                Some((icons::ICON_TRIANGLE_ALERT, first.clone()))
+                Some((icons::ICON_TRIANGLE_ALERT, first.clone(), false))
             }
-            crate::sync::SyncStatus::Deletions { .. } => {
-                Some((icons::ICON_TRIANGLE_ALERT, self.t("settings.sync.allow_deletions")))
-            }
+            crate::sync::SyncStatus::Deletions { .. } => Some((
+                icons::ICON_TRIANGLE_ALERT,
+                self.t("settings.sync.allow_deletions"),
+                false,
+            )),
             _ => None,
         }
     }
@@ -902,6 +965,11 @@ impl AppView {
     /// Toggles word wrapping mode in the editor.
     pub fn toggle_word_wrap(&mut self, cx: &mut Context<Self>) {
         self.word_wrap = !self.word_wrap;
+        if self.word_wrap {
+            if let Some(view) = self.state.active_view_mut() {
+                view.scroll_x = 0.0;
+            }
+        }
         let current_scroll = self.current_scroll_top();
         self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         cx.notify();

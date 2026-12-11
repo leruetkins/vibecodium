@@ -39,7 +39,8 @@
       "community_plugins": "المكونات الإضافية للمجتمع",
       "plugin_settings": "إعدادات البرنامج المساعد",
       "editor_toolbar": "شريط أدوات المحرر",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "إعدادات الواجهة",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "اضغط مع الاستمرار على Ctrl حتى يقوم موضع المؤشر بتوجيه قائمة الملفات، مثل نافذة علامات التبويب المفتوحة المنبثقة. يتم تعطيل العجلة أثناء الإمساك بها.",
       "swap_tab_bar_buttons": "تبديل أزرار إنشاء شريط علامات التبويب",
       "swap_tab_bar_buttons_desc": "زر علامة تبويب جديدة \"+\" على اليسار (يفتح علامة التبويب في أقصى اليسار)، وزر ملاحظة جديد على اليمين (يفتح علامة التبويب في أقصى اليمين).",
+      "window_border": "حدود النافذة",
+      "window_border_desc": "يرسم إطارًا رفيعًا حول النافذة عندما لا تكون مكبّرة، بحيث تظهر حوافها على سطح المكتب.",
+      "window_shadow": "ظل النافذة",
+      "window_shadow_desc": "رسم ظل النظام حول النافذة على Windows. أوقفه للحصول على إطار مسطح بدون ظل.",
+      "combine_right_sidebar_links": "دمج الروابط والروابط الخلفية",
+      "combine_right_sidebar_links_desc": "عرض الروابط الخلفية والصادرة معًا في لوحة واحدة بالشريط الجانبي الأيمن مع قوائم قابلة للطي.",
+      "hide_empty_link_sections": "إخفاء أقسام الروابط الفارغة",
+      "hide_empty_link_sections_desc": "إخفاء أقسام الروابط الخلفية والروابط الصادرة وروابط الصور التي لا تحتوي على إدخالات في لوحة الروابط المدمجة.",
+      "graph_animate_common_links": "تحريك الوصلات المشتركة في المخطط",
+      "graph_animate_common_links_desc": "في عرض المخطط، تُرسم الوصلات المارّة عبر العقد المشتركة بين الطرفين (على سبيل المثال أثناء سحب وصلة بمفتاح Shift) كخطوط متقطعة متحركة.",
+      "graph_link_direction_markers": "اتجاه الروابط في الرسم",
+      "graph_link_direction_markers_desc": "يعرض اتجاه روابط الملاحظة المحددة بسهم صغير بجانب الوصلة: الروابط الصادرة تتجه للخارج والواردة نحو الملاحظة. الرابط المتبادل له رأسان على طرفي السهم.",
       "font_weight_semibold": "نصف غامق",
-      "font_weight_regular": "عادي"
+      "font_weight_regular": "عادي",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "وضع الرسم البياني ثلاثي الأبعاد",
+      "graph_3d_mode_desc": "عرض رسم الملاحظات بمنظور ثلاثي الأبعاد. اسحب المساحة الفارغة للتدوير واسحب بالزر الأيمن أو الأوسط للتحريك."
     },
     "editor": {
       "title": "محرر تخفيض السعر",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "شرائط باهتة على جانبي عمود الملاحظة. عند الإيقاف يمتد تمييز السطر الحالي على عرض المحرر بالكامل",
       "note_align": "محاذاة الملاحظة",
       "note_align_desc": "المحاذاة الأفقية لعمود الملاحظة: في المنتصف أو إلى اليسار",
+      "properties_position": "مكان عرض الخصائص",
+      "properties_position_desc": "عرض الخصائص داخل الملاحظة أو في الشريط الجانبي الأيمن",
+      "properties_in_note": "داخل الملاحظة",
+      "properties_in_sidebar": "في الشريط الجانبي الأيمن",
       "align_center": "توسيط",
       "align_left": "يسار",
       "title_align": "محاذاة العنوان",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "محاذاة عنوان المستند بالنسبة للنافذة: إلى اليسار أو في المنتصف",
       "title_align_editor": "موضع العنوان (عرض المحرر)",
       "title_align_editor_desc": "محاذاة عنوان المستند بالنسبة لعمود الملاحظة: إلى اليسار أو في المنتصف",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "تحديد موضع المؤشر بدقة عند الكشف",
       "exact_reveal_cursor_desc": "أبقِ المؤشر على العمود الذي تم النقر عليه عند توسيع العلامات والعناوين المطوية"
     },
@@ -177,7 +218,25 @@
       "daily_format": "تنسيق اسم الملف",
       "daily_format_desc": "العناصر النائبة: {{YYYY}} السنة، {{YY}} السنة المختصرة، {{MM}}/{{M}} الشهر، {{DD}}/{{D}} اليوم، {{HH}}/{{H}} الساعة، {{mm}}/{{m}} الدقيقة، {{ss}}/{{s}} الثانية. يُستخدم النص الآخر كما هو.",
       "daily_folder": "مجلد الملاحظات اليومية",
-      "daily_folder_desc": "نسبةً إلى جذر الخزنة؛ اتركه فارغًا لاستخدام الجذر"
+      "daily_folder_desc": "نسبةً إلى جذر الخزنة؛ اتركه فارغًا لاستخدام الجذر",
+      "daily_enabled": "تفعيل الملاحظات اليومية",
+      "daily_enabled_desc": "إظهار زر الملاحظة اليومية في الشريط الجانبي",
+      "daily_template": "قالب الملاحظة اليومية",
+      "daily_template_desc": "ملاحظة Markdown داخل الخزنة تُنسخ إلى الملاحظة اليومية الجديدة",
+      "daily_presets": "تنسيق التاريخ",
+      "daily_presets_desc": "أمثلة جاهزة؛ يبقى حقل اسم الملف أدناه قابلاً للتحرير",
+      "daily_folder_pick": "المجلد",
+      "daily_folder_pick_desc": "اختر مجلدًا من الخزنة أو اكتب مسارًا جديدًا في عامل التصفية",
+      "daily_folder_root": "جذر الخزنة",
+      "daily_folder_search": "ابحث أو اكتب مسار مجلد",
+      "daily_folder_use": "استخدام المسار المكتوب",
+      "daily_template_none": "بدون قالب",
+      "daily_template_search": "ابحث أو اكتب مسار القالب",
+      "daily_template_use": "استخدام المسار المكتوب",
+      "date_format": "تنسيق التاريخ",
+      "date_format_desc": "تنسيق {{date}} في القوالب (مثلاً YYYY-MM-DD أو DD.MM.YYYY). يمكن تجاوزه عبر {{date:...}}.",
+      "time_format": "تنسيق الوقت",
+      "time_format_desc": "تنسيق {{time}} في القوالب (مثلاً HH:mm أو hh:mm A). يمكن تجاوزه عبر {{time:...}}."
     },
     "files": {
       "title": "الملفات والوسائط",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "استرداد الملف",
           "desc": "التقاط لقطات محلية تلقائية للحماية من فقدان البيانات"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. الأيقونة:",
       "save_button": "زر الحفظ",
       "add_formatting_button": "إضافة زر التنسيق",
+      "edit_item": "تعديل العنصر",
       "create_group_title": "إنشاء مجموعة منسدلة",
       "select_group_icon": "حدد أيقونة المجموعة:",
       "create_group": "إنشاء مجموعة",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "سمة فاتحة",
-        "desc": "الإعداد المسبق للسمة المستخدم عند تفعيل المظهر الفاتح"
-      },
-      "ui.darkTheme": {
-        "title": "سمة داكنة",
-        "desc": "الإعداد المسبق للسمة المستخدم عند تفعيل المظهر الداكن"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "سمة فاتحة",
+          "desc": "الإعداد المسبق للسمة المستخدم عند تفعيل المظهر الفاتح"
+        },
+        "darkTheme": {
+          "title": "سمة داكنة",
+          "desc": "الإعداد المسبق للسمة المستخدم عند تفعيل المظهر الداكن"
+        },
         "theme": {
           "title": "موضوع المظهر",
           "desc": "سمة اللون لواجهة المستخدم: النظام، داكن، أو فاتح"
@@ -401,9 +465,25 @@
           "title": "التمرير الذكي للشريط الجانبي",
           "desc": "توسيط الملف النشط تلقائيًا في شجرة الشريط الجانبي عند تبديل الملاحظات"
         },
+        "windowBorder": {
+          "title": "حدود النافذة",
+          "desc": "رسم إطار رفيع حول نافذة غير مكبّرة"
+        },
+        "windowShadow": {
+          "title": "ظل النافذة",
+          "desc": "ظل النظام حول النافذة على Windows"
+        },
         "swapTabBarButtons": {
           "title": "تبديل أزرار إنشاء شريط علامات التبويب",
           "desc": "زر علامة تبويب جديدة '+' على اليسار (يفتح علامة التبويب في أقصى اليسار)، وزر ملاحظة جديد على اليمين (يفتح علامة التبويب في أقصى اليمين)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "دمج الروابط والروابط الخلفية",
+          "desc": "عرض الروابط الخلفية والصادرة معًا في لوحة واحدة بالشريط الجانبي الأيمن"
+        },
+        "hideEmptyLinkSections": {
+          "title": "إخفاء أقسام الروابط الفارغة",
+          "desc": "إخفاء أقسام الروابط بدون إدخالات في اللوحة المدمجة للشريط الجانبي الأيمن"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "ملاحظة محاذاة العنوان (محرر)",
           "desc": "موضع عنوان الملف بالنسبة لعمود الملاحظة: الحافة اليسرى أو المنتصف"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "البحث عن الملفات المعزولة",
     "create_folder_note": "إنشاء ملاحظة المجلد",
     "move_attachments": "انقل المرفق إلى المجلد المناسب",
-    "no_matches": "لا توجد نتائج مطابقة"
+    "no_matches": "لا توجد نتائج مطابقة",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "أضعاف علامات التبويب",
@@ -872,6 +983,9 @@
     "replace_all": "استبدال الكل",
     "mark_all": "وضع علامة على الكل",
     "delete_marked_lines": "حذف الخطوط المحددة",
+    "code_lines_one": "{} سطر",
+    "code_lines_few": "{} أسطر",
+    "code_lines_many": "{} أسطر",
     "prev_match": "التطابق السابق",
     "next_match": "التطابق التالي",
     "close_search": "إغلاق البحث",
@@ -893,8 +1007,13 @@
     "note_width": "عرض الملاحظة: {} px",
     "note_width_reset": "إعادة تعيين عرض الملاحظة (100%)",
     "context": {
+      "fold_this_block": "طي هذا الكتل",
+      "fold_all_blocks": "طي كل الكتل في الملاحظة",
+      "unfold_all_blocks": "توسيع كل الكتل في الملاحظة",
       "insert_link": "أدخل الرابط",
       "insert_external_link": "أدخل رابط خارجي",
+      "insert_uri": "أدخل URI",
+      "choose_link_target": "اختر ملفًا أو مجلدًا...",
       "search_for": "بحث عن \"{}\"",
       "search": "يبحث...",
       "extract_selection": "استخراج التحديد الحالي...",
@@ -947,7 +1066,14 @@
       "table_align_right": "محاذاة لليمين",
       "table_delete_row": "حذف الصف",
       "table_delete_column": "حذف العمود",
-      "table_delete_table": "حذف الجدول"
+      "table_delete_table": "حذف الجدول",
+      "grammar_subject": "الفاعل",
+      "grammar_predicate": "الخبر",
+      "grammar_definition": "النعت",
+      "grammar_object": "المفعول به",
+      "grammar_adverbial": "الظرف",
+      "grammar_address": "المنادى",
+      "grammar_introductory": "الجملة المعترضة"
     },
     "toolbar": {
       "undo": "تراجع",
@@ -963,7 +1089,14 @@
       "lists": "قوائم",
       "alignment": "محاذاة",
       "more_actions": "مزيد من الإجراءات",
-      "submenu": "قائمة فرعية"
+      "submenu": "قائمة فرعية",
+      "grammar": "إعراب الجملة"
+    },
+    "link_picker": {
+      "search": "تصفية الملفات والمجلدات...",
+      "all_folders": "كل المجلدات",
+      "folder": "مجلد",
+      "no_matches": "لم يتم العثور على نتائج"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "مسار الفهرس المنسوخ: {}"
   },
   "app": {
+    "outline": {
+      "title": "المخطط",
+      "empty": "لا توجد عناوين"
+    },
+    "right_sidebar": {
+      "links": "الروابط",
+      "no_links": "لا توجد روابط",
+      "no_backlinks": "لا توجد روابط واردة",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "توجد مستندات أخرى تشير إلى هذا الملف",
+      "subtitle": "يشير {count} مستند(ات) إلى الملف \"{old}\". هل تريد تحديث الروابط إلى \"{new}\" في الملفات المحددة؟",
+      "selected_count": "المحدد: {checked} من {total}",
+      "select_all": "تحديد الكل",
+      "deselect_all": "إلغاء تحديد الكل",
+      "yes": "نعم",
+      "no": "لا",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "هل تريد حذف ملف الصورة؟",
+      "subtitle": "أنت بصدد إزالة الرابط إلى \"{name}\" من هذه الملاحظة. هل تريد أيضًا حذف ملف الصورة من المجلد؟",
+      "referenced_warning": "تحذير: لا تزال هناك ملاحظات أخرى في هذا المخزن تشير إلى هذه الصورة.",
+      "keep_file": "إزالة الرابط فقط",
+      "delete_file": "حذف الملف",
+      "delete_error": "تعذر حذف ملف الصورة: {error}"
+    },
+    "properties": {
+      "title": "الخصائص",
+      "no_note": "لا توجد ملاحظة نشطة",
+      "property_type": "نوع الخاصية",
+      "add_property": "إضافة خاصية",
+      "name_placeholder": "اسم الخاصية",
+      "empty_value": "فارغ",
+      "add_item_placeholder": "إضافة...",
+      "add_tag_placeholder": "إضافة وسم...",
+      "delete_property": "إزالة",
+      "type_text": "نص",
+      "type_list": "قائمة",
+      "type_tags": "الوسوم",
+      "type_number": "رقم",
+      "type_checkbox": "مربع اختيار",
+      "type_date": "التاريخ",
+      "type_datetime": "التاريخ والوقت",
+      "add_tag_entry": "إنشاء وسم",
+      "add_value_entry": "إضافة قيمة"
+    },
     "search_placeholder": "بحث سريع في الخزنة...",
+    "middle_scroll_hint": "⇅ تمرير بزر الفأرة الأوسط — حرّك الفأرة ثم أفلت الزر",
+    "middle_scroll_hint_short": "⇅ تمرير بزر الفأرة الأوسط",
     "more_options": {
       "property_added": "تمت إضافة الخاصية إلى الملاحظة",
       "show_backlinks": "إظهار الروابط الخلفية",
@@ -1049,8 +1234,11 @@
       "new_drawing": "رسم جديد",
       "sync_reload": "مزامنة / إعادة تحميل",
       "trash": "نفاية",
-      "hide_panel": "إخفاء اللوحة العمودية"
-    }
+      "hide_panel": "إخفاء اللوحة العمودية",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "أدخل اسم القالب...",
+    "template_picker_empty": "لم يتم العثور على قوالب"
   },
   "command": {
     "close_tab": "إغلاق علامة التبويب",
@@ -1061,6 +1249,224 @@
     "split_down": "تقسيم للأسفل",
     "export_pdf": "تصدير إلى PDF",
     "unused_attachments": "بحث عن المرفقات غير المستخدمة",
-    "export_markdown_zip": "تصدير الملاحظة إلى Markdown (zip)"
+    "export_markdown_zip": "تصدير الملاحظة إلى Markdown (zip)",
+    "open_graph": "فتح عرض الرسم البياني",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "الرسم البياني",
+    "unresolved": "غير منشأة",
+    "link_added": "تمت إضافة الرابط إلى الخصائص",
+    "link_exists": "الرابط موجود بالفعل في الخصائص",
+    "link_hint": "أفلت على ملاحظة للربط",
+    "link_created": "تم إنشاء الرابط",
+    "undo": "تراجع",
+    "link_removed": "تمت إزالة الرابط",
+    "menu_new_link": "إنشاء رابط جديد",
+    "menu_delete_outgoing": "حذف الروابط الصادرة",
+    "menu_delete_incoming": "حذف الروابط الواردة",
+    "menu_delete_link": "حذف الرابط",
+    "links_removed": "تمت إزالة الروابط: {}",
+    "links_restored": "تمت استعادة الروابط",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "العرض والقوى",
+    "settings_display": "العرض",
+    "settings_forces": "القوى",
+    "settings_node_scale": "حجم العقد",
+    "settings_label_scale": "حجم التسميات",
+    "settings_depth_contrast": "تباين العمق ثلاثي الأبعاد",
+    "settings_fade_overlapping_labels": "تخفيف التسميات المتداخلة",
+    "settings_repulsion": "التنافر",
+    "settings_link_distance": "طول الروابط",
+    "settings_center_force": "قوة الجذب للمركز",
+    "menu_focus_node": "التركيز على الملاحظة",
+    "search_title": "بحث",
+    "search_placeholder": "ابحث في الملاحظات...",
+    "handshake_title": "المصافحات",
+    "handshake_routes": "المسارات",
+    "handshake_max_handshakes": "أقصى عدد مصافحات",
+    "handshake_max_routes": "المسارات المعروضة",
+    "handshake_exclude_title": "الملاحظات المستبعدة",
+    "handshake_exclude_placeholder": "استبعاد ملاحظة...",
+    "handshake_empty": "لا توجد اتصالات غير مباشرة",
+    "handshake_count_one": "{} مصافحة",
+    "handshake_count_few": "{} مصافحات",
+    "handshake_count_many": "{} مصافحات",
+    "menu_filter": "تصفية",
+    "menu_handshake": "مصافحة",
+    "menu_handshake_from": "إضافة إلى الحقل A",
+    "menu_handshake_to": "إضافة إلى الحقل B",
+    "menu_add": "إضافة",
+    "menu_exclude": "استبعاد",
+    "filters_title": "عوامل التصفية",
+    "filters_include_title": "تصفية",
+    "filters_exclude_title": "تصفية عكسية",
+    "filters_placeholder": "تصفية: path:, tag:, -...",
+    "filter_tags": "الوسوم",
+    "filter_attachments": "المرفقات",
+    "filter_existing_only": "الملفات الموجودة فقط",
+    "filter_orphans": "الملاحظات المعزولة",
+    "filter_neighbors": "الملاحظات المرتبطة",
+    "filters_exclude_placeholder": "استبعاد: ملاحظة، path:, #وسم..."
+  },
+  "notifications": {
+    "title": "الإشعارات",
+    "clear_all": "مسح الكل",
+    "empty": "لا توجد إشعارات بعد"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "جميع الأجهزة",
+      "playback": "جهاز الإخراج",
+      "playbackHint": "من أين يتم أخذ صوت الكمبيوتر . \"جميع الأجهزة\" هي الأكثر أمانًا: يمكن تشغيل المكالمة من خلال سماعات الرأس، وليس مكبرات الصوت. إذا تم فصل الجهاز المختار، فسيتم سماع كل شيء حتى يعود."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "تم قطع اتصال الميكروفون المحدد — باستخدام \"{}\".",
+      "playbackFallback": "تم قطع اتصال جهاز الإخراج المحدد — الاستماع إلى الجميع."
+    },
+    "writingTo": "الكتابة إلى \"{}\""
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

@@ -46,7 +46,7 @@ impl AppView {
         // An image block does not take the caret on a single click: it becomes
         // selected (the toolbar stays) and the picture stays visible. A second
         // click falls through to the markup-revealing path.
-        if !self.source_mode && self.edit_mode && !self.ctrl_preview_selection && click_count == 1 {
+        if !self.source_mode && self.edit_mode && !self.ctrl_preview_selection && click_count == 1 && !(shift && alt) {
             let is_image = view
                 .window
                 .lines
@@ -57,6 +57,7 @@ impl AppView {
                 self.selected_image_doc = Some(doc.id);
                 self.hovered_image_line = Some(v.line_idx);
                 self.hovered_image_doc = Some(doc.id);
+                view.block_selection = None;
                 self.is_mouse_selecting = false;
                 self.mouse_down_pos = None;
                 return;
@@ -120,7 +121,7 @@ impl AppView {
         // Hit-test against the shaped layout of the row rather than a
         // `column * char_width` cell model: wide glyphs (emoji, CJK) do not advance
         // by exactly one cell.
-        let col_in_row = if click_x > text_start_x {
+        let (col_in_row, overshoot) = if click_x > text_start_x {
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
             let row_layout = if let Some(tbl) = view.grid_table_at(doc, &tables, v.line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
                 let table_layout = Self::get_or_compute_table_layout(
@@ -174,16 +175,84 @@ impl AppView {
                 .unwrap_or(0.0);
             let row_content_top =
                 view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
+            let x_in_row = click_x - text_start_x;
             let column = row_layout.column_for_xy(
-                click_x - text_start_x,
+                x_in_row,
                 (rel_y - row_content_top) as f32,
             );
-            row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len)
+            (
+                row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len),
+                row_layout.pointer_overshoot(x_in_row),
+            )
         } else {
-            0
+            (0, 0)
         };
 
         let mut target_char = v.char_start + col_in_row;
+        if shift && alt {
+            // Alt+Shift starts a column (block) selection. The caret parks in
+            // the anchor like VS Code's primary cursor, so it is never left
+            // outside the block. The anchor is measured in the layout the line
+            // will be painted with once the caret lands on it.
+            let offset = view.offset_for_line_col(doc, v.line_idx, target_char);
+            // Column selection is an editing gesture, never a preview one.
+            self.ctrl_preview_selection = false;
+            // A grid cell's painted columns are cell columns, and the caret cell
+            // is drawn revealed up to the caret; the map resolves the clicked
+            // character in exactly that geometry.
+            let grid = {
+                let tables = doc.ensure_table_index_for_window(v.line_idx, v.line_idx + 1);
+                view.grid_table_at(doc, &tables, v.line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode)
+                    .and_then(|tbl| view.table_cell_cols.get(&tbl.first_line).map(|cols| (tbl.sep_line(), cols)))
+            };
+            let mut point = match grid {
+                Some((sep_line, col_chars)) => {
+                    let map = crate::table::TableRowColumns::build(
+                        line,
+                        v.line_idx == sep_line,
+                        col_chars,
+                        &typography.headings,
+                        (self.edit_mode && !self.source_mode).then_some(target_char),
+                    );
+                    crate::workspace::BlockPoint {
+                        line: v.line_idx,
+                        sub: v.sub_idx,
+                        col: map.column_for_line_char(target_char),
+                    }
+                }
+                None => super::row_shape::block_anchor_point(
+                    super::row_shape::BlockAnchorLayout {
+                        typography: &typography,
+                        word_wrap,
+                        wrap_cols,
+                        reveal_markup: self.edit_mode && !self.ctrl_preview_selection && !self.source_mode,
+                        reveal_all: view.reveal_all_line == Some(v.line_idx),
+                    },
+                    v.line_idx,
+                    line,
+                    &classified,
+                    target_char,
+                ),
+            };
+            point.col += overshoot;
+            view.selection_anchor = None;
+            view.cursor_offset = offset;
+            view.block_selection = Some(crate::workspace::BlockSelection {
+                anchor: point,
+                head: point,
+                caret: offset,
+            });
+            self.selected_image_line = None;
+            self.selected_image_doc = None;
+            self.hovered_image_line = None;
+            self.hovered_image_doc = None;
+            self.reset_editor_cursor_blink(cx);
+            self.scroll_cursor_into_view();
+            self.scroll_cursor_horizontally_into_view(window.text_system());
+            self.state.publish_snapshot();
+            cx.notify();
+            return;
+        }
         if self.config.editor.exact_reveal_cursor && self.edit_mode && !self.ctrl_preview_selection && click_count == 1 {
             let new_reveal = crate::markdown::inline_reveal(
                 line,
@@ -225,6 +294,7 @@ impl AppView {
             }
         }
         let offset = view.offset_for_line_col(doc, v.line_idx, target_char);
+        view.block_selection = None;
 
         if click_count == 2 {
             let (w_start, w_end) = doc.word_range_at(offset);
@@ -261,6 +331,7 @@ impl AppView {
         };
         self.reset_editor_cursor_blink(cx);
         self.scroll_cursor_into_view();
+        self.scroll_cursor_horizontally_into_view(window.text_system());
         self.state.publish_snapshot();
         cx.notify();
     }
@@ -303,7 +374,29 @@ impl AppView {
             let step = f64::from(((pos_y - (editor_bottom_y - 16.0)).max(1.0) * 0.8).min(30.0));
             self.set_editor_scroll_top_f64(scroll_before + step);
         }
-        let scroll_moved = self.current_scroll_top_f64() != scroll_before;
+        let scroll_moved_y = self.current_scroll_top_f64() != scroll_before;
+
+        let mut scroll_moved_x = false;
+        if !self.word_wrap {
+            let avail_w = self.h_scrollbar_viewport_w.get();
+            let max_x = self.h_scrollbar_max_scroll.get().max(0.0);
+            if avail_w > 20.0 {
+                let text_left_bound = self.pane_text_start_x(None, window) + self.scroll_x_for_leaf(None);
+                let text_right_bound = text_left_bound + avail_w;
+                if let Some(view) = self.state.active_view_mut() {
+                    let sx_before = view.scroll_x;
+                    if pos_x < text_left_bound + 8.0 && sx_before > 0.0 {
+                        let step = ((text_left_bound + 8.0 - pos_x).max(1.0) * 0.8).min(30.0);
+                        view.scroll_x = (sx_before - step).max(0.0);
+                    } else if pos_x > text_right_bound - 16.0 && max_x > 0.5 {
+                        let step = ((pos_x - (text_right_bound - 16.0)).max(1.0) * 0.8).min(30.0);
+                        view.scroll_x = (sx_before + step).min(max_x);
+                    }
+                    scroll_moved_x = (view.scroll_x - sx_before).abs() > 0.01;
+                }
+            }
+        }
+        let scroll_moved = scroll_moved_y || scroll_moved_x;
 
         let current_scroll_y = self.current_scroll_top_f64();
         let rel_y = f64::from(pos_y) - f64::from(editor_rows_top_y) + current_scroll_y;
@@ -381,7 +474,7 @@ impl AppView {
             crate::markdown::InlineReveal::None
         };
 
-        let col_in_row = if pos_x > text_start_x {
+        let (col_in_row, block_col) = if pos_x > text_start_x {
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
             let row_layout = if let Some(tbl) = view.grid_table_at(doc, &tables, v.line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
                 let table_layout = Self::get_or_compute_table_layout(
@@ -435,16 +528,35 @@ impl AppView {
                 .unwrap_or(0.0);
             let row_content_top =
                 view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
+            let x_in_row = pos_x - text_start_x;
             let column = row_layout.column_for_xy(
-                pos_x - text_start_x,
+                x_in_row,
                 (rel_y - row_content_top) as f32,
             );
-            row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len)
+            (
+                row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len),
+                column + row_layout.pointer_overshoot(x_in_row),
+            )
         } else {
-            0
+            (0, 0)
         };
 
         let target_char = v.char_start + col_in_row;
+        if view.active_block().is_some() {
+            let head = crate::workspace::BlockPoint { line: v.line_idx, sub: v.sub_idx, col: block_col };
+            let changed = view.block_selection.is_some_and(|block| block.head != head);
+            if changed {
+                if let Some(block) = view.block_selection.as_mut() {
+                    block.head = head;
+                }
+            }
+            view.hold_drag_revealed_tables(doc, self.ctrl_preview_selection || !self.edit_mode);
+            view.hold_drag_revealed_images(doc, self.ctrl_preview_selection || !self.edit_mode);
+            if changed || scroll_moved {
+                cx.notify();
+            }
+            return;
+        }
         let offset = view.offset_for_line_col(doc, v.line_idx, target_char);
         let moved = view.cursor_offset != offset;
         if moved {

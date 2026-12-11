@@ -39,7 +39,8 @@
       "community_plugins": "커뮤니티 플러그인",
       "plugin_settings": "플러그인 설정",
       "editor_toolbar": "에디터 툴바",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "인터페이스 설정",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "열린 탭 팝업과 같이 커서 위치가 파일 목록을 구동하도록 Ctrl 키를 누르고 있습니다. 누르고 있는 동안에는 휠이 비활성화됩니다.",
       "swap_tab_bar_buttons": "탭바 생성 버튼 교체",
       "swap_tab_bar_buttons_desc": "왼쪽의 새 탭 버튼 '+'(맨 왼쪽에서 탭 열기), 오른쪽의 새 노트 버튼(맨 오른쪽에서 탭 열기).",
+      "window_border": "창 테두리",
+      "window_border_desc": "창이 최대화되지 않았을 때 창 주위에 얇은 테두리를 그려 바탕 화면에서 가장자리가 보이도록 합니다.",
+      "window_shadow": "창 그림자",
+      "window_shadow_desc": "Windows에서 창 주위에 시스템 그림자를 그립니다. 그림자 없는 평면 테두리를 원하면 끄세요.",
+      "combine_right_sidebar_links": "링크와 백링크 통합",
+      "combine_right_sidebar_links_desc": "오른쪽 사이드바의 한 패널에 접을 수 있는 목록으로 백링크와 나가는 링크를 함께 표시합니다.",
+      "hide_empty_link_sections": "빈 링크 섹션 숨기기",
+      "hide_empty_link_sections_desc": "통합 링크 패널에서 항목이 없는 백링크, 나가는 링크, 이미지 링크 섹션을 숨깁니다.",
+      "graph_animate_common_links": "그래프에서 공통 링크 애니메이션",
+      "graph_animate_common_links_desc": "그래프 뷰에서 양쪽 끝점에 공통인 노드를 지나는 링크(예: Shift로 링크를 그릴 때)가 애니메이션되는 점선으로 그려집니다.",
+      "graph_link_direction_markers": "그래프 링크 방향",
+      "graph_link_direction_markers_desc": "선택한 노트의 링크 방향을 간선 옆의 작은 화살표로 표시합니다. 나가는 링크는 바깥쪽, 들어오는 링크는 노트 쪽을 가리킵니다. 양방향 링크는 화살표 양 끝에 촉이 있습니다.",
       "font_weight_semibold": "세미볼드",
-      "font_weight_regular": "정기적인"
+      "font_weight_regular": "정기적인",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D 그래프 모드",
+      "graph_3d_mode_desc": "노트 그래프를 3D 원근 모드로 표시합니다. 빈 공간 드래그로 회전, 오른쪽/가운데 드래그로 이동하며 우측 하단에서 2D/3D를 전환할 수 있습니다."
     },
     "editor": {
       "title": "마크다운 편집기",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "노트 열 양쪽에 옅은 띠를 표시합니다. 끄면 현재 줄 강조가 편집기 전체 너비로 확장됩니다",
       "note_align": "노트 정렬",
       "note_align_desc": "노트 열의 가로 정렬: 가운데 또는 왼쪽 정렬",
+      "properties_position": "속성 표시 위치",
+      "properties_position_desc": "속성을 노트 안 또는 오른쪽 사이드바에 표시합니다",
+      "properties_in_note": "노트 안",
+      "properties_in_sidebar": "오른쪽 사이드바",
       "align_center": "가운데",
       "align_left": "왼쪽",
       "title_align": "제목 정렬",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "창 너비를 기준으로 파일 제목 정렬: 왼쪽 또는 가운데",
       "title_align_editor": "제목 위치 (편집기 너비 기준)",
       "title_align_editor_desc": "노트 열 너비를 기준으로 파일 제목 정렬: 왼쪽 또는 가운데",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "공개 시 정확한 커서 위치",
       "exact_reveal_cursor_desc": "접힌 태그 및 제목을 확장할 때 클릭한 열에 커서를 유지하세요."
     },
@@ -177,7 +218,25 @@
       "daily_format": "파일 이름 형식",
       "daily_format_desc": "자리 표시자: {{YYYY}} 년, {{YY}} 짧은 연도, {{MM}}/{{M}} 월, {{DD}}/{{D}} 일, {{HH}}/{{H}} 시, {{mm}}/{{m}} 분, {{ss}}/{{s}} 초. 나머지 텍스트는 그대로 사용됩니다.",
       "daily_folder": "일일 노트 폴더",
-      "daily_folder_desc": "보관소 루트 기준; 비어 있으면 루트 사용"
+      "daily_folder_desc": "보관소 루트 기준; 비어 있으면 루트 사용",
+      "daily_enabled": "일일 노트 사용",
+      "daily_enabled_desc": "사이드바에 일일 노트 버튼 표시",
+      "daily_template": "일일 노트 템플릿",
+      "daily_template_desc": "새 일일 노트에 복사할 보관소의 Markdown 노트",
+      "daily_presets": "날짜 형식",
+      "daily_presets_desc": "미리 설정된 예시; 아래 파일 이름 필드는 계속 편집할 수 있습니다",
+      "daily_folder_pick": "폴더",
+      "daily_folder_pick_desc": "보관소에서 폴더를 선택하거나 필터에 새 경로를 입력하세요",
+      "daily_folder_root": "보관소 루트",
+      "daily_folder_search": "검색하거나 폴더 경로 입력",
+      "daily_folder_use": "입력한 경로 사용",
+      "daily_template_none": "템플릿 없음",
+      "daily_template_search": "템플릿 경로 검색 또는 입력",
+      "daily_template_use": "입력한 경로 사용",
+      "date_format": "날짜 형식",
+      "date_format_desc": "템플릿의 {{date}} 형식(YYYY-MM-DD 등). {{date:...}}, {{yesterday}}, {{tomorrow}} 지원.",
+      "time_format": "시간 형식",
+      "time_format_desc": "템플릿의 {{time}} 형식(HH:mm 또는 hh:mm A). {{time:...}} 지원."
     },
     "files": {
       "title": "파일 및 미디어",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "파일 복구",
           "desc": "데이터 손실을 방지하기 위한 자동 로컬 스냅샷"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. 아이콘:",
       "save_button": "저장 버튼",
       "add_formatting_button": "서식 추가 버튼",
+      "edit_item": "항목 편집",
       "create_group_title": "드롭다운 그룹 만들기",
       "select_group_icon": "그룹 아이콘 선택:",
       "create_group": "그룹 만들기",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "라이트 테마",
-        "desc": "라이트 모드가 활성화될 때 사용하는 테마 프리셋"
-      },
-      "ui.darkTheme": {
-        "title": "다크 테마",
-        "desc": "다크 모드가 활성화될 때 사용하는 테마 프리셋"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "라이트 테마",
+          "desc": "라이트 모드가 활성화될 때 사용하는 테마 프리셋"
+        },
+        "darkTheme": {
+          "title": "다크 테마",
+          "desc": "다크 모드가 활성화될 때 사용하는 테마 프리셋"
+        },
         "theme": {
           "title": "외관 테마",
           "desc": "사용자 인터페이스의 색상 테마: 시스템, 어두움 또는 밝음"
@@ -401,9 +465,25 @@
           "title": "사이드바 스마트 스크롤",
           "desc": "노트를 전환할 때 사이드바 트리의 활성 파일을 자동으로 중앙에 배치합니다."
         },
+        "windowBorder": {
+          "title": "창 테두리",
+          "desc": "최대화되지 않은 창에 얇은 테두리 표시"
+        },
+        "windowShadow": {
+          "title": "창 그림자",
+          "desc": "Windows에서 창 주위의 시스템 그림자"
+        },
         "swapTabBarButtons": {
           "title": "탭 표시줄 생성 버튼 교체",
           "desc": "왼쪽의 새 탭 버튼 '+'(맨 왼쪽에서 탭 열기), 오른쪽의 새 노트 버튼(맨 오른쪽에서 탭 열기)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "링크와 백링크 통합",
+          "desc": "오른쪽 사이드바의 한 패널에 백링크와 나가는 링크를 함께 표시합니다"
+        },
+        "hideEmptyLinkSections": {
+          "title": "빈 링크 섹션 숨기기",
+          "desc": "오른쪽 사이드바의 통합 패널에서 항목이 없는 링크 섹션을 숨깁니다"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "노트 제목 정렬(편집기)",
           "desc": "메모 열을 기준으로 한 파일 제목 위치: 왼쪽 가장자리 또는 중앙"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "고아 파일 찾기",
     "create_folder_note": "폴더 노트 생성",
     "move_attachments": "첨부 파일을 적절한 폴더로 이동",
-    "no_matches": "일치하는 항목 없음"
+    "no_matches": "일치하는 항목 없음",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "접이식 탭",
@@ -872,6 +983,9 @@
     "replace_all": "모두 바꾸기",
     "mark_all": "모두 표시",
     "delete_marked_lines": "표시된 줄 삭제",
+    "code_lines_one": "{}줄",
+    "code_lines_few": "{}줄",
+    "code_lines_many": "{}줄",
     "prev_match": "이전 일치",
     "next_match": "다음 일치",
     "close_search": "검색 닫기",
@@ -893,8 +1007,13 @@
     "note_width": "노트 너비: {} px",
     "note_width_reset": "노트 너비 초기화 (100%)",
     "context": {
+      "fold_this_block": "이 블록 접기",
+      "fold_all_blocks": "노트의 모든 블록 접기",
+      "unfold_all_blocks": "노트의 모든 블록 펼치기",
       "insert_link": "링크 삽입",
       "insert_external_link": "외부 링크 삽입",
+      "insert_uri": "URI 삽입",
+      "choose_link_target": "파일 또는 폴더 선택...",
       "search_for": "\"{}\" 검색",
       "search": "찾다...",
       "extract_selection": "현재 선택 항목 추출...",
@@ -947,7 +1066,14 @@
       "table_align_right": "오른쪽 정렬",
       "table_delete_row": "행 삭제",
       "table_delete_column": "열 삭제",
-      "table_delete_table": "테이블 삭제"
+      "table_delete_table": "테이블 삭제",
+      "grammar_subject": "주어",
+      "grammar_predicate": "서술어",
+      "grammar_definition": "관형어",
+      "grammar_object": "목적어",
+      "grammar_adverbial": "부사어",
+      "grammar_address": "호격",
+      "grammar_introductory": "삽입어"
     },
     "toolbar": {
       "undo": "실행 취소",
@@ -963,7 +1089,14 @@
       "lists": "목록",
       "alignment": "정렬",
       "more_actions": "추가 작업",
-      "submenu": "하위 메뉴"
+      "submenu": "하위 메뉴",
+      "grammar": "문장 성분"
+    },
+    "link_picker": {
+      "search": "파일 및 폴더 필터링...",
+      "all_folders": "모든 폴더",
+      "folder": "폴더",
+      "no_matches": "일치하는 항목 없음"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "인덱스 경로 복사됨: {}"
   },
   "app": {
+    "outline": {
+      "title": "개요",
+      "empty": "제목이 없습니다"
+    },
+    "right_sidebar": {
+      "links": "링크",
+      "no_links": "링크 없음",
+      "no_backlinks": "백링크 없음",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "다른 문서가 이 파일을 참조하고 있습니다",
+      "subtitle": "\"{old}\" 파일이 {count}개의 문서에서 링크되어 있습니다. 선택한 파일의 링크를 \"{new}\"로 업데이트할까요?",
+      "selected_count": "선택됨: {checked} / {total}",
+      "select_all": "모두 선택",
+      "deselect_all": "선택 해제",
+      "yes": "예",
+      "no": "아니요",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "이미지 파일을 삭제하시겠습니까?",
+      "subtitle": "이 노트에서 \"{name}\" 링크를 제거합니다. 폴더에서 이미지 파일도 함께 삭제하시겠습니까?",
+      "referenced_warning": "경고: 이 보관함의 다른 노트가 여전히 이 이미지를 참조하고 있습니다.",
+      "keep_file": "링크만 제거",
+      "delete_file": "파일 삭제",
+      "delete_error": "이미지 파일을 삭제하지 못했습니다: {error}"
+    },
+    "properties": {
+      "title": "속성",
+      "no_note": "활성 노트가 없습니다",
+      "property_type": "속성 유형",
+      "add_property": "속성 추가",
+      "name_placeholder": "속성 이름",
+      "empty_value": "비어 있음",
+      "add_item_placeholder": "추가...",
+      "add_tag_placeholder": "태그 추가...",
+      "delete_property": "제거",
+      "type_text": "텍스트",
+      "type_list": "목록",
+      "type_tags": "태그",
+      "type_number": "숫자",
+      "type_checkbox": "체크박스",
+      "type_date": "날짜",
+      "type_datetime": "날짜 및 시간",
+      "add_tag_entry": "태그 만들기",
+      "add_value_entry": "값 추가"
+    },
     "search_placeholder": "빠른 금고 검색...",
+    "middle_scroll_hint": "⇅ 휠 버튼 스크롤 — 마우스를 움직이고 버튼을 놓으세요",
+    "middle_scroll_hint_short": "⇅ 휠 버튼 스크롤",
     "more_options": {
       "property_added": "메모에 속성이 추가됨",
       "show_backlinks": "백링크 표시",
@@ -1049,8 +1234,11 @@
       "new_drawing": "새 도면",
       "sync_reload": "동기화/새로고침",
       "trash": "쓰레기",
-      "hide_panel": "수직 패널 숨기기"
-    }
+      "hide_panel": "수직 패널 숨기기",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "템플릿 이름 입력...",
+    "template_picker_empty": "템플릿을 찾을 수 없습니다"
   },
   "command": {
     "close_tab": "탭 닫기",
@@ -1061,6 +1249,224 @@
     "split_down": "아래로 분할",
     "export_pdf": "PDF로 내보내기",
     "unused_attachments": "사용하지 않는 첨부 파일 찾기",
-    "export_markdown_zip": "노트를 Markdown(zip)으로 내보내기"
+    "export_markdown_zip": "노트를 Markdown(zip)으로 내보내기",
+    "open_graph": "그래프 보기 열기",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "그래프",
+    "unresolved": "미생성",
+    "link_added": "속성에 링크를 추가했습니다",
+    "link_exists": "속성에 이미 링크가 있습니다",
+    "link_hint": "연결할 노트 위에서 놓으세요",
+    "link_created": "링크 생성됨",
+    "undo": "실행 취소",
+    "link_removed": "링크 삭제됨",
+    "menu_new_link": "새 링크 만들기",
+    "menu_delete_outgoing": "나가는 링크 삭제",
+    "menu_delete_incoming": "들어오는 링크 삭제",
+    "menu_delete_link": "링크 삭제",
+    "links_removed": "링크 삭제됨: {}",
+    "links_restored": "링크 복원됨",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "표시 및 힘",
+    "settings_display": "표시",
+    "settings_forces": "힘",
+    "settings_node_scale": "노드 크기",
+    "settings_label_scale": "레이블 크기",
+    "settings_depth_contrast": "3D 깊이 대비",
+    "settings_fade_overlapping_labels": "겹치는 레이블 흐리게",
+    "settings_repulsion": "척력",
+    "settings_link_distance": "연결 거리",
+    "settings_center_force": "중심 인력",
+    "menu_focus_node": "노트로 확대",
+    "search_title": "검색",
+    "search_placeholder": "노트 검색...",
+    "handshake_title": "악수",
+    "handshake_routes": "경로",
+    "handshake_max_handshakes": "최대 악수 수",
+    "handshake_max_routes": "표시할 경로",
+    "handshake_exclude_title": "제외된 노트",
+    "handshake_exclude_placeholder": "노트 제외...",
+    "handshake_empty": "간접 연결이 없습니다",
+    "handshake_count_one": "{}회 악수",
+    "handshake_count_few": "{}회 악수",
+    "handshake_count_many": "{}회 악수",
+    "menu_filter": "필터",
+    "menu_handshake": "악수",
+    "menu_handshake_from": "필드 A에 추가",
+    "menu_handshake_to": "필드 B에 추가",
+    "menu_add": "추가",
+    "menu_exclude": "제외",
+    "filters_title": "필터",
+    "filters_include_title": "필터",
+    "filters_exclude_title": "역방향 필터",
+    "filters_placeholder": "필터: path:, tag:, -...",
+    "filter_tags": "태그",
+    "filter_attachments": "첨부 파일",
+    "filter_existing_only": "기존 파일만",
+    "filter_orphans": "고아 노트",
+    "filter_neighbors": "연결된 노트",
+    "filters_exclude_placeholder": "제외: 노트, path:, #태그..."
+  },
+  "notifications": {
+    "title": "알림",
+    "clear_all": "모두 지우기",
+    "empty": "아직 알림이 없습니다"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "모든 기기",
+      "playback": "출력 장치",
+      "playbackHint": "컴퓨터 오디오를 가져오는 곳입니다. \"모든 장치\"가 가장 안전합니다. 통화는 스피커가 아닌 헤드폰을 통해 재생될 수 있습니다. 선택한 항목의 플러그를 뽑으면 다시 돌아올 때까지 모든 소리가 들립니다."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "선택한 마이크는 \"{}\"을 사용하여 연결이 끊어졌습니다.",
+      "playbackFallback": "선택한 출력 장치의 연결이 끊어졌습니다. 모두 듣고 있습니다."
+    },
+    "writingTo": "“{}”에 쓰기"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

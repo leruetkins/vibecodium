@@ -183,6 +183,24 @@
     }
 
     #[test]
+    fn test_properties_position_default_and_serde() {
+        let default_settings = EditorSettings::default();
+        assert_eq!(default_settings.properties_position, PropertiesPosition::Inline);
+
+        // Older configs have no such key and must keep the inline block.
+        let parsed: EditorSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed.properties_position, PropertiesPosition::Inline);
+
+        let parsed_sidebar: EditorSettings =
+            serde_json::from_str(r#"{"propertiesPosition": "sidebar"}"#).unwrap();
+        assert_eq!(parsed_sidebar.properties_position, PropertiesPosition::Sidebar);
+        assert!(parsed_sidebar.properties_position.is_sidebar());
+
+        let serialized = serde_json::to_string(&parsed_sidebar).unwrap();
+        assert!(serialized.contains(r#""propertiesPosition":"sidebar""#));
+    }
+
+    #[test]
     fn test_title_align_default_and_serde() {
         let default_settings = EditorSettings::default();
         assert_eq!(default_settings.title_align, TitleAlignment::WindowLeft);
@@ -245,19 +263,42 @@
     #[test]
     fn test_daily_note_settings_default_and_serde() {
         let default_settings = DailyNoteSettings::default();
+        assert!(default_settings.enabled);
         assert_eq!(default_settings.format, "{{YYYY}}-{{MM}}-{{DD}}");
         assert!(default_settings.folder.is_empty());
+        assert!(default_settings.template.is_empty());
 
         let parsed: DailyNoteSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, default_settings);
 
-        let parsed: DailyNoteSettings =
-            serde_json::from_str(r#"{"format":"{{DD}}.{{MM}}","folder":"Journal"}"#).unwrap();
+        let parsed: DailyNoteSettings = serde_json::from_str(
+            r#"{"enabled":false,"format":"{{DD}}.{{MM}}","folder":"Journal","template":"Templates/Daily.md"}"#,
+        )
+        .unwrap();
+        assert!(!parsed.enabled);
         assert_eq!(parsed.format, "{{DD}}.{{MM}}");
         assert_eq!(parsed.folder, "Journal");
+        assert_eq!(parsed.template, "Templates/Daily.md");
 
         let serialized = serde_json::to_string(&parsed).unwrap();
         assert!(serialized.contains(r#""folder":"Journal""#));
+        assert!(serialized.contains(r#""enabled":false"#));
+        assert!(serialized.contains(r#""template":"Templates/Daily.md""#));
+    }
+
+    #[test]
+    fn test_vault_relative_path_stays_inside_the_vault() {
+        let root = Path::new("/vault");
+        assert_eq!(vault_relative_path(root, "Journal/Daily"), Path::new("/vault/Journal/Daily"));
+        assert_eq!(vault_relative_path(root, " /a/../b// "), Path::new("/vault/a/b"));
+        assert_eq!(vault_relative_path(root, ".."), root);
+        assert_eq!(vault_relative_path(root, ""), root);
+        assert_eq!(vault_relative_path(root, "/etc/passwd"), Path::new("/vault/etc/passwd"));
+        assert_eq!(vault_relative_path(root, r"Notes\today.md"), Path::new("/vault/Notes/today.md"));
+
+        assert_eq!(normalize_vault_relative(r" Notes\today "), "Notes/today");
+        assert_eq!(normalize_vault_relative("/a/../b//"), "a/b");
+        assert_eq!(normalize_vault_relative(""), "");
     }
 
     #[test]
@@ -295,4 +336,97 @@
         assert_eq!(daily_note_file_stem("  Заметка  ", now), "Заметка");
         // A format that expands to nothing falls back to the ISO date.
         assert_eq!(daily_note_file_stem("...", now), "2026-11-11");
+    }
+
+
+    #[test]
+    fn test_combine_right_sidebar_links_default_and_serde() {
+        let mut config = AppConfig::default();
+        assert!(!config.ui.combine_right_sidebar_links);
+        assert!(get_setting_by_id("ui.combineRightSidebarLinks").is_some());
+
+        set_config_value(&mut config, "ui.combineRightSidebarLinks", serde_json::json!(true)).unwrap();
+        assert!(config.ui.combine_right_sidebar_links);
+        assert_eq!(
+            get_config_value(&config, "ui.combineRightSidebarLinks"),
+            Some(serde_json::json!(true))
+        );
+    }
+
+    #[test]
+    fn test_hide_empty_link_sections_default_and_serde() {
+        let mut config = AppConfig::default();
+        assert!(!config.ui.hide_empty_link_sections);
+        assert!(get_setting_by_id("ui.hideEmptyLinkSections").is_some());
+
+        set_config_value(&mut config, "ui.hideEmptyLinkSections", serde_json::json!(true)).unwrap();
+        assert!(config.ui.hide_empty_link_sections);
+        assert_eq!(
+            get_config_value(&config, "ui.hideEmptyLinkSections"),
+            Some(serde_json::json!(true))
+        );
+    }
+
+    #[test]
+    fn test_expand_template_content_obsidian_variables() {
+        let now = sample_time(); // 2026-11-11 (Wednesday) 09:05:07 UTC
+        let ctx = TemplateContext {
+            title: "План дня",
+            folder: "Journal/2026",
+            now,
+            date_format: "YYYY-MM-DD",
+            time_format: "HH:mm",
+        };
+
+        let raw = "\
+# {{title}}
+Путь: {{folder}}
+Дата: {{date}} / {{date:DD.MM.YYYY}} / {{date:dddd, MMMM Do YYYY}} / {{date:YYYY-[W]WW}}
+Время: {{time}} / {{time:hh:mm:ss A}}
+Соседи: {{yesterday}} | {{tomorrow:DD.MM}} | {{date-1w}} | {{date+1M:YYYY-MM-DD}}
+Токены: {{DD}}.{{MM}}.{{YYYY}}
+Неизвестно: {{custom_tag}}";
+
+        let expanded = expand_template_content(raw, &ctx);
+        assert_eq!(
+            expanded,
+            "\
+# План дня
+Путь: Journal/2026
+Дата: 2026-11-11 / 11.11.2026 / Wednesday, November 11th 2026 / 2026-W46
+Время: 09:05 / 09:05:07 AM
+Соседи: 2026-11-10 | 12.11 | 2026-11-04 | 2026-12-11
+Токены: 11.11.2026
+Неизвестно: {{custom_tag}}"
+        );
+    }
+
+    #[test]
+    fn test_expand_template_content_single_pass_and_custom_defaults() {
+        let now = sample_time();
+        let ctx = TemplateContext {
+            title: "{{date}}",
+            folder: "",
+            now,
+            date_format: "DD.MM.YYYY",
+            time_format: "HH:mm:ss",
+        };
+        assert_eq!(
+            expand_template_content("{{title}} | {{date}} | {{time}}", &ctx),
+            "{{date}} | 11.11.2026 | 09:05:07"
+        );
+    }
+
+    #[test]
+    fn test_template_date_and_time_format_settings() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.templates.date_format, "YYYY-MM-DD");
+        assert_eq!(config.templates.time_format, "HH:mm");
+        assert!(get_setting_by_id("templates.dateFormat").is_some());
+        assert!(get_setting_by_id("templates.timeFormat").is_some());
+
+        set_config_value(&mut config, "templates.dateFormat", serde_json::json!("DD.MM.YYYY")).unwrap();
+        set_config_value(&mut config, "templates.timeFormat", serde_json::json!("HH:mm:ss")).unwrap();
+        assert_eq!(config.templates.date_format, "DD.MM.YYYY");
+        assert_eq!(config.templates.time_format, "HH:mm:ss");
     }

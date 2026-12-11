@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 use uuid::Uuid;
 
-use crate::code_scan::CodeCheckpoints;
+use crate::code_scan::{CodeCheckpoints, CodeLineCounts};
 use crate::line_index::LineIndex;
 use crate::state::NoteEditEvent;
 use crate::workspace::session_core::ops::{EditEvent, TextOp};
 use crate::workspace::session_core::undo::{History, Selection, Step, TextChange};
 use crate::workspace::TabId;
+
+mod edits;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct DocumentId(pub Uuid);
@@ -135,6 +137,37 @@ pub fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// Returns `true` for Unicode horizontal space separators (`Zs`) other than ASCII `' '`.
+/// Excludes `\t`, `\n`, `\r`, and zero-width format characters such as ZWJ (`U+200D`).
+#[inline]
+pub fn is_non_ascii_space(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+/// Replaces non-standard Unicode spaces (`NBSP`, `EN SPACE`, `EM SPACE`, etc.) with ASCII `' '`.
+pub fn normalize_unicode_spaces(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.is_ascii() || !text.chars().any(is_non_ascii_space) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let out: String = text
+        .chars()
+        .map(|ch| if is_non_ascii_space(ch) { ' ' } else { ch })
+        .collect();
+    std::borrow::Cow::Owned(out)
+}
+
+/// Sanitizes clipboard text for single-line inputs: strips control characters and newlines,
+/// and replaces non-standard Unicode spaces with ASCII `' '`.
+pub fn sanitize_single_line_paste(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
+        .map(|c| if is_non_ascii_space(c) { ' ' } else { c })
+        .collect()
+}
+
 pub struct DocumentBuffer {
     pub id: DocumentId,
     pub path: PathBuf,
@@ -145,6 +178,10 @@ pub struct DocumentBuffer {
     pub first_dirty_time: Option<Instant>,
     pub line_index: LineIndex,
     pub code_checkpoints: CodeCheckpoints,
+    /// Body line count of each code block, per revision. The renderer asks for
+    /// it on every frame that shows a block header, and a block body can be as
+    /// long as the document, so the walk is cached instead of repeated.
+    pub code_line_counts: std::cell::RefCell<CodeLineCounts>,
     pub history: History,
     pub stats_cache: std::cell::Cell<Option<(u64, crate::state::TextStats)>>,
     pub table_index: std::cell::RefCell<crate::table::TableIndex>,
@@ -180,6 +217,7 @@ impl DocumentBuffer {
             first_dirty_time: None,
             line_index,
             code_checkpoints: CodeCheckpoints::new(),
+            code_line_counts: std::cell::RefCell::new(CodeLineCounts::new()),
             history: History::new(),
             stats_cache: std::cell::Cell::new(None),
             table_index: std::cell::RefCell::new(crate::table::TableIndex::new()),
@@ -329,6 +367,16 @@ impl DocumentBuffer {
             return 0;
         }
         self.code_checkpoints.extend_slice_rope(&self.rope, max_lines)
+    }
+
+    /// Body lines of the code block whose opening fence is `fence_line`.
+    ///
+    /// Reads past the window on purpose: a folded block shows its size, and a
+    /// block can be longer than the window that paints its header.
+    pub fn code_block_body_lines(&self, block_id: usize, fence_line: usize) -> usize {
+        self.code_line_counts
+            .borrow_mut()
+            .body_lines(&self.rope, self.version, block_id, fence_line)
     }
 
     #[inline]
@@ -485,7 +533,7 @@ impl DocumentBuffer {
     }
 
     pub fn byte_to_char(&self, byte_idx: usize) -> usize {
-        let target_byte = byte_idx.min(self.rope.byte_len());
+        let target_byte = self.clamp_offset(byte_idx);
         let mut cur_char = 0;
         let mut cur_byte = 0;
         for chunk in self.rope.chunks() {

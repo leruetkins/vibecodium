@@ -304,3 +304,94 @@
             _ => panic!("Expected Split"),
         }
     }
+
+    #[test]
+    fn test_horizontal_column_count_and_bounded_split_ratios() {
+        let l1 = LeafId::new();
+        let l2 = LeafId::new();
+        let l3 = LeafId::new();
+        let mut tree = WorkspaceTree {
+            root: WorkspaceNode::Split {
+                direction: SplitDirection::Row,
+                children: vec![
+                    WorkspaceNode::Split {
+                        direction: SplitDirection::Column,
+                        children: vec![WorkspaceNode::Leaf { id: l1 }, WorkspaceNode::Leaf { id: l2 }],
+                        ratios: vec![0.5, 0.5],
+                    },
+                    WorkspaceNode::Leaf { id: l3 },
+                ],
+                ratios: vec![0.5, 0.5],
+            },
+            active_leaf: l1,
+        };
+        assert_eq!(tree.horizontal_column_count(), 2);
+        assert!(!tree.is_branch_rightmost(&[], 0));
+        assert!(tree.is_branch_rightmost(&[], 1));
+
+        assert!(tree.set_split_ratio_at_bounded(&[], 0, 0.05, 0.25, 0.35));
+        if let WorkspaceNode::Split { ratios, .. } = &tree.root {
+            assert!((ratios[0] - 0.25).abs() < 0.001);
+            assert!((ratios[1] - 0.75).abs() < 0.001);
+        } else {
+            panic!("Expected Split");
+        }
+
+        assert!(tree.set_split_ratio_at_bounded(&[], 0, 0.95, 0.25, 0.35));
+        if let WorkspaceNode::Split { ratios, .. } = &tree.root {
+            assert!((ratios[0] - 0.65).abs() < 0.001);
+            assert!((ratios[1] - 0.35).abs() < 0.001);
+        } else {
+            panic!("Expected Split");
+        }
+    }
+
+    #[test]
+    fn test_split_leaf_side_left_and_right() {
+        let l1 = LeafId::new();
+        let l2 = LeafId::new();
+        let l3 = LeafId::new();
+
+        let mut tree = WorkspaceTree::new_single_leaf(l1);
+        assert!(tree.split_leaf_side(l1, SplitDirection::Row, true, l2));
+        assert_eq!(tree.leaves(), vec![l2, l1]);
+
+        assert!(tree.split_leaf_side(l1, SplitDirection::Row, false, l3));
+        assert_eq!(tree.leaves(), vec![l2, l1, l3]);
+
+        if let WorkspaceNode::Split { ratios, .. } = &tree.root {
+            assert_eq!(ratios.len(), 3);
+            assert!((ratios[0] - 0.5).abs() < 0.001);
+            assert!((ratios[1] - 0.25).abs() < 0.001);
+            assert!((ratios[2] - 0.25).abs() < 0.001);
+        } else {
+            panic!("Expected Row Split");
+        }
+    }
+
+    #[test]
+    fn test_leaf_pixel_bounds_nested_splits() {
+        let l1 = LeafId::new();
+        let l2 = LeafId::new();
+        let l3 = LeafId::new();
+        let mut tree = WorkspaceTree::new_single_leaf(l1);
+        assert!(tree.split_leaf(l1, SplitDirection::Row, l2));
+        assert!(tree.split_leaf(l2, SplitDirection::Column, l3));
+
+        let scale = 1.0;
+        let b1 = tree.leaf_pixel_bounds(l1, 1001.0, 601.0, scale).unwrap();
+        let b2 = tree.leaf_pixel_bounds(l2, 1001.0, 601.0, scale).unwrap();
+        let b3 = tree.leaf_pixel_bounds(l3, 1001.0, 601.0, scale).unwrap();
+
+        // L1 and (L2/L3) are separated by a 1px vertical split divider.
+        assert_eq!(b1.0, 0.0);
+        assert_eq!(b1.2 + 1.0, b2.0);
+        assert_eq!(b2.0, b3.0);
+        assert_eq!(b2.2, 1001.0);
+        assert_eq!(b3.2, 1001.0);
+
+        // L2 and L3 are separated by a 1px horizontal split divider.
+        assert_eq!(b2.1, 0.0);
+        assert_eq!(b2.3 + 1.0, b3.1);
+        assert_eq!(b3.3, 601.0);
+    }

@@ -30,6 +30,12 @@ where
         self.root = None;
         self.nodes.clear();
         self.stack.clear();
+        if self.nodes.capacity() > 4096 {
+            self.nodes.shrink_to(2048);
+        }
+        if self.stack.capacity() > 512 {
+            self.stack.shrink_to(128);
+        }
     }
 
     pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {

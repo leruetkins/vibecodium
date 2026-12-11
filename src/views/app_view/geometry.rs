@@ -1,6 +1,212 @@
 use super::*;
 
+/// Minimum width of a single editor pane so the top strip keeps the new-note
+/// button, active tab (at least icon + close button), `+`, tabs dropdown, and
+/// right-sidebar toggle visible without crushing the active tab.
+pub(crate) const MIN_EDITOR_PANE_WIDTH: f32 = 220.0;
+const WINDOW_CONTROLS_WIDTH: f32 = 138.0;
+const MIN_SIDEBAR_WIDTH: f32 = 160.0;
+const MAX_SIDEBAR_WIDTH: f32 = 600.0;
+const COLLAPSED_RIBBON_WIDTH: f32 = 44.0;
+const SIDEBAR_COLLAPSE_THRESHOLD: f32 = 100.0;
+
+pub(super) fn snap_clamped_sidebar_width(
+    raw: f32,
+    min_w: f32,
+    max_w: f32,
+    scale_factor: f32,
+) -> f32 {
+    let clamped = raw.clamp(min_w, max_w);
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return clamped;
+    }
+    let step = 1.0 / scale_factor;
+    let snapped = crate::snap::snap_x(clamped, scale_factor);
+    if snapped > max_w {
+        (snapped - step).max(min_w)
+    } else if snapped < min_w {
+        (snapped + step).min(max_w)
+    } else {
+        snapped
+    }
+}
+
 impl AppView {
+    /// Minimum total width reserved for the central editor area (including
+    /// split dividers and, when the right sidebar is collapsed, the window
+    /// control buttons in the editor titlebar).
+    pub(crate) fn min_editor_area_width(&self) -> f32 {
+        let cols = self.state.workspace.horizontal_column_count().max(1);
+        let dividers = cols.saturating_sub(1) as f32;
+        let controls = if self.right_sidebar_collapsed {
+            WINDOW_CONTROLS_WIDTH
+        } else {
+            0.0
+        };
+        cols as f32 * MIN_EDITOR_PANE_WIDTH + dividers + controls
+    }
+
+    /// Returns `(left_sidebar_w, right_sidebar_w)` clamped to fit alongside the
+    /// minimum central editor area for the current `window_width`.
+    pub(crate) fn effective_sidebar_widths(&self, window_width: f32) -> (f32, f32) {
+        let mut left = if self.sidebar_collapsed {
+            0.0
+        } else {
+            self.sidebar_width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
+        };
+        let mut right = if self.right_sidebar_collapsed {
+            0.0
+        } else {
+            // The right sidebar has no upper bound: it grows until the editor
+            // hits its minimum area (the scaling below still fits both sidebars
+            // into a narrow window).
+            self.right_sidebar_width.max(MIN_SIDEBAR_WIDTH)
+        };
+
+        let fixed_left = if self.sidebar_collapsed { COLLAPSED_RIBBON_WIDTH } else { 1.0 };
+        let fixed_right = if self.right_sidebar_collapsed { 0.0 } else { 1.0 };
+        let max_sidebars =
+            (window_width - fixed_left - fixed_right - self.min_editor_area_width()).max(0.0);
+        let total = left + right;
+        if total > max_sidebars && total > 0.0 {
+            let scale = max_sidebars / total;
+            left = (left * scale).floor();
+            right = (max_sidebars - left).max(0.0);
+            if !self.right_sidebar_collapsed {
+                let min_r = WINDOW_CONTROLS_WIDTH.min(max_sidebars);
+                if right < min_r {
+                    right = min_r;
+                    left = (max_sidebars - right).max(0.0);
+                }
+            }
+            if !self.sidebar_collapsed {
+                let min_l = COLLAPSED_RIBBON_WIDTH.min((max_sidebars - right).max(0.0));
+                if left < min_l {
+                    left = min_l;
+                }
+            }
+        }
+        (left, right)
+    }
+
+    /// Returns `(editor_left_w, editor_right_w)` including the ribbon rail and
+    /// 1px sidebar resizers.
+    pub(crate) fn effective_editor_side_widths(&self, window_width: f32) -> (f32, f32) {
+        let (left_sb, right_sb) = self.effective_sidebar_widths(window_width);
+        let left_w = if self.sidebar_collapsed {
+            COLLAPSED_RIBBON_WIDTH
+        } else {
+            left_sb + 1.0
+        };
+        let right_w = if self.right_sidebar_collapsed {
+            0.0
+        } else {
+            right_sb + 1.0
+        };
+        (left_w, right_w)
+    }
+
+    /// Updates left sidebar width from a resizer drag without crushing the editor.
+    /// Returns `true` when the collapsed state or snapped width changed.
+    pub(crate) fn resize_left_sidebar_to(
+        &mut self,
+        pointer_x: f32,
+        window_width: f32,
+        scale_factor: f32,
+    ) -> bool {
+        if pointer_x < SIDEBAR_COLLAPSE_THRESHOLD {
+            let changed = !self.sidebar_collapsed;
+            self.sidebar_collapsed = true;
+            return changed;
+        }
+        let was_collapsed = self.sidebar_collapsed;
+        let prev_width = self.sidebar_width;
+        self.sidebar_collapsed = false;
+        let right_w = if self.right_sidebar_collapsed {
+            0.0
+        } else {
+            self.effective_sidebar_widths(window_width).1 + 1.0
+        };
+        let max_left = (window_width - right_w - self.min_editor_area_width() - 1.0)
+            .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+        self.sidebar_width =
+            snap_clamped_sidebar_width(pointer_x, MIN_SIDEBAR_WIDTH, max_left, scale_factor);
+        was_collapsed || (self.sidebar_width - prev_width).abs() > 1e-4
+    }
+
+    /// Updates right sidebar width from a resizer drag without crushing the editor.
+    /// Returns `true` when the collapsed state or snapped width changed.
+    pub(crate) fn resize_right_sidebar_to(
+        &mut self,
+        pointer_x: f32,
+        window_width: f32,
+        scale_factor: f32,
+    ) -> bool {
+        let right_w = window_width - pointer_x;
+        if right_w < SIDEBAR_COLLAPSE_THRESHOLD {
+            let changed = !self.right_sidebar_collapsed;
+            self.right_sidebar_collapsed = true;
+            return changed;
+        }
+        let was_collapsed = self.right_sidebar_collapsed;
+        let prev_width = self.right_sidebar_width;
+        self.right_sidebar_collapsed = false;
+        let left_w = if self.sidebar_collapsed {
+            COLLAPSED_RIBBON_WIDTH
+        } else {
+            self.effective_sidebar_widths(window_width).0 + 1.0
+        };
+        let max_right = (window_width - left_w - self.min_editor_area_width() - 1.0)
+            .max(MIN_SIDEBAR_WIDTH);
+        self.right_sidebar_width =
+            snap_clamped_sidebar_width(right_w, MIN_SIDEBAR_WIDTH, max_right, scale_factor);
+        was_collapsed || (self.right_sidebar_width - prev_width).abs() > 1e-4
+    }
+
+    /// Minimum split ratios `(min_left, min_right)` for a divider so neither pane
+    /// shrinks below `MIN_EDITOR_PANE_WIDTH` (plus window controls on the rightmost edge).
+    pub(crate) fn split_ratio_bounds(
+        &self,
+        path: &[usize],
+        divider_index: usize,
+        direction: crate::workspace::SplitDirection,
+        container_span: f32,
+    ) -> (f32, f32) {
+        if direction != crate::workspace::SplitDirection::Row || container_span <= 1.0 {
+            return (0.05, 0.05);
+        }
+        let Some(crate::workspace::WorkspaceNode::Split { children, .. }) =
+            self.state.workspace.node_at(path)
+        else {
+            return (0.05, 0.05);
+        };
+        let (Some(left_node), Some(right_node)) = (
+            children.get(divider_index),
+            children.get(divider_index + 1),
+        ) else {
+            return (0.05, 0.05);
+        };
+
+        let left_cols = crate::workspace::WorkspaceTree::node_horizontal_column_count(left_node);
+        let right_cols = crate::workspace::WorkspaceTree::node_horizontal_column_count(right_node);
+        let right_controls = if self.right_sidebar_collapsed
+            && self.state.workspace.is_branch_rightmost(path, divider_index + 1)
+        {
+            WINDOW_CONTROLS_WIDTH
+        } else {
+            0.0
+        };
+        let min_left_px =
+            left_cols as f32 * MIN_EDITOR_PANE_WIDTH + left_cols.saturating_sub(1) as f32;
+        let min_right_px = right_cols as f32 * MIN_EDITOR_PANE_WIDTH
+            + right_cols.saturating_sub(1) as f32
+            + right_controls;
+        (
+            (min_left_px / container_span).max(0.05),
+            (min_right_px / container_span).max(0.05),
+        )
+    }
+
     pub(crate) fn refresh_monitor_width(&mut self, window: &Window, cx: &gpui::App) {
         if let Some(display) = window.display(cx) {
             let width = f32::from(display.bounds().size.width);
@@ -84,17 +290,15 @@ impl AppView {
     }
 
     pub(crate) fn note_content_width(&self, max_content_w: f32, window_width: f32) -> f32 {
+        if !self.word_wrap {
+            return max_content_w;
+        }
         let target = self.note_width_target_px(self.config.editor.editor_width_pct, window_width) as f32;
         target.min(max_content_w)
     }
 
     pub(crate) fn pane_width_for_leaf(&self, leaf_id: Option<crate::workspace::LeafId>, window_width: f32) -> f32 {
-        let editor_left_w = if self.sidebar_collapsed { 44.0 } else { self.sidebar_width + 1.0 };
-        let editor_right_w = if self.right_sidebar_collapsed {
-            0.0
-        } else {
-            self.right_sidebar_width + 1.0
-        };
+        let (editor_left_w, editor_right_w) = self.effective_editor_side_widths(window_width);
         let workspace_w = (window_width - editor_left_w - editor_right_w).max(100.0);
         let width_ratio = leaf_id
             .map(|lid| self.state.workspace.horizontal_width_ratio_of_leaf(lid))
@@ -299,16 +503,29 @@ impl AppView {
         ))
     }
 
+    pub(crate) fn scroll_x_for_leaf(&self, leaf_id: Option<crate::workspace::LeafId>) -> f32 {
+        if self.word_wrap {
+            return 0.0;
+        }
+        let target_lid = leaf_id.unwrap_or(self.state.workspace.active_leaf);
+        self.state
+            .leaves
+            .get(&target_lid)
+            .and_then(|leaf| leaf.active_tab())
+            .and_then(|tab| self.state.views.get(&tab.id))
+            .map(|view| view.scroll_x.max(0.0))
+            .unwrap_or(0.0)
+    }
+
     pub(crate) fn pane_text_start_x(&self, leaf_id: Option<crate::workspace::LeafId>, window: &Window) -> f32 {
-        let editor_left_x = if self.sidebar_collapsed { 44.0 } else { self.sidebar_width + 1.0 };
-        let editor_right_x = if self.right_sidebar_collapsed { 0.0 } else { self.right_sidebar_width + 1.0 };
         let window_w: f32 = window.bounds().size.width.into();
+        let (editor_left_x, editor_right_x) = self.effective_editor_side_widths(window_w);
         let workspace_w = (window_w - editor_left_x - editor_right_x).max(0.0);
         let target_lid = leaf_id.unwrap_or(self.state.workspace.active_leaf);
         let (start_ratio, _) = self.state.workspace.horizontal_span_of_leaf(target_lid);
         let margin_left = self.note_margin_left_for_leaf(Some(target_lid), window_w);
         let gutter_w = Self::line_number_gutter_width(self.doc_lines_for_leaf(Some(target_lid)));
-        editor_left_x + start_ratio * workspace_w + margin_left + 32.0 + 8.0 + gutter_w
+        editor_left_x + start_ratio * workspace_w + margin_left + 32.0 + 8.0 + gutter_w - self.scroll_x_for_leaf(leaf_id)
     }
 
     /// Document Y of `line`'s row in the view's current visual cache.
@@ -434,7 +651,12 @@ impl AppView {
         const TRACK_W: f32 = 120.0;
         const THUMB_W: f32 = 16.0;
 
-        let pct = self.config.editor.editor_width_pct.clamp(0, 100);
+        let locked = !self.word_wrap;
+        let pct = if locked {
+            100
+        } else {
+            self.config.editor.editor_width_pct.clamp(0, 100)
+        };
         let thumb_x = (TRACK_W - THUMB_W) * (pct as f32 / 100.0);
         let cell = self.note_width_slider_origin_x.clone();
 
@@ -450,6 +672,7 @@ impl AppView {
             .flex_row()
             .items_center()
             .gap(px(8.0))
+            .when(locked, |d| d.opacity(0.5))
             // Track area
             .child(
                 div()
@@ -459,7 +682,7 @@ impl AppView {
                     .h(px(20.0))
                     .flex()
                     .items_center()
-                    .cursor_pointer()
+                    .when(!locked, |d| d.cursor_pointer())
                     .child(
                         gpui::canvas(
                             move |bounds, _, _| {
@@ -480,26 +703,31 @@ impl AppView {
                             .bg(track_bg),
                     )
                     // The circular thumb
-                    .child(
-                        div()
-                            .id("status-note-width-thumb")
-                            .absolute()
-                            .left(px(thumb_x))
-                            .top(px(2.0))
-                            .w(px(THUMB_W))
-                            .h(px(THUMB_W))
-                            .rounded_full()
-                            .bg(gpui::white())
-                            .border_1()
-                            .border_color(if theme.is_dark {
-                                gpui::rgba(0x00000040)
-                            } else {
-                                gpui::rgba(0x00000020)
-                            })
-                            .shadow_sm(),
-                    )
+                    .when(!locked, |d| {
+                        d.child(
+                            div()
+                                .id("status-note-width-thumb")
+                                .absolute()
+                                .left(px(thumb_x))
+                                .top(px(2.0))
+                                .w(px(THUMB_W))
+                                .h(px(THUMB_W))
+                                .rounded_full()
+                                .bg(gpui::white())
+                                .border_1()
+                                .border_color(if theme.is_dark {
+                                    gpui::rgba(0x00000040)
+                                } else {
+                                    gpui::rgba(0x00000020)
+                                })
+                                .shadow_sm(),
+                        )
+                    })
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        if !this.word_wrap {
+                            return;
+                        }
                         let click_x: f32 = event.position.x.into();
                         let track_x = this.note_width_slider_origin_x.get();
                         let rel_x = click_x - track_x;
@@ -509,6 +737,9 @@ impl AppView {
                     }))
                     .on_scroll_wheel(cx.listener(move |this, event: &gpui::ScrollWheelEvent, window, cx| {
                         cx.stop_propagation();
+                        if !this.word_wrap {
+                            return;
+                        }
                         let delta = match event.delta {
                             gpui::ScrollDelta::Lines(l) => l.y * 3.0,
                             gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 8.0,
@@ -530,18 +761,20 @@ impl AppView {
                     .items_center()
                     .justify_center()
                     .rounded(px(5.0))
-                    .bg(gpui::rgb(0x9873f7))
-                    .hover(|h| h.bg(gpui::rgb(0x8b5cf6)))
-                    .cursor_pointer()
-                    .font_family("Segoe UI")
+                    .bg(theme.accent)
+                    .when(!locked, |d| d.hover(|h| h.bg(theme.accent_hover)).cursor_pointer())
+                    .font_family(crate::fonts::ui_font_family())
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_size(px(11.0))
-                    .text_color(gpui::rgb(0xffffff))
+                    .text_color(theme.text_on_accent)
                     .child(format!("{}", pct))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        if !this.word_wrap {
+                            return;
+                        }
                         let next = crate::settings::next_note_width_preset(this.config.editor.editor_width_pct);
                         this.set_editor_width_pct(next, window, cx);
                         this.save_settings(cx);
@@ -603,7 +836,19 @@ impl AppView {
             return;
         }
 
-        let mut target_idx = curr_v_idx - 1;
+        // A folded code body has rows but no height: step over it rather than
+        // park the caret on a row nothing paints.
+        let previous = view.window.next_visible_row(curr_v_idx, -1);
+        let mut target_idx = match previous {
+            Some(idx) => idx,
+            None => {
+                view.cursor_offset = 0;
+                if !shift {
+                    view.selection_anchor = None;
+                }
+                return;
+            }
+        };
         if !shift {
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
             if let Some(tbl) = view.grid_table_at(doc, &tables, visual_rows[target_idx].line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
@@ -658,15 +903,19 @@ impl AppView {
             view.selection_anchor = Some(view.cursor_offset);
         }
 
-        if curr_v_idx + 1 >= visual_rows.len() {
-            view.cursor_offset = doc.len();
-            if !shift {
-                view.selection_anchor = None;
+        // A folded code body has rows but no height: step over it rather than
+        // park the caret on a row nothing paints.
+        let next = view.window.next_visible_row(curr_v_idx, 1);
+        let mut target_idx = match next {
+            Some(idx) => idx,
+            None => {
+                view.cursor_offset = doc.len();
+                if !shift {
+                    view.selection_anchor = None;
+                }
+                return;
             }
-            return;
-        }
-
-        let mut target_idx = curr_v_idx + 1;
+        };
         if !shift {
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
             if let Some(tbl) = view.grid_table_at(doc, &tables, visual_rows[target_idx].line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
@@ -853,6 +1102,65 @@ pub fn scroll_cursor_into_view_with_strategy(&mut self, _strategy: ScrollStrateg
     }
 }
 
+/// Editor viewport height; the measured scroll handle wins once laid out.
+fn editor_viewport_h(&self) -> f32 {
+    let measured_h = f32::from(self.editor_scroll_handle.bounds().size.height);
+    if measured_h > 50.0 {
+        measured_h
+    } else {
+        self.last_editor_h.get().max(100.0)
+    }
+}
+
+/// Row geometry `(top, bottom, total document height)` of the row holding `line`/`col`.
+///
+/// The window follows the viewport, so revealing a row needs it inside the
+/// window first: when the window does not cover `line`, it is placed there.
+pub(super) fn visual_row_bounds(&mut self, line: usize, col: usize) -> Option<(f64, f64, f64)> {
+    let typography = self.editor_typography();
+    let word_wrap = self.word_wrap;
+    let wrap_cols = self.last_wrap_cols;
+    let preview = self.ctrl_preview_selection || !self.edit_mode;
+    let (view, doc) = self.state.active_view_and_doc_mut()?;
+    let anchor = if view.window.covers_line(line) && view.window.covers_line(view.viewport.offset) {
+        view.viewport.offset
+    } else {
+        view.viewport.offset = line;
+        line
+    };
+    view.ensure_visual_cache_with_headings(
+        doc,
+        word_wrap,
+        wrap_cols,
+        Some(&typography),
+        anchor,
+        preview,
+    );
+    crate::markdown::find_visual_row_for_cursor(&view.window.visual_rows, line, col).map(|(v_idx, _)| {
+        let top = view.doc_y_of_local_v_idx(v_idx);
+        (
+            top,
+            top + f64::from(view.window.height_index.height_of(v_idx)),
+            view.total_height(),
+        )
+    })
+}
+
+/// Applies `target_scroll` when it actually moves the viewport, keeping the
+/// viewport line in step and letting the next frame settle the layout.
+fn scroll_editor_to(&mut self, target_scroll: f64) {
+    let raw_scroll = self.current_scroll_top_f64();
+    // Correct a stale position after the content height changes.
+    // Ignore subpixel changes to avoid provoking jitter.
+    if (target_scroll - raw_scroll).abs() > 0.5 {
+        self.set_editor_scroll_top_f64(target_scroll);
+        if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
+            view.viewport.offset = view.line_at_doc_y(doc.line_index.lines(), target_scroll);
+        }
+        self.layout_settle_frames.set(1);
+    }
+}
+
 /// Scrolls the viewport the least amount that brings the row of `line` at
 /// `col` into view.
 ///
@@ -867,58 +1175,13 @@ pub fn scroll_cursor_into_view_with_strategy(&mut self, _strategy: ScrollStrateg
 /// the wheel, so the reader can lift the current line to the middle and type
 /// there without the view snapping back.
 pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
-    let measured_h = f32::from(self.editor_scroll_handle.bounds().size.height);
-
-    let viewport_h = if measured_h > 50.0 {
-        measured_h
-    } else {
-        self.last_editor_h.get().max(100.0)
-    };
-
-    // Row geometry of the target row, in document coordinates. Scoped so the
-    // note borrow ends before the scroll position is read and written through
-    // `self`.
-    let typography = self.editor_typography();
-    let geometry = {
-        let word_wrap = self.word_wrap;
-        let wrap_cols = self.last_wrap_cols;
-        let (view, doc) = match self.state.active_view_and_doc_mut() {
-            Some(p) => p,
-            None => return,
-        };
-        let anchor = if view.window.covers_line(line) && view.window.covers_line(view.viewport.offset) {
-            view.viewport.offset
-        } else {
-            view.viewport.offset = line;
-            line
-        };
-        view.ensure_visual_cache_with_headings(
-            doc,
-            word_wrap,
-            wrap_cols,
-            Some(&typography),
-            anchor,
-            self.ctrl_preview_selection || !self.edit_mode,
-        );
-        crate::markdown::find_visual_row_for_cursor(&view.window.visual_rows, line, col)
-        .map(|(v_idx, _)| {
-            let top = view.doc_y_of_local_v_idx(v_idx);
-            (
-                top,
-                top + f64::from(view.window.height_index.height_of(v_idx)),
-                view.total_height(),
-            )
-        })
-    };
-
-    let Some((row_top, row_bottom, total_content_h)) = geometry else {
+    let viewport_h = self.editor_viewport_h();
+    let Some((row_top, row_bottom, total_content_h)) = self.visual_row_bounds(line, col) else {
         return;
     };
 
     let max_scroll = Self::editor_max_scroll(total_content_h, f64::from(viewport_h));
-
-    let raw_scroll = self.current_scroll_top_f64();
-    let current_scroll = raw_scroll.clamp(0.0, max_scroll);
+    let current_scroll = self.current_scroll_top_f64().clamp(0.0, max_scroll);
     let viewport_bottom = current_scroll + f64::from(viewport_h);
 
     // No extra padding at the top.
@@ -932,15 +1195,124 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
     }
     .clamp(0.0, max_scroll);
 
-    // Correct a stale position after the content height changes.
-    // Ignore subpixel changes to avoid provoking jitter.
-    if (target_scroll - raw_scroll).abs() > 0.5 {
-        self.set_editor_scroll_top_f64(target_scroll);
-        if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
-            view.viewport.offset = view.line_at_doc_y(doc.line_index.lines(), target_scroll);
-        }
-        self.layout_settle_frames.set(1);
+    self.scroll_editor_to(target_scroll);
+}
+
+/// Keeps the active caret horizontally inside the viewport when word wrap is off,
+/// using the exact shaped `RowShapedLayout` X coordinate.
+pub(super) fn scroll_cursor_horizontally_into_view(&mut self, text_system: &std::sync::Arc<gpui::WindowTextSystem>) {
+    if self.word_wrap {
+        return;
     }
+    let avail_w = self.h_scrollbar_viewport_w.get();
+    if avail_w <= 20.0 {
+        return;
+    }
+    let typography = self.editor_typography();
+    let editor_font = self.editor_font_family();
+    let line_char_width = {
+        let font_size = typography.base_font_size;
+        let font_id = text_system.resolve_font(&gpui::font(editor_font.clone()));
+        text_system
+            .advance(font_id, gpui::px(font_size), 'x')
+            .map(|size| f32::from(size.width))
+            .unwrap_or(font_size * 7.7 / crate::settings::REFERENCE_FONT_SIZE)
+    };
+    let heading_widths = Self::resolve_heading_char_widths(text_system, &editor_font, &typography, line_char_width);
+    let edit_mode = self.edit_mode;
+    let source_mode = self.source_mode;
+    let ctrl_preview = self.ctrl_preview_selection;
+    let word_wrap = self.word_wrap;
+    let wrap_cols = self.last_wrap_cols;
+    let row_shape_cache = &self.row_shape_cache;
+
+    let Some((view, doc)) = self.state.active_view_and_doc_mut() else {
+        return;
+    };
+    let (line_idx, col) = view.line_col(doc);
+    view.ensure_visual_cache_with_headings(doc, word_wrap, wrap_cols, Some(&typography), view.viewport.offset, ctrl_preview || !edit_mode);
+    let Some((v_idx, _)) = crate::markdown::find_visual_row_for_cursor(&view.window.visual_rows, line_idx, col) else {
+        return;
+    };
+    let v = &view.window.visual_rows[v_idx];
+    let line = &view.window.lines[v.line_idx];
+    let code_state = view.window.code_states.get(v.line_idx).and_then(|s| s.as_ref()).map(|s| (s.kind, s.lang.as_deref()));
+    let classified = crate::markdown::classify_line(line, code_state);
+    let effective_classified = if source_mode {
+        match &classified {
+            crate::markdown::LineKind::CodeFence { is_opening, lang } => {
+                crate::markdown::LineKind::CodeFence { is_opening: *is_opening, lang: *lang }
+            }
+            crate::markdown::LineKind::CodeLine(raw) => crate::markdown::LineKind::CodeLine(raw),
+            _ => crate::markdown::LineKind::Paragraph(line),
+        }
+    } else {
+        classified.clone()
+    };
+    let is_editing = edit_mode && !ctrl_preview;
+    let reveal = if source_mode {
+        crate::markdown::InlineReveal::All
+    } else if is_editing {
+        let sel_range = view.selection_range(doc.len());
+        let line_start = doc.line_start_byte(v.line_idx);
+        let line_chars = line.chars().count();
+        let sel_chars = sel_range.and_then(|s| {
+            let ls = line_start;
+            let le = ls + line.len();
+            if s.end <= ls || s.start >= le {
+                None
+            } else {
+                let b0 = s.start.saturating_sub(ls).min(line.len());
+                let b1 = s.end.saturating_sub(ls).min(line.len());
+                Some((line[..b0].chars().count().min(line_chars), line[..b1].chars().count().min(line_chars)))
+            }
+        });
+        crate::markdown::inline_reveal(
+            line,
+            &classified,
+            Some(col),
+            sel_chars,
+            view.reveal_all_line == Some(v.line_idx),
+        )
+    } else {
+        crate::markdown::InlineReveal::None
+    };
+    let (_, row_char_w, _, _, _) = if source_mode {
+        (typography.row_height, line_char_width, typography.base_font_size, 18.0, 3.0)
+    } else {
+        Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths))
+    };
+    let row_layout = Self::get_or_shape_row(
+        row_shape_cache,
+        text_system,
+        line,
+        &effective_classified,
+        v,
+        is_editing,
+        &reveal,
+        &typography,
+        &editor_font,
+        row_char_w,
+    );
+    let caret_x = row_layout.x_for_column(row_layout.column_for_line_char(col));
+    let mut sx = view.scroll_x.max(0.0);
+    let margin = 16.0f32.min(avail_w * 0.2);
+    if caret_x < sx + margin {
+        sx = (caret_x - margin).max(0.0);
+    } else if caret_x > sx + avail_w - margin {
+        sx = (caret_x - avail_w + margin).max(0.0);
+    }
+    view.scroll_x = sx;
+}
+
+/// Puts the row of `line`/`col` at the top of the viewport (outline jumps).
+pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
+    let viewport_h = self.editor_viewport_h();
+    let Some((row_top, _, total_content_h)) = self.visual_row_bounds(line, col) else {
+        return;
+    };
+    let max_scroll = Self::editor_max_scroll(total_content_h, f64::from(viewport_h));
+    self.scroll_editor_to(row_top.clamp(0.0, max_scroll));
 }
 
     pub(super) fn scroll_cursor_into_view(&mut self) {
@@ -1042,13 +1414,61 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
         max_scroll: f64,
         cx: &mut Context<Self>,
     ) {
+        let mut changed = false;
+
+        if !self.word_wrap {
+            let max_x = self.h_scrollbar_max_scroll.get().max(0.0);
+            let dx = match event.delta {
+                gpui::ScrollDelta::Pixels(p) => {
+                    let px_x = f32::from(p.x);
+                    if px_x.abs() > 0.01 {
+                        px_x
+                    } else if event.modifiers.shift {
+                        f32::from(p.y)
+                    } else {
+                        0.0
+                    }
+                }
+                gpui::ScrollDelta::Lines(l) => {
+                    if l.x.abs() > 0.01 {
+                        l.x * 48.0
+                    } else if event.modifiers.shift && l.y.abs() > 0.01 {
+                        l.y * 48.0
+                    } else {
+                        0.0
+                    }
+                }
+            };
+            if dx.abs() > 0.01 && max_x > 0.5 {
+                if let Some(view) = self.state.active_view_mut() {
+                    let next_x = (view.scroll_x - dx).clamp(0.0, max_x);
+                    if (next_x - view.scroll_x).abs() > 0.01 {
+                        view.scroll_x = next_x;
+                        changed = true;
+                    }
+                }
+            }
+            if event.modifiers.shift {
+                if changed {
+                    cx.notify();
+                }
+                return;
+            }
+        }
+
         if max_scroll <= 1.0 {
+            if changed {
+                cx.notify();
+            }
             return;
         }
         let current = self.current_scroll_top_f64().clamp(0.0, max_scroll);
         match event.delta {
             gpui::ScrollDelta::Pixels(p) => {
                 if f32::from(p.y) == 0.0 {
+                    if changed {
+                        cx.notify();
+                    }
                     return;
                 }
                 // A trackpad delivers its own smooth stream: it always applies
@@ -1058,6 +1478,9 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
             }
             gpui::ScrollDelta::Lines(l) => {
                 if l.y == 0.0 {
+                    if changed {
+                        cx.notify();
+                    }
                     return;
                 }
                 let delta = -f64::from(l.y) * f64::from(self.editor_typography().row_height);
@@ -1443,7 +1866,8 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
         };
         let workspace_h = (window_h - 66.0).max(100.0);
         let leaf_total_h = workspace_h * leaf_v_ratio;
-        let header_h = if in_titlebar { 90.0 } else { 126.0 };
+        let props_h = self.properties_panel_height_for_leaf(leaf_id);
+        let header_h = if in_titlebar { 90.0 } else { 126.0 } + props_h;
         let estimated_viewport_h = (leaf_total_h - header_h).max(50.0);
 
         let leaf_measured_h = leaf_id
@@ -1476,7 +1900,7 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
         let max_scroll_content = Self::editor_max_scroll(total_content_h, viewport_h as f64);
         let track_top_y = if is_leaf_active && self.split_drag_state.is_none() {
             let bounds = self.editor_scroll_handle.bounds();
-            let estimated_top_y = 38.0 + (workspace_h * leaf_id.map(|lid| self.state.workspace.vertical_ratio_of_leaf(lid)).unwrap_or(0.0)) + (if in_titlebar { 0.0 } else { 36.0 }) + 90.0;
+            let estimated_top_y = 38.0 + (workspace_h * leaf_id.map(|lid| self.state.workspace.vertical_ratio_of_leaf(lid)).unwrap_or(0.0)) + (if in_titlebar { 0.0 } else { 36.0 }) + 90.0 + props_h;
             if bounds.origin.y > px(0.0) && (f32::from(bounds.origin.y) - estimated_top_y).abs() < 50.0 {
                 f32::from(bounds.origin.y)
             } else {
@@ -1486,7 +1910,7 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
             let v_ratio_top = leaf_id
                 .map(|lid| self.state.workspace.vertical_ratio_of_leaf(lid))
                 .unwrap_or(0.0);
-            38.0 + (workspace_h * v_ratio_top) + (if in_titlebar { 0.0 } else { 36.0 }) + 90.0
+            38.0 + (workspace_h * v_ratio_top) + (if in_titlebar { 0.0 } else { 36.0 }) + 90.0 + props_h
         };
         (slice_h, viewport_h, max_scroll_content, track_top_y)
     }
@@ -1516,6 +1940,34 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
         let new_scroll_y = (self.scrollbar_drag_start_scroll_y + delta_fraction * max_scroll_content)
             .clamp(0.0, max_scroll_content);
         self.set_editor_scroll_top_f64(new_scroll_y);
+        cx.notify();
+    }
+
+    pub(super) fn editor_h_thumb_w(track_w: f32, max_scroll_x: f32) -> f32 {
+        if track_w <= 1.0 || max_scroll_x <= 0.5 {
+            return track_w;
+        }
+        let ratio = (track_w / (track_w + max_scroll_x)).clamp(0.06, 1.0);
+        (track_w * ratio).max(28.0).min(track_w)
+    }
+
+    pub(super) fn handle_h_scrollbar_drag(&mut self, current_x: f32, cx: &mut Context<Self>) {
+        if !self.is_dragging_h_scrollbar {
+            return;
+        }
+        let track_w = self.h_scrollbar_viewport_w.get().max(40.0);
+        let max_scroll_x = self.h_scrollbar_max_scroll.get().max(0.0);
+        if max_scroll_x <= 0.5 {
+            return;
+        }
+        let thumb_w = Self::editor_h_thumb_w(track_w, max_scroll_x);
+        let track_scrollable = (track_w - thumb_w).max(1.0);
+        let delta_x = current_x - self.h_scrollbar_drag_start_x;
+        let next_x = (self.h_scrollbar_drag_start_scroll_x + (delta_x / track_scrollable) * max_scroll_x)
+            .clamp(0.0, max_scroll_x);
+        if let Some(view) = self.state.active_view_mut() {
+            view.scroll_x = next_x;
+        }
         cx.notify();
     }
 }

@@ -39,7 +39,8 @@
       "community_plugins": "コミュニティプラグイン",
       "plugin_settings": "プラグイン設定",
       "editor_toolbar": "エディタツールバー",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "インターフェース設定",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Ctrl キーを押したままにすると、開いているタブのポップアップのように、カーソルの位置によってファイル リストが表示されます。ホイールを保持している間は無効になります。",
       "swap_tab_bar_buttons": "タブバー作成ボタンを入れ替える",
       "swap_tab_bar_buttons_desc": "左側に新しいタブ ボタン「+」(一番左のタブが開きます)、右側に新しいノート ボタン(一番右のタブが開きます)。",
+      "window_border": "ウィンドウの枠線",
+      "window_border_desc": "最大化されていないとき、ウィンドウの周囲に細い枠線を描画して、デスクトップ上で端が見えるようにします。",
+      "window_shadow": "ウィンドウの影",
+      "window_shadow_desc": "Windows でウィンドウの周囲にシステムのドロップシャドウを描画します。影なしのフラットな枠にする場合はオフにしてください。",
+      "combine_right_sidebar_links": "リンクとバックリンクを統合",
+      "combine_right_sidebar_links_desc": "バックリンクと発信リンクを右サイドバーの1つのパネルに折りたたみ可能なリストとしてまとめて表示します。",
+      "hide_empty_link_sections": "空のリンクセクションを隠す",
+      "hide_empty_link_sections_desc": "統合リンクパネルで、項目のない「バックリンク」「発信リンク」「画像リンク」のセクションを非表示にします。",
+      "graph_animate_common_links": "グラフで共通リンクをアニメーション表示",
+      "graph_animate_common_links_desc": "グラフビューで、両端に共通するノードを通るリンク（Shift でリンクを描くときなど）が、アニメーションする破線で描画されます。",
+      "graph_link_direction_markers": "グラフのリンク方向",
+      "graph_link_direction_markers_desc": "選択したノートのリンク方向を、エッジの横の小さな矢印で表示します。発信リンクは外側、受信リンクはノート側を指します。双方向リンクは矢印の両端に矢じりが付きます。",
       "font_weight_semibold": "半太字",
-      "font_weight_regular": "通常"
+      "font_weight_regular": "通常",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3Dグラフモード",
+      "graph_3d_mode_desc": "ノートグラフを3Dパースで表示します。背景ドラッグで回転、右ドラッグまたは中ドラッグで移動、右下のボタンで2D/3Dを切り替えられます。"
     },
     "editor": {
       "title": "マークダウンエディター",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "ノート列の両側に淡い帯を表示します。オフにすると現在行のハイライトがエディター全体の幅に広がります",
       "note_align": "ノートの配置",
       "note_align_desc": "ノート列の水平配置: 中央揃えまたは左揃え",
+      "properties_position": "プロパティの表示場所",
+      "properties_position_desc": "プロパティをノート内または右サイドバーに表示します",
+      "properties_in_note": "ノート内",
+      "properties_in_sidebar": "右サイドバー",
       "align_center": "中央揃え",
       "align_left": "左揃え",
       "title_align": "タイトルの配置",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "ウィンドウ幅を基準としたファイル名の配置: 左揃えまたは中央揃え",
       "title_align_editor": "タイトル配置 (エディタ幅基準)",
       "title_align_editor_desc": "ノート列の幅を基準としたファイル名の配置: 左揃えまたは中央揃え",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "表示時の正確なカーソル位置",
       "exact_reveal_cursor_desc": "折りたたまれたタグと見出しを展開するときは、クリックした列にカーソルを置きます。"
     },
@@ -177,7 +218,25 @@
       "daily_format": "ファイル名の形式",
       "daily_format_desc": "プレースホルダー: {{YYYY}} 年、{{YY}} 短い年、{{MM}}/{{M}} 月、{{DD}}/{{D}} 日、{{HH}}/{{H}} 時、{{mm}}/{{m}} 分、{{ss}}/{{s}} 秒。その他のテキストはそのまま使用されます。",
       "daily_folder": "デイリーノートのフォルダー",
-      "daily_folder_desc": "保管庫のルートからの相対パス。空欄ならルートを使用"
+      "daily_folder_desc": "保管庫のルートからの相対パス。空欄ならルートを使用",
+      "daily_enabled": "デイリーノートを有効化",
+      "daily_enabled_desc": "サイドバーにデイリーノートボタンを表示",
+      "daily_template": "デイリーノートのテンプレート",
+      "daily_template_desc": "新しいデイリーノートにコピーされる保管庫内の Markdown ノート",
+      "daily_presets": "日付の形式",
+      "daily_presets_desc": "プリセット例。下のファイル名フィールドは編集可能なままです",
+      "daily_folder_pick": "フォルダー",
+      "daily_folder_pick_desc": "保管庫からフォルダーを選択するか、フィルターに新しいパスを入力します",
+      "daily_folder_root": "保管庫のルート",
+      "daily_folder_search": "検索またはフォルダーのパスを入力",
+      "daily_folder_use": "入力したパスを使用",
+      "daily_template_none": "テンプレートなし",
+      "daily_template_search": "テンプレートのパスを検索または入力",
+      "daily_template_use": "入力したパスを使用",
+      "date_format": "日付の形式",
+      "date_format_desc": "テンプレートの {{date}} の形式（YYYY-MM-DD など）。{{date:...}}、{{yesterday}}、{{tomorrow}} に対応。",
+      "time_format": "時刻の形式",
+      "time_format_desc": "テンプレートの {{time}} の形式（HH:mm、hh:mm A など）。{{time:...}} に対応。"
     },
     "files": {
       "title": "ファイルとメディア",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "ファイルの回復",
           "desc": "データ損失を防ぐための自動ローカルスナップショット"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. アイコン:",
       "save_button": "保存ボタン",
       "add_formatting_button": "書式設定ボタンを追加",
+      "edit_item": "項目を編集",
       "create_group_title": "ドロップダウングループの作成",
       "select_group_icon": "グループアイコンを選択します:",
       "create_group": "グループの作成",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "ライトテーマ",
-        "desc": "ライト表示が有効なときに使用するテーマプリセット"
-      },
-      "ui.darkTheme": {
-        "title": "ダークテーマ",
-        "desc": "ダーク表示が有効なときに使用するテーマプリセット"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "ライトテーマ",
+          "desc": "ライト表示が有効なときに使用するテーマプリセット"
+        },
+        "darkTheme": {
+          "title": "ダークテーマ",
+          "desc": "ダーク表示が有効なときに使用するテーマプリセット"
+        },
         "theme": {
           "title": "登場テーマ",
           "desc": "ユーザー インターフェイスのカラー テーマ: システム、ダーク、またはライト"
@@ -401,9 +465,25 @@
           "title": "サイドバーのスマートスクロール",
           "desc": "ノートを切り替えるときに、アクティブなファイルを自動的にサイドバーツリーの中央に配置します"
         },
+        "windowBorder": {
+          "title": "ウィンドウの枠線",
+          "desc": "最大化されていないウィンドウに細い枠線を描画"
+        },
+        "windowShadow": {
+          "title": "ウィンドウの影",
+          "desc": "Windows でのウィンドウ周囲のシステムシャドウ"
+        },
         "swapTabBarButtons": {
           "title": "スワップタブバー作成ボタン",
           "desc": "左側に新しいタブ ボタン「+」(一番左のタブが開きます)、右側に新しいノート ボタン(一番右のタブが開きます)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "リンクとバックリンクを統合",
+          "desc": "バックリンクと発信リンクを右サイドバーの1つのパネルにまとめて表示します"
+        },
+        "hideEmptyLinkSections": {
+          "title": "空のリンクセクションを隠す",
+          "desc": "右サイドバーの統合パネルで項目のないリンクセクションを非表示にします"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "ノートのタイトルの配置（エディタ）",
           "desc": "注記列に対するファイル タイトルの位置: 左端または中央"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "孤立したファイルを見つける",
     "create_folder_note": "フォルダーノートを作成",
     "move_attachments": "添付ファイルを適切なフォルダーに移動する",
-    "no_matches": "一致する項目はありません"
+    "no_matches": "一致する項目はありません",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "タブを折りたたむ",
@@ -872,6 +983,9 @@
     "replace_all": "すべて置換",
     "mark_all": "すべてにマークを付ける",
     "delete_marked_lines": "マークされた行を削除する",
+    "code_lines_one": "{} 行",
+    "code_lines_few": "{} 行",
+    "code_lines_many": "{} 行",
     "prev_match": "前の一致",
     "next_match": "次の一致",
     "close_search": "検索を閉じる",
@@ -893,8 +1007,13 @@
     "note_width": "ノート幅: {} px",
     "note_width_reset": "ノート幅をリセット (100%)",
     "context": {
+      "fold_this_block": "このブロックを折りたたむ",
+      "fold_all_blocks": "ノート内のすべてのブロックを折りたたむ",
+      "unfold_all_blocks": "ノート内のすべてのブロックを展開する",
       "insert_link": "リンクを挿入",
       "insert_external_link": "外部リンクを挿入する",
+      "insert_uri": "URI を挿入",
+      "choose_link_target": "ファイルまたはフォルダを選択...",
       "search_for": "検索する \"{}\"",
       "search": "検索...",
       "extract_selection": "現在の選択範囲を抽出...",
@@ -947,7 +1066,14 @@
       "table_align_right": "右揃え",
       "table_delete_row": "行の削除",
       "table_delete_column": "列の削除",
-      "table_delete_table": "テーブルの削除"
+      "table_delete_table": "テーブルの削除",
+      "grammar_subject": "主語",
+      "grammar_predicate": "述語",
+      "grammar_definition": "連体修飾語",
+      "grammar_object": "目的語",
+      "grammar_adverbial": "連用修飾語",
+      "grammar_address": "呼びかけ",
+      "grammar_introductory": "挿入語"
     },
     "toolbar": {
       "undo": "元に戻す",
@@ -963,7 +1089,14 @@
       "lists": "リスト",
       "alignment": "配置",
       "more_actions": "その他の操作",
-      "submenu": "サブメニュー"
+      "submenu": "サブメニュー",
+      "grammar": "文の成分"
+    },
+    "link_picker": {
+      "search": "ファイルとフォルダを絞り込む...",
+      "all_folders": "すべてのフォルダ",
+      "folder": "フォルダ",
+      "no_matches": "一致する項目がありません"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "インデックスのパスをコピーしました: {}"
   },
   "app": {
+    "outline": {
+      "title": "アウトライン",
+      "empty": "見出しがありません"
+    },
+    "right_sidebar": {
+      "links": "リンク",
+      "no_links": "リンクなし",
+      "no_backlinks": "バックリンクなし",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "他のドキュメントがこのファイルを参照しています",
+      "subtitle": "ファイル「{old}」は {count} 件のドキュメントからリンクされています。選択したファイル内のリンクを「{new}」に更新しますか？",
+      "selected_count": "選択中: {checked} / {total}",
+      "select_all": "すべて選択",
+      "deselect_all": "すべて解除",
+      "yes": "はい",
+      "no": "いいえ",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "画像ファイルを削除しますか？",
+      "subtitle": "このノートから「{name}」へのリンクを削除します。フォルダーから画像ファイル自体も削除しますか？",
+      "referenced_warning": "警告: この保管庫内の他のノートがまだこの画像を参照しています。",
+      "keep_file": "リンクのみ削除",
+      "delete_file": "ファイルを削除",
+      "delete_error": "画像ファイルを削除できませんでした: {error}"
+    },
+    "properties": {
+      "title": "プロパティ",
+      "no_note": "アクティブなノートがありません",
+      "property_type": "プロパティの種類",
+      "add_property": "プロパティを追加",
+      "name_placeholder": "プロパティ名",
+      "empty_value": "空",
+      "add_item_placeholder": "追加...",
+      "add_tag_placeholder": "タグを追加...",
+      "delete_property": "削除",
+      "type_text": "テキスト",
+      "type_list": "リスト",
+      "type_tags": "タグ",
+      "type_number": "数値",
+      "type_checkbox": "チェックボックス",
+      "type_date": "日付",
+      "type_datetime": "日時",
+      "add_tag_entry": "タグを作成",
+      "add_value_entry": "値を追加"
+    },
     "search_placeholder": "クイック保管庫検索...",
+    "middle_scroll_hint": "⇅ 中ボタンでスクロール — マウスを動かし、ボタンを離します",
+    "middle_scroll_hint_short": "⇅ 中ボタンでスクロール",
     "more_options": {
       "property_added": "物件をメモに追加しました",
       "show_backlinks": "バックリンクを表示する",
@@ -1049,8 +1234,11 @@
       "new_drawing": "新しい図面",
       "sync_reload": "同期/リロード",
       "trash": "ごみ",
-      "hide_panel": "垂直パネルを非表示にする"
-    }
+      "hide_panel": "垂直パネルを非表示にする",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "テンプレート名を入力...",
+    "template_picker_empty": "テンプレートが見つかりません"
   },
   "command": {
     "close_tab": "タブを閉じる",
@@ -1061,6 +1249,224 @@
     "split_down": "下に分割",
     "export_pdf": "PDF にエクスポート",
     "unused_attachments": "未使用の添付ファイルを検索",
-    "export_markdown_zip": "ノートを Markdown（zip）にエクスポート"
+    "export_markdown_zip": "ノートを Markdown（zip）にエクスポート",
+    "open_graph": "グラフビューを開く",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "グラフ",
+    "unresolved": "未作成",
+    "link_added": "リンクをプロパティに追加しました",
+    "link_exists": "リンクは既にプロパティにあります",
+    "link_hint": "ノート上で離してリンク",
+    "link_created": "リンクを作成しました",
+    "undo": "元に戻す",
+    "link_removed": "リンクを削除しました",
+    "menu_new_link": "新しいリンクを作成",
+    "menu_delete_outgoing": "発信リンクを削除",
+    "menu_delete_incoming": "受信リンクを削除",
+    "menu_delete_link": "リンクを削除",
+    "links_removed": "リンクを削除しました: {}",
+    "links_restored": "リンクを復元しました",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "表示と物理演算",
+    "settings_display": "表示",
+    "settings_forces": "物理演算",
+    "settings_node_scale": "ノードサイズ",
+    "settings_label_scale": "ラベルサイズ",
+    "settings_depth_contrast": "3D奥行きコントラスト",
+    "settings_fade_overlapping_labels": "重なるラベルを薄く表示",
+    "settings_repulsion": "反発力",
+    "settings_link_distance": "リンク距離",
+    "settings_center_force": "中心引力",
+    "menu_focus_node": "ノートにズーム",
+    "search_title": "検索",
+    "search_placeholder": "ノートを検索...",
+    "handshake_title": "ハンドシェイク",
+    "handshake_routes": "ルート",
+    "handshake_max_handshakes": "最大ハンドシェイク数",
+    "handshake_max_routes": "表示する経路",
+    "handshake_exclude_title": "除外するノート",
+    "handshake_exclude_placeholder": "ノートを除外...",
+    "handshake_empty": "間接的な接続はありません",
+    "handshake_count_one": "{} 回のハンドシェイク",
+    "handshake_count_few": "{} 回のハンドシェイク",
+    "handshake_count_many": "{} 回のハンドシェイク",
+    "menu_filter": "フィルター",
+    "menu_handshake": "ハンドシェイク",
+    "menu_handshake_from": "フィールドAに追加",
+    "menu_handshake_to": "フィールドBに追加",
+    "menu_add": "追加",
+    "menu_exclude": "除外",
+    "filters_title": "フィルター",
+    "filters_include_title": "フィルター",
+    "filters_exclude_title": "逆フィルター",
+    "filters_placeholder": "フィルター: path:, tag:, -...",
+    "filter_tags": "タグ",
+    "filter_attachments": "添付ファイル",
+    "filter_existing_only": "既存のファイルのみ",
+    "filter_orphans": "孤立ノート",
+    "filter_neighbors": "関連ノート",
+    "filters_exclude_placeholder": "除外: ノート, path:, #タグ..."
+  },
+  "notifications": {
+    "title": "通知",
+    "clear_all": "すべて削除",
+    "empty": "通知はまだありません"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "すべてのデバイス",
+      "playback": "出力デバイス",
+      "playbackHint": "コンピューターのオーディオがどこから取られるのか。 「すべてのデバイス」が最も安全です。通話はスピーカーではなくヘッドフォンを通じて再生されます。選択したものが抜かれている場合は、元に戻るまですべての音が聞こえます。"
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "選択したマイクは切断されています — 「{}」を使用します。",
+      "playbackFallback": "選択した出力デバイスは切断されています - すべてをリッスンしています。"
+    },
+    "writingTo": "「{}」への書き込み"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

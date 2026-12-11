@@ -13,6 +13,41 @@ pub fn register_builtin_commands(registry: &CommandRegistry) {
         callback: Arc::new(|| {}),
     });
 
+    // 1.1 Voice dictation (Ctrl+Shift+D)
+    registry.register(Command {
+        id: "editor:dictate".into(),
+        name: "Dictate".into(),
+        owner: None,
+        hotkey: Some("Ctrl+Shift+D".into()),
+        icon: Some("mic".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    // 1.2 Pause or resume the current dictation session.
+    registry.register(Command {
+        id: "dictation:pause".into(),
+        name: "Pause or resume dictation".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("pause".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    for (id, name, icon) in [
+        ("dictation:source:microphone", "Dictation source: microphone", "mic"),
+        ("dictation:source:system", "Dictation source: computer audio", "speaker"),
+        ("dictation:source:both", "Dictation source: microphone and computer audio", "layers"),
+    ] {
+        registry.register(Command {
+            id: id.into(),
+            name: name.into(),
+            owner: None,
+            hotkey: None,
+            icon: Some(icon.into()),
+            callback: Arc::new(|| {}),
+        });
+    }
+
     // 2. New empty tab (Ctrl+N)
     registry.register(Command {
         id: "workspace:new-tab".into(),
@@ -433,6 +468,100 @@ pub fn register_builtin_commands(registry: &CommandRegistry) {
         icon: Some("pilcrow".into()),
         callback: Arc::new(|| {}),
     });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // School parsing (grammar markup `::s[...]`, `::p[...]`, …)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    registry.register(Command {
+        id: "editor:grammar-subject".into(),
+        name: "Subject".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("grammar-subject".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "editor:grammar-predicate".into(),
+        name: "Predicate".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("grammar-predicate".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "editor:grammar-definition".into(),
+        name: "Definition".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("grammar-definition".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "editor:grammar-object".into(),
+        name: "Object".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("grammar-object".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "editor:grammar-adverbial".into(),
+        name: "Adverbial".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("grammar-adverbial".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "editor:grammar-address".into(),
+        name: "Address".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("grammar-address".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "editor:grammar-introductory".into(),
+        name: "Introductory word".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("grammar-introductory".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "graph:open".into(),
+        name: "Open graph view".into(),
+        owner: None,
+        hotkey: Some("Ctrl+Shift+G".into()),
+        icon: Some("graph".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "app:folder-hierarchy-build".into(),
+        name: "Folder Hierarchy: Build hierarchy links".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("layers".into()),
+        callback: Arc::new(|| {}),
+    });
+
+    registry.register(Command {
+        id: "app:folder-hierarchy-remove".into(),
+        name: "Folder Hierarchy: Remove hierarchy links".into(),
+        owner: None,
+        hotkey: None,
+        icon: Some("trash-2".into()),
+        callback: Arc::new(|| {}),
+    });
 }
 
 #[cfg(test)]
@@ -461,9 +590,13 @@ mod tests {
         assert!(registry.search("heading", "en").iter().any(|c| c.id == "editor:heading-1"));
         assert!(registry.search("table", "en").iter().any(|c| c.id == "editor:insert-table"));
         assert!(registry.search("invisibles", "en").iter().any(|c| c.id == "editor:toggle-invisibles"));
+        assert!(registry.search("grammar", "en").iter().any(|c| c.id == "editor:grammar-subject"));
+        assert!(registry.search("predicate", "en").iter().any(|c| c.id == "editor:grammar-predicate"));
 
         // The palette searches the interface language as well as English.
         assert!(registry.search("жирный", "ru").iter().any(|c| c.id == "editor:bold"));
+        assert!(registry.search("подлежащее", "ru").iter().any(|c| c.id == "editor:grammar-subject"));
+        assert!(registry.search("сказуемое", "ru").iter().any(|c| c.id == "editor:grammar-predicate"));
         assert!(registry.search("заголовок", "ru").iter().any(|c| c.id == "editor:heading-1"));
         assert!(registry.search("вкладку", "ru").iter().any(|c| c.id == "workspace:close-tab"));
         assert!(registry.search("bold", "ru").iter().any(|c| c.id == "editor:bold"));

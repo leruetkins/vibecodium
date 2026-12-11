@@ -227,3 +227,56 @@
             "the checkpoint table grew past one state per block"
         );
     }
+
+    /// A block's size is the lines between its fences, fences excluded.
+    #[test]
+    fn body_lines_count_between_the_fences() {
+        let rope = crop::Rope::from("intro\n```rust\na\nb\nc\n```\noutro\n");
+        let mut counts = CodeLineCounts::new();
+        assert_eq!(counts.body_lines(&rope, 1, 0, 1), 3);
+
+        // An empty block has nothing between its fences.
+        let rope = crop::Rope::from("```\n```\n");
+        let mut counts = CodeLineCounts::new();
+        assert_eq!(counts.body_lines(&rope, 1, 0, 0), 0);
+    }
+
+    /// A body longer than one read chunk must still be counted whole, and an
+    /// unterminated block runs to the end of the text.
+    #[test]
+    fn body_lines_span_every_chunk() {
+        let mut text = String::from("```\n");
+        for i in 0..1000 {
+            text.push_str(&format!("line {i}\n"));
+        }
+        text.push_str("```\n");
+        let rope = crop::Rope::from(text.as_str());
+        let mut counts = CodeLineCounts::new();
+        assert_eq!(counts.body_lines(&rope, 1, 0, 0), 1000);
+
+        let rope = crop::Rope::from("```\na\nb\n");
+        let mut counts = CodeLineCounts::new();
+        assert_eq!(counts.body_lines(&rope, 1, 0, 0), 2);
+    }
+
+    /// The count is cached per revision: the same revision reuses it, a new one
+    /// recounts. A stale count would survive an edit otherwise.
+    #[test]
+    fn body_lines_cache_follows_the_revision() {
+        let mut counts = CodeLineCounts::new();
+        let rope = crop::Rope::from("```\na\n```\n");
+        assert_eq!(counts.body_lines(&rope, 7, 0, 0), 1);
+
+        let rope = crop::Rope::from("```\na\nb\n```\n");
+        assert_eq!(counts.body_lines(&rope, 7, 0, 0), 1, "same revision keeps the cached count");
+        assert_eq!(counts.body_lines(&rope, 8, 0, 0), 2, "a new revision recounts");
+    }
+
+    /// Counting over lines the caller already holds stops at the fence, and
+    /// reports `None` when the lines end first.
+    #[test]
+    fn counting_in_memory_lines_stops_at_the_closing_fence() {
+        let lines = ["```rust", "a", "b", "```", "tail"];
+        assert_eq!(count_until_closing_fence(lines.iter().skip(1).copied()), Some(2));
+        assert_eq!(count_until_closing_fence(lines.iter().skip(1).take(2).copied()), None);
+    }

@@ -1,25 +1,14 @@
 use super::super::*;
 use super::grammar::GRAMMAR_LINE_DEVICE_WIDTH;
 
-/// Weight inline code is painted at.
-///
-/// Roboto Mono is bundled here in Regular and Bold only, and a request for a weight in
-/// between resolves to whichever face the platform deems closest — so the one step up
-/// that is guaranteed to show is Bold. `markdown::PaintedSegment::code` carries the same
-/// trait into the row's shaped layout, so geometry and paint stay in parity.
-pub(crate) const INLINE_CODE_WEIGHT: gpui::FontWeight = gpui::FontWeight::BOLD;
+// Inline code keeps the row's weight: it must not get heavier than the text
+// around it. The shaped layout asks for the same face, so geometry and paint
+// stay in parity.
 
 /// Fraction of the row height left as a gap above and below the inline-code chip, i.e.
 /// the chip is `1 - 2 * CODE_CHIP_INSET_RATIO` of the row. Scaled with the row so that a
 /// heading's chip keeps the proportions of a paragraph's.
 pub(crate) const CODE_CHIP_INSET_RATIO: f32 = 1.0 / 12.0;
-
-/// Weight the inline-code face takes in a row whose base weight is `base`: the heavier
-/// of the two, so that code is never lighter than the text around it and a bold heading
-/// keeps its bold.
-pub(crate) fn inline_code_weight(base: gpui::FontWeight) -> gpui::FontWeight {
-    if base.0 > INLINE_CODE_WEIGHT.0 { base } else { INLINE_CODE_WEIGHT }
-}
 
 /// Body of a code block: the `InsideCode` lines that follow the opening fence.
 /// Called only when the copy button is clicked, never while building a frame.
@@ -90,10 +79,13 @@ pub(crate) fn render_syntax_spans(
     font_family: &gpui::SharedString,
     row_key: &str,
     ctrl_held: bool,
+    ctrl_shift_held: bool,
     hovered_link_id: Option<&str>,
+    hovered_link_missing: bool,
     scale: f32,
     paint_native_solid: bool,
-    cx: &Context<AppView>,
+    cx: Option<&Context<AppView>>,
+    link_opener: Option<&std::rc::Rc<dyn Fn(&str, &mut gpui::App)>>,
 ) -> gpui::AnyElement {
     let main_color = text_color_override.unwrap_or(theme.text_primary);
     let base_weight = base_weight.unwrap_or(gpui::FontWeight::NORMAL);
@@ -127,12 +119,12 @@ pub(crate) fn render_syntax_spans(
         features: Default::default(),
         fallbacks: None,
     };
-    // Inline code is set one weight step heavier than the body it sits in. The chip
-    // background is painted by the editor as part of the row's backdrop, not by this run,
-    // only thing that marks code out here is this face plus the row's chip rectangle.
+    // Inline code keeps the row's weight. The chip background is painted by the
+    // editor as part of the row's backdrop, so code is marked by that rectangle
+    // rather than by a heavier face.
     let code_font = gpui::Font {
         family: font_family.clone(),
-        weight: inline_code_weight(base_weight),
+        weight: base_weight,
         style: base_style,
         features: Default::default(),
         fallbacks: None,
@@ -350,7 +342,7 @@ pub(crate) fn render_syntax_spans(
                     });
                 }
                 crate::markdown::SyntaxSpan::Highlight(h) => {
-                    let hl_bg = if theme.is_dark { gpui::rgba(0xf9e2af44) } else { gpui::rgba(0xdf8e1d33) };
+                    let hl_bg = theme.markdown_highlight_bg();
                     let len = h.len();
                     full_text.push_str(&h);
                     runs.push(gpui::TextRun {
@@ -504,7 +496,7 @@ pub(crate) fn render_syntax_spans(
 
                     let link_id = format!("{}-link-{}", row_key, link_idx);
                     link_idx += 1;
-                    let is_hovered = hovered_link_id == Some(&link_id);
+                    let is_hovered = cx.is_some() && hovered_link_id == Some(&link_id);
                     let show_icon = ctrl_held && is_hovered;
 
                     let link_label = if text.is_empty() { "link".to_string() } else { text };
@@ -526,35 +518,81 @@ pub(crate) fn render_syntax_spans(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(3.0))
-                        .when(ctrl_held, |d| d.cursor(gpui::CursorStyle::PointingHand))
-                        .on_hover(cx.listener({
-                            let lid = link_id.clone();
-                            move |this, is_h: &bool, _window, cx| {
-                                if *is_h {
-                                    if this.hovered_link_id.as_deref() != Some(&lid) {
-                                        this.hovered_link_id = Some(lid.clone());
+                        .gap(px(3.0));
+
+                    if let Some(cx) = cx {
+                        link_div = link_div
+                            .when(ctrl_held, |d| d.cursor(gpui::CursorStyle::PointingHand))
+                            .on_hover(cx.listener({
+                                let lid = link_id.clone();
+                                let u = url.clone();
+                                move |this, is_h: &bool, _window, cx| {
+                                    if *is_h {
+                                        let missing = !this.link_target_exists(&u);
+                                        if this.hovered_link_id.as_deref() != Some(&lid)
+                                            || this.hovered_link_missing != missing
+                                        {
+                                            this.hovered_link_id = Some(lid.clone());
+                                            this.hovered_link_missing = missing;
+                                            cx.notify();
+                                        }
+                                    } else if this.hovered_link_id.as_deref() == Some(&lid) {
+                                        this.hovered_link_id = None;
+                                        this.hovered_link_missing = false;
                                         cx.notify();
                                     }
-                                } else if this.hovered_link_id.as_deref() == Some(&lid) {
-                                    this.hovered_link_id = None;
-                                    cx.notify();
                                 }
-                            }
-                        }))
-                        .on_mouse_down(MouseButton::Left, cx.listener({
-                            let u = url.clone();
-                            move |this, event: &MouseDownEvent, window, cx| {
-                                if event.modifiers.control || event.modifiers.platform || !this.edit_mode {
-                                    cx.stop_propagation();
-                                    this.handle_link_click(&u, window, cx);
+                            }))
+                            .on_mouse_down(MouseButton::Left, cx.listener({
+                                let u = url.clone();
+                                move |this, event: &MouseDownEvent, window, cx| {
+                                    if this.note_preview.is_some() {
+                                        // In the card a plain press starts a text
+                                        // selection; Ctrl+click follows the link.
+                                        if event.modifiers.control || event.modifiers.platform {
+                                            cx.stop_propagation();
+                                            this.handle_note_preview_link(&u, cx);
+                                        }
+                                    } else if (event.modifiers.control || event.modifiers.platform)
+                                        && event.modifiers.shift
+                                        && this.open_note_preview(&u, window, cx)
+                                    {
+                                        cx.stop_propagation();
+                                    } else if event.modifiers.control || event.modifiers.platform || !this.edit_mode {
+                                        cx.stop_propagation();
+                                        this.handle_link_click(&u, window, cx);
+                                    }
                                 }
-                            }
-                        }))
-                        .child(link_styled);
+                            }));
+                    } else if let Some(opener) = link_opener {
+                        let opener = opener.clone();
+                        let target = url.clone();
+                        link_div = link_div
+                            .cursor(gpui::CursorStyle::PointingHand)
+                            .on_click(move |_, _, app| opener(&target, app));
+                    }
+
+                    link_div = link_div.child(link_styled);
 
                     if show_icon {
-                        link_div = link_div.child(icons::icon(icons::ICON_EXTERNAL_LINK, 12.0, theme.accent));
+                        let clean = crate::markdown::clean_link_url(&url);
+                        let external = clean.starts_with("http://")
+                            || clean.starts_with("https://")
+                            || clean.starts_with("mailto:");
+                        let internal = !external
+                            && !clean.is_empty()
+                            && !clean.starts_with('#');
+                        // Ctrl+Shift turns an internal link into a card, so its
+                        // arrow is replaced by the card's plain square. A
+                        // missing note gets the square with a plus (create).
+                        let icon = if internal && hovered_link_missing {
+                            icons::ICON_CARD_PLUS
+                        } else if internal && ctrl_shift_held {
+                            icons::ICON_CARD
+                        } else {
+                            icons::ICON_EXTERNAL_LINK
+                        };
+                        link_div = link_div.child(icons::icon(icon, 12.0, theme.accent));
                     }
 
                     row_container = row_container.child(link_div);
@@ -576,7 +614,7 @@ pub(crate) fn render_syntax_spans(
                     });
                 }
                 crate::markdown::SyntaxSpan::Highlight(h) => {
-                    let hl_bg = if theme.is_dark { gpui::rgba(0xf9e2af44) } else { gpui::rgba(0xdf8e1d33) };
+                    let hl_bg = theme.markdown_highlight_bg();
                     let len = h.len();
                     full_text.push_str(&h);
                     runs.push(gpui::TextRun {

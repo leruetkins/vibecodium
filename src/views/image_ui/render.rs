@@ -762,7 +762,7 @@ impl AppView {
             theme,
             cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.delete_image_at_line(holder_line, cx);
+                this.request_delete_image_at_line(holder_line, cx);
             }),
         ))
         .into_any_element()
@@ -945,9 +945,12 @@ impl AppView {
                     })
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             this.begin_image_viewer_drag(event, cx);
+                            // Hover cursors freeze while the button is held, so the
+                            // grabbing hand has to be pinned for the drag explicitly.
+                            window.set_custom_drag_cursor_style(Some(gpui::CursorStyle::ClosedHand), cx);
                         }),
                     )
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -1047,7 +1050,7 @@ impl AppView {
                     .h(px(15.0))
                     .line_height(px(14.0))
                     .text_size(px(10.5))
-                    .font_family("Segoe UI")
+                    .font_family(crate::fonts::ui_font_family())
                     .whitespace_nowrap()
                     .text_color(color)
                     .child(label),

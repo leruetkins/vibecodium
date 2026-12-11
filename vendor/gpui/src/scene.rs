@@ -46,6 +46,34 @@ impl Scene {
         self.monochrome_sprites.clear();
         self.polychrome_sprites.clear();
         self.surfaces.clear();
+        // Release oversized capacity after heavy frames (e.g. closing a large graph).
+        if self.paint_operations.capacity() > 4096 {
+            self.paint_operations.shrink_to(2048);
+        }
+        if self.layer_stack.capacity() > 512 {
+            self.layer_stack.shrink_to(128);
+        }
+        if self.paths.capacity() > 512 {
+            self.paths.shrink_to(128);
+        }
+        if self.shadows.capacity() > 512 {
+            self.shadows.shrink_to(128);
+        }
+        if self.quads.capacity() > 4096 {
+            self.quads.shrink_to(1024);
+        }
+        if self.underlines.capacity() > 512 {
+            self.underlines.shrink_to(128);
+        }
+        if self.monochrome_sprites.capacity() > 8192 {
+            self.monochrome_sprites.shrink_to(2048);
+        }
+        if self.polychrome_sprites.capacity() > 512 {
+            self.polychrome_sprites.shrink_to(128);
+        }
+        if self.surfaces.capacity() > 256 {
+            self.surfaces.shrink_to(64);
+        }
     }
 
     pub fn len(&self) -> usize {

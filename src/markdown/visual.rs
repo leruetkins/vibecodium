@@ -555,9 +555,37 @@ impl VisualRowHeightIndex {
         table_row_info: impl Fn(usize, &str) -> Option<TableRowVisualKind>,
         image_row_height: impl Fn(usize, &str) -> Option<f32>,
     ) -> Self {
+        Self::from_rows_with_tables_and_hidden(
+            lines,
+            visual_rows,
+            typography,
+            source_mode,
+            |_| false,
+            table_row_info,
+            image_row_height,
+        )
+    }
+
+    /// `line_hidden` receives a **window-local** line index and answers whether
+    /// the line is folded away (YAML frontmatter, a collapsed code block body).
+    /// A hidden line keeps its rows — they are simply zero pixels tall — so
+    /// row indices, hit-testing and line numbers stay aligned with the window.
+    pub fn from_rows_with_tables_and_hidden(
+        lines: &[impl AsRef<str>],
+        visual_rows: &[VisualRow],
+        typography: Option<&crate::settings::EditorTypography>,
+        source_mode: bool,
+        line_hidden: impl Fn(usize) -> bool,
+        table_row_info: impl Fn(usize, &str) -> Option<TableRowVisualKind>,
+        image_row_height: impl Fn(usize, &str) -> Option<f32>,
+    ) -> Self {
         let mut heights = Vec::with_capacity(visual_rows.len());
 
         for v in visual_rows {
+            if !source_mode && line_hidden(v.line_idx) {
+                heights.push(0.0);
+                continue;
+            }
             let line_str = lines.get(v.line_idx).map(|s| s.as_ref()).unwrap_or("");
             // An image block owns its whole row: its height is the scaled
             // picture height, not the text line height.
@@ -612,8 +640,11 @@ impl VisualRowHeightIndex {
     }
 
     pub fn v_idx_at_y(&self, y: f64) -> usize {
-        if self.heights.is_empty() || y <= 0.0 {
+        if self.heights.is_empty() {
             return 0;
+        }
+        if y <= 0.0 {
+            return self.heights.iter().position(|&h| h > 0.0).unwrap_or(0);
         }
         // The last block whose base is at or above `y`; the row containing `y`
         // cannot be past it, because the next base is the end of that block.

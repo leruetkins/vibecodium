@@ -27,9 +27,13 @@ pub enum SyntaxSpan {
     },
 }
 
-/// Sentence members of Russian school parsing, selected by the tag letter.
+/// Sentence members of Russian school parsing, selected by a short tag.
 ///
-/// An unknown letter is not a grammar tag: the whole construct is left as plain
+/// Both the Latin tag letters (`s`, `p`, …) and the Russian abbreviations
+/// (`под`, `ска`, …) are accepted, so `::s[...]` and `::под[...]` name the same
+/// member.
+///
+/// An unknown tag is not a grammar tag: the whole construct is left as plain
 /// text (see [`parse_inline_syntax_spans`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GrammarKind {
@@ -45,14 +49,40 @@ pub enum GrammarKind {
 impl GrammarKind {
     pub fn from_tag(tag: &str) -> Option<Self> {
         match tag {
-            "s" => Some(Self::Subject),
-            "p" => Some(Self::Predicate),
-            "d" => Some(Self::Definition),
-            "o" => Some(Self::Object),
-            "a" => Some(Self::Adverbial),
-            "v" => Some(Self::Address),
-            "i" => Some(Self::Introductory),
+            "s" | "под" => Some(Self::Subject),
+            "p" | "ска" => Some(Self::Predicate),
+            "d" | "опр" => Some(Self::Definition),
+            "o" | "доп" => Some(Self::Object),
+            "a" | "обс" => Some(Self::Adverbial),
+            "v" | "обр" => Some(Self::Address),
+            "i" | "вв" => Some(Self::Introductory),
             _ => None,
+        }
+    }
+
+    /// Short Latin tag of this member (`s`, `p`, …).
+    pub fn latin_tag(self) -> &'static str {
+        match self {
+            Self::Subject => "s",
+            Self::Predicate => "p",
+            Self::Definition => "d",
+            Self::Object => "o",
+            Self::Adverbial => "a",
+            Self::Address => "v",
+            Self::Introductory => "i",
+        }
+    }
+
+    /// Russian abbreviation of this member (`под`, `ска`, …).
+    pub fn russian_tag(self) -> &'static str {
+        match self {
+            Self::Subject => "под",
+            Self::Predicate => "ска",
+            Self::Definition => "опр",
+            Self::Object => "доп",
+            Self::Adverbial => "обс",
+            Self::Address => "обр",
+            Self::Introductory => "вв",
         }
     }
 

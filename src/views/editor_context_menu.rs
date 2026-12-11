@@ -6,8 +6,12 @@ use gpui::{
 
 use crate::icons;
 use crate::plugins::api::HostEvent;
-use crate::theme::Theme;
+use crate::theme::{Theme, MENU_ITEM_FONT_SIZE, MENU_ITEM_HEIGHT};
 use crate::views::app_view::AppView;
+
+mod fold;
+
+pub(crate) use fold::CodeFoldTarget;
 
 /// Represents an item or section header inside a context menu.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,6 +36,15 @@ pub struct ContextMenuItem {
     pub submenu: Option<Vec<ContextMenuItem>>,
 }
 
+/// Which context menu a cascading panel belongs to. The panel renderer is
+/// shared, so it needs to know whose hover path to update and whose dispatcher
+/// to call for a leaf item.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuOwner {
+    Editor,
+    Graph,
+}
+
 /// State for the native editor context menu with multi-level cascading submenus.
 #[derive(Clone, Debug, Default)]
 pub struct ContextMenuState {
@@ -45,6 +58,8 @@ pub struct ContextMenuState {
     pub table_target: Option<(crate::table::TableBlock, usize, usize)>,
     /// Line of the image block the menu was opened on, if any.
     pub image_target: Option<usize>,
+    /// Block the fold button's own menu was opened on, if any.
+    pub code_fold_target: Option<CodeFoldTarget>,
 }
 
 pub(crate) fn separator(id: &str) -> ContextMenuItem {
@@ -92,7 +107,7 @@ fn check_item(id: &str, title: String, icon: &str, checked: bool, disabled: bool
     }
 }
 
-fn submenu(id: &str, title: String, icon: &str, sub: Vec<ContextMenuItem>) -> ContextMenuItem {
+pub(crate) fn submenu(id: &str, title: String, icon: &str, sub: Vec<ContextMenuItem>) -> ContextMenuItem {
     ContextMenuItem {
         id: id.to_string(),
         title,
@@ -104,6 +119,52 @@ fn submenu(id: &str, title: String, icon: &str, sub: Vec<ContextMenuItem>) -> Co
         has_callback: false,
         owner_plugin: None,
         submenu: Some(sub),
+    }
+}
+
+/// Selects the word under the cursor when there is no active selection,
+/// so context actions on a word wrap the whole word instead of splitting it.
+fn select_word_at_cursor_if_unselected(
+    view: &mut crate::workspace::EditorViewState,
+    doc: &crate::document_buffer::DocumentBuffer,
+) {
+    let has_selection = view
+        .selection_range(doc.len())
+        .map(|r| r.start < r.end)
+        .unwrap_or(false);
+    if !has_selection {
+        let (start, end) = doc.word_range_at(view.cursor_offset);
+        if start < end {
+            view.selection_anchor = Some(start);
+            view.cursor_offset = end;
+        }
+    }
+}
+
+/// Formats a markdown link insertion string for the editor context menu.
+fn format_context_link(action_id: &str, sel: &str) -> String {
+    match action_id {
+        "editor-insert-link" => {
+            if sel.is_empty() {
+                "[[]]".to_string()
+            } else {
+                format!("[[{sel}]]")
+            }
+        }
+        "editor-insert-external-link" => {
+            if sel.is_empty() {
+                "[](.md)".to_string()
+            } else {
+                format!("[{sel}]({sel}.md)")
+            }
+        }
+        _ => {
+            if sel.is_empty() {
+                "[](url)".to_string()
+            } else {
+                format!("[{sel}](url)")
+            }
+        }
     }
 }
 
@@ -153,8 +214,10 @@ impl AppView {
         let has_selection = self
             .state
             .active_view()
-            .and_then(|v| self.state.active_document().and_then(|d| v.selection_range(d.len())))
-            .map(|r| r.start < r.end)
+            .and_then(|v| self.state.active_document().map(|d| {
+                v.selection_range(d.len()).map_or(false, |r| r.start < r.end)
+                    || v.active_block().is_some_and(|block| !block.col_range().is_empty())
+            }))
             .unwrap_or(false);
 
         let selected_text = self
@@ -164,7 +227,42 @@ impl AppView {
 
         let mut items = Vec::new();
 
-        // 1. Link Group
+        // 1. Clipboard Group
+        items.push(item(
+            "editor-copy",
+            self.t("editor.context.copy"),
+            "copy",
+            !has_selection,
+        ));
+        items.push(item(
+            "editor-cut",
+            self.t("editor.context.cut"),
+            "scissors",
+            !has_selection,
+        ));
+        items.push(item(
+            "editor-paste",
+            self.t("editor.context.paste"),
+            "clipboard-check",
+            false,
+        ));
+        items.push(item(
+            "editor-paste-plain",
+            self.t("editor.context.paste_plain"),
+            "clipboard-type",
+            false,
+        ));
+        items.push(item(
+            "editor-select-all",
+            self.t("editor.context.select_all"),
+            "box-select",
+            false,
+        ));
+
+        // Separator
+        items.push(separator("sep-clipboard"));
+
+        // 2. Link Group
         items.push(item(
             "editor-insert-link",
             self.t("editor.context.insert_link"),
@@ -177,11 +275,23 @@ impl AppView {
             "external-link",
             false,
         ));
+        items.push(item(
+            "editor-insert-uri",
+            self.t("editor.context.insert_uri"),
+            "globe",
+            false,
+        ));
+        items.push(item(
+            "editor-choose-link-target",
+            self.t("editor.context.choose_link_target"),
+            "folder",
+            self.link_target_at_cursor().is_none(),
+        ));
 
         // Separator
         items.push(separator("sep-links"));
 
-        // 2. Search & Formatting Group
+        // 3. Search & Formatting Group
         let search_title = if has_selection {
             let snippet = if selected_text.chars().count() > 20 {
                 format!("{}...", selected_text.chars().take(20).collect::<String>())
@@ -256,6 +366,23 @@ impl AppView {
             paragraph_items,
         ));
 
+        // Submenu: School parsing
+        let grammar_items = vec![
+            item("editor-grammar-subject", self.t("editor.context.grammar_subject"), "grammar-subject", false),
+            item("editor-grammar-predicate", self.t("editor.context.grammar_predicate"), "grammar-predicate", false),
+            item("editor-grammar-definition", self.t("editor.context.grammar_definition"), "grammar-definition", false),
+            item("editor-grammar-object", self.t("editor.context.grammar_object"), "grammar-object", false),
+            item("editor-grammar-adverbial", self.t("editor.context.grammar_adverbial"), "grammar-adverbial", false),
+            item("editor-grammar-address", self.t("editor.context.grammar_address"), "grammar-address", false),
+            item("editor-grammar-introductory", self.t("editor.context.grammar_introductory"), "grammar-introductory", false),
+        ];
+        items.push(submenu(
+            "editor-submenu-grammar",
+            self.t("editor.toolbar.grammar"),
+            "book-open",
+            grammar_items,
+        ));
+
         // Submenu: Insert
         let insert_items = vec![
             item("editor-insert-image", self.t("editor.context.insert_image"), "image", false),
@@ -270,41 +397,6 @@ impl AppView {
             self.t("editor.context.insert"),
             "plus",
             insert_items,
-        ));
-
-        // Separator
-        items.push(separator("sep-clipboard"));
-
-        // 3. Clipboard Group
-        items.push(item(
-            "editor-cut",
-            self.t("editor.context.cut"),
-            "scissors",
-            !has_selection,
-        ));
-        items.push(item(
-            "editor-copy",
-            self.t("editor.context.copy"),
-            "copy",
-            !has_selection,
-        ));
-        items.push(item(
-            "editor-paste",
-            self.t("editor.context.paste"),
-            "clipboard",
-            false,
-        ));
-        items.push(item(
-            "editor-paste-plain",
-            self.t("editor.context.paste_plain"),
-            "clipboard-list",
-            false,
-        ));
-        items.push(item(
-            "editor-select-all",
-            self.t("editor.context.select_all"),
-            "check",
-            false,
         ));
 
         // Separator
@@ -369,6 +461,7 @@ impl AppView {
             active_path: Vec::new(),
             table_target: None,
             image_target: None,
+            code_fold_target: None,
         };
 
         cx.notify();
@@ -479,6 +572,7 @@ impl AppView {
             active_path: Vec::new(),
             table_target: Some((tbl, row, col)),
             image_target: None,
+            code_fold_target: None,
         };
 
         cx.notify();
@@ -528,6 +622,7 @@ impl AppView {
             self.editor_context_menu.items.clear();
             self.editor_context_menu.active_path.clear();
             self.editor_context_menu.table_target = None;
+            self.editor_context_menu.code_fold_target = None;
             cx.notify();
         }
     }
@@ -539,6 +634,20 @@ impl AppView {
         self.state.active_replace_selection(&repl);
         self.state.save_active_note();
         cx.notify();
+    }
+
+    fn select_active_word_if_unselected(&mut self) {
+        if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
+            select_word_at_cursor_if_unselected(view, doc);
+        }
+    }
+
+    /// Applies a school-parsing member to the context-menu target. A right-click
+    /// on a word leaves no selection, so the word under the cursor is marked as
+    /// a whole instead of inserting an empty member.
+    fn apply_grammar_context_item(&mut self, tag: &'static str, cx: &mut Context<Self>) {
+        self.select_active_word_if_unselected();
+        self.apply_grammar_member(tag, cx);
     }
 
     /// Prefixes each selected line (or cursor position) with given prefix.
@@ -563,12 +672,18 @@ impl AppView {
         let owner = item.owner_plugin.clone();
         let table_target = self.editor_context_menu.table_target.clone();
         let image_target = self.editor_context_menu.image_target;
+        let code_fold_target = self.editor_context_menu.code_fold_target;
         let menu_x = self.editor_context_menu.position_x;
         let menu_y = self.editor_context_menu.position_y;
 
         self.close_editor_context_menu(cx);
 
         match action_id.as_str() {
+            "code-fold-this" | "code-fold-all" | "code-unfold-all" => {
+                if let Some(target) = code_fold_target {
+                    self.apply_code_fold_action(&action_id, target, cx);
+                }
+            }
             "image-copy-reference" => {
                 if let Some(line) = image_target {
                     self.copy_image_reference(line, false, cx);
@@ -653,7 +768,7 @@ impl AppView {
             }
             "image-delete" => {
                 if let Some(line) = image_target {
-                    self.delete_image_at_line(line, cx);
+                    self.request_delete_image_at_line(line, cx);
                 }
             }
             "editor-cut" => {
@@ -680,6 +795,7 @@ impl AppView {
                 }
                 if let Some(clipboard) = cx.read_from_clipboard() {
                     if let Some(text) = clipboard.text() {
+                        let text = crate::document_buffer::normalize_unicode_spaces(&text);
                         self.state.active_replace_selection(&text);
                         self.state.save_active_note();
                         cx.notify();
@@ -690,19 +806,16 @@ impl AppView {
                 self.state.active_select_all();
                 cx.notify();
             }
-            "editor-insert-link" => {
+            "editor-insert-link" | "editor-insert-external-link" | "editor-insert-uri" => {
+                self.select_active_word_if_unselected();
                 let sel = self.state.active_selected_text().unwrap_or_default();
-                let repl = if sel.is_empty() { "[[]]".to_string() } else { format!("[[{sel}]]") };
+                let repl = format_context_link(&action_id, &sel);
                 self.state.active_replace_selection(&repl);
                 self.state.save_active_note();
                 cx.notify();
             }
-            "editor-insert-external-link" => {
-                let sel = self.state.active_selected_text().unwrap_or_default();
-                let repl = if sel.is_empty() { "[](url)".to_string() } else { format!("[{sel}](url)") };
-                self.state.active_replace_selection(&repl);
-                self.state.save_active_note();
-                cx.notify();
+            "editor-choose-link-target" => {
+                self.open_link_picker(Some((menu_x, menu_y)), _window, cx);
             }
             "editor-search-vault" => {
                 if let Some(sel) = self.state.active_selected_text() {
@@ -746,6 +859,13 @@ impl AppView {
             "editor-format-code" => {
                 self.wrap_editor_selection("`", "`", cx);
             }
+            "editor-grammar-subject" => self.apply_grammar_context_item("s", cx),
+            "editor-grammar-predicate" => self.apply_grammar_context_item("p", cx),
+            "editor-grammar-definition" => self.apply_grammar_context_item("d", cx),
+            "editor-grammar-object" => self.apply_grammar_context_item("o", cx),
+            "editor-grammar-adverbial" => self.apply_grammar_context_item("a", cx),
+            "editor-grammar-address" => self.apply_grammar_context_item("v", cx),
+            "editor-grammar-introductory" => self.apply_grammar_context_item("i", cx),
             "editor-paragraph-h1" => self.prefix_editor_selection("# ", cx),
             "editor-paragraph-h2" => self.prefix_editor_selection("## ", cx),
             "editor-paragraph-h3" => self.prefix_editor_selection("### ", cx),
@@ -967,6 +1087,8 @@ impl AppView {
                 menu_y,
                 Vec::new(),
                 &active_path,
+                MenuOwner::Editor,
+                false,
                 theme,
                 window,
                 cx,
@@ -988,14 +1110,29 @@ impl AppView {
         content_h + 8.0 // 4px top + 4px bottom padding (.p_1())
     }
 
+    /// Panel width for a slice of menu items. Rendering and left-side submenu
+    /// placement must share it: a wider estimate would leave a gap between the
+    /// parent panel and a submenu opened to the left.
+    fn calculate_menu_width(items: &[ContextMenuItem]) -> f32 {
+        let max_chars = items.iter().map(|it| it.title.chars().count()).max().unwrap_or(20);
+        let has_sub = items.iter().any(|it| it.submenu.as_ref().map(|s| !s.is_empty()).unwrap_or(false));
+        let min_w = if has_sub { 280.0 } else { 190.0 };
+        (max_chars as f32 * 8.2 + 54.0).max(min_w).min(420.0)
+    }
+
     /// Recursively renders a menu panel and its open submenu child panel (if any).
-    fn render_menu_panel(
+    pub(crate) fn render_menu_panel(
         &self,
         items: &[ContextMenuItem],
         panel_x: f32,
         panel_y: f32,
         current_path: Vec<usize>,
         active_path: &[usize],
+        owner: MenuOwner,
+        // Open this panel's submenus to the left, because an ancestor already
+        // cascaded left. Keeps a deep menu on one side of the anchor instead
+        // of flipping back and covering its own grandparent.
+        cascade_left: bool,
         theme: &Theme,
         window: &Window,
         cx: &Context<Self>,
@@ -1005,10 +1142,7 @@ impl AppView {
         let vp_h: f32 = vp_size.height.into();
 
         // Calculate dynamic width based on the longest item title
-        let max_chars = items.iter().map(|it| it.title.chars().count()).max().unwrap_or(20);
-        let has_sub = items.iter().any(|it| it.submenu.as_ref().map(|s| !s.is_empty()).unwrap_or(false));
-        let min_w = if has_sub { 280.0 } else { 190.0 };
-        let menu_w: f32 = (max_chars as f32 * 8.2 + 54.0).max(min_w).min(420.0);
+        let menu_w = Self::calculate_menu_width(items);
         let panel_h = Self::calculate_menu_items_height(items);
 
         let clamped_x = panel_x.min(vp_w - menu_w - 12.0).max(8.0);
@@ -1026,6 +1160,27 @@ impl AppView {
         } else {
             None
         };
+
+        // The submenu overlaps the parent panel's padding, so its edge sits
+        // flush against the hovered row instead of leaving a gap.
+        const SUBMENU_OVERLAP: f32 = 4.0;
+
+        // Which side the open submenu takes, decided before the rows are built
+        // so its chevron can point the same way the panel opens.
+        let active_sub_left = active_child_index.and_then(|idx| {
+            let sub = items.get(idx)?.submenu.as_ref()?;
+            if sub.is_empty() {
+                return None;
+            }
+            let child_w = Self::calculate_menu_width(sub);
+            let fits_right = clamped_x + menu_w + child_w - SUBMENU_OVERLAP + 12.0 <= vp_w;
+            let fits_left = clamped_x - child_w + SUBMENU_OVERLAP >= 8.0;
+            Some(if cascade_left {
+                fits_left || !fits_right
+            } else {
+                !fits_right
+            })
+        });
 
         let mut panel = div()
             .id(gpui::ElementId::from(gpui::SharedString::from(format!("ctx-menu-panel-{:?}", current_path))))
@@ -1087,13 +1242,18 @@ impl AppView {
             let is_hovered = active_child_index == Some(idx);
             let has_sub = item.submenu.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
             let is_disabled = item.disabled;
+            let is_plugin_item = current_depth == 0
+                && item
+                    .owner_plugin
+                    .as_deref()
+                    .is_some_and(|owner| !owner.is_empty());
 
             let row_item = item.clone();
             let hover_path = item_path.clone();
 
             let row = div()
                 .id(gpui::ElementId::from(gpui::SharedString::from(format!("ctx-item-{:?}", item_path))))
-                .h(px(28.0))
+                .h(px(MENU_ITEM_HEIGHT))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1108,7 +1268,14 @@ impl AppView {
                             let p = hover_path.clone();
                             move |this, hovered: &bool, _, cx| {
                                 if *hovered {
-                                    this.editor_context_menu.active_path = p.clone();
+                                    match owner {
+                                        MenuOwner::Editor => {
+                                            this.editor_context_menu.active_path = p.clone();
+                                        }
+                                        MenuOwner::Graph => {
+                                            this.graph_context_menu.active_path = p.clone();
+                                        }
+                                    }
                                     cx.notify();
                                 }
                             }
@@ -1117,7 +1284,14 @@ impl AppView {
                             let it = row_item.clone();
                             move |this, _, window, cx| {
                                 if !it.submenu.as_ref().map(|s| !s.is_empty()).unwrap_or(false) {
-                                    this.handle_context_menu_action(&it, window, cx);
+                                    match owner {
+                                        MenuOwner::Editor => {
+                                            this.handle_context_menu_action(&it, window, cx)
+                                        }
+                                        MenuOwner::Graph => {
+                                            this.handle_graph_menu_action(&it, window, cx)
+                                        }
+                                    }
                                 }
                             }
                         }))
@@ -1141,7 +1315,7 @@ impl AppView {
                         })
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(MENU_ITEM_FONT_SIZE))
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .text_ellipsis()
@@ -1149,6 +1323,20 @@ impl AppView {
                                 .child(item.title.clone()),
                         ),
                 )
+                .when(is_plugin_item, |d| {
+                    d.child(
+                        div()
+                            .ml_2()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .child(icons::icon(
+                                icons::ICON_PLUG,
+                                12.0,
+                                if is_disabled { theme.text_muted } else { theme.text_secondary },
+                            )),
+                    )
+                })
                 .when(item.checked, |d| {
                     d.child(
                         div()
@@ -1164,6 +1352,8 @@ impl AppView {
                     )
                 })
                 .when(has_sub, |d| {
+                    let opens_left =
+                        active_sub_left == Some(true) && Some(idx) == active_child_index;
                     d.child(
                         div()
                             .ml_2()
@@ -1171,7 +1361,11 @@ impl AppView {
                             .flex()
                             .items_center()
                             .child(icons::icon(
-                                icons::ICON_CHEVRON_RIGHT,
+                                if opens_left {
+                                    icons::ICON_CHEVRON_LEFT
+                                } else {
+                                    icons::ICON_CHEVRON_RIGHT
+                                },
                                 11.0,
                                 if is_disabled { theme.text_muted } else { theme.text_secondary },
                             )),
@@ -1188,8 +1382,7 @@ impl AppView {
             if let Some(child_item) = items.get(child_idx) {
                 if let Some(ref sub_items) = child_item.submenu {
                     if !sub_items.is_empty() {
-                        let child_max_chars = sub_items.iter().map(|it| it.title.chars().count()).max().unwrap_or(18);
-                        let child_w = (child_max_chars as f32 * 8.2 + 76.0).max(260.0).min(400.0);
+                        let child_w = Self::calculate_menu_width(sub_items);
                         let child_h = Self::calculate_menu_items_height(sub_items);
 
                         // Vertical position of hovered parent item inside panel
@@ -1211,38 +1404,17 @@ impl AppView {
                             ideal_sub_y.max(8.0)
                         };
 
-                        let submenu_gap = 6.0;
-                        let submenu_on_left = clamped_x + menu_w + child_w + submenu_gap + 12.0 > vp_w;
+                        // The submenu overlaps the parent panel's 4px padding, so its
+                        // edge sits flush against the hovered row instead of a gap.
+                        let submenu_on_left = active_sub_left.unwrap_or(false);
                         let sub_x = if submenu_on_left {
-                            (clamped_x - child_w - submenu_gap).max(8.0)
+                            (clamped_x - child_w + SUBMENU_OVERLAP).max(8.0)
                         } else {
-                            clamped_x + menu_w + submenu_gap
+                            clamped_x + menu_w - SUBMENU_OVERLAP
                         };
 
                         let mut next_path = current_path.clone();
                         next_path.push(child_idx);
-
-                        // Invisible bridge connecting parent item and submenu across the gap
-                        let bridge = div()
-                            .id(gpui::ElementId::from(gpui::SharedString::from(format!("ctx-bridge-{:?}", next_path))))
-                            .absolute()
-                            .top(px(ideal_sub_y.min(sub_y)))
-                            .h(px((child_h + (sub_y - ideal_sub_y).abs()).max(28.0)))
-                            .when(!submenu_on_left, |d| {
-                                d.left(px(clamped_x + menu_w - 2.0)).w(px(submenu_gap + 4.0))
-                            })
-                            .when(submenu_on_left, |d| {
-                                d.left(px(sub_x + child_w - 2.0)).w(px(submenu_gap + 4.0))
-                            })
-                            .on_hover(cx.listener({
-                                let p = next_path.clone();
-                                move |this, hovered: &bool, _, cx| {
-                                    if *hovered {
-                                        this.editor_context_menu.active_path = p.clone();
-                                        cx.notify();
-                                    }
-                                }
-                            }));
 
                         let sub_panel = self.render_menu_panel(
                             sub_items,
@@ -1250,12 +1422,14 @@ impl AppView {
                             sub_y,
                             next_path,
                             active_path,
+                            owner,
+                            submenu_on_left,
                             theme,
                             window,
                             cx,
                         );
 
-                        root_container = root_container.child(bridge).child(sub_panel);
+                        root_container = root_container.child(sub_panel);
                     }
                 }
             }
@@ -1350,6 +1524,47 @@ mod tests {
         assert_eq!(crate::icons::map_obsidian_icon("table-delete-row"), crate::icons::ICON_TABLE_DELETE_ROW);
         assert_eq!(crate::icons::map_obsidian_icon("table-delete-col"), crate::icons::ICON_TABLE_DELETE_COL);
         assert_eq!(crate::icons::map_obsidian_icon("trash"), crate::icons::ICON_TRASH_2);
+    }
+
+    #[test]
+    fn test_format_context_link_items() {
+        assert_eq!(format_context_link("editor-insert-link", "Директор"), "[[Директор]]");
+        assert_eq!(format_context_link("editor-insert-link", ""), "[[]]");
+        assert_eq!(
+            format_context_link("editor-insert-external-link", "Директор"),
+            "[Директор](Директор.md)"
+        );
+        assert_eq!(format_context_link("editor-insert-external-link", ""), "[](.md)");
+        assert_eq!(format_context_link("editor-insert-uri", "Привет"), "[Привет](url)");
+        assert_eq!(format_context_link("editor-insert-uri", ""), "[](url)");
+        assert_eq!(crate::icons::map_obsidian_icon("globe"), crate::icons::ICON_GLOBE);
+    }
+
+    #[test]
+    fn test_unselected_word_link_wraps_whole_word_without_splitting() {
+        let doc_id = crate::workspace::session_core::DocumentId::new();
+        let mut doc = crate::document_buffer::DocumentBuffer::new(
+            doc_id,
+            std::path::PathBuf::from("test.md"),
+            "test".to_string(),
+            "Привет Директору от Сяоми".to_string(),
+            0,
+        );
+        let mut view = crate::workspace::EditorViewState::new(
+            crate::workspace::TabId::new(),
+            doc_id,
+        );
+        // Place caret in the middle of "Директору" ("Привет Дире|ктору от Сяоми").
+        view.cursor_offset = "Привет Дире".len();
+        view.selection_anchor = None;
+
+        select_word_at_cursor_if_unselected(&mut view, &doc);
+        let sel = view.selected_text(&doc).unwrap_or_default();
+        assert_eq!(sel, "Директору");
+
+        let repl = format_context_link("editor-insert-external-link", &sel);
+        view.replace_selection(&mut doc, &repl);
+        assert_eq!(doc.content(), "Привет [Директору](Директору.md) от Сяоми");
     }
 }
 

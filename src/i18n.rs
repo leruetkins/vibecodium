@@ -62,6 +62,12 @@ impl LocaleInfo {
     }
 }
 
+/// Whether the UI language should use the Russian dictation models. An empty
+/// setting normalizes to Russian in `LocaleInfo::normalize`.
+pub fn is_russian(lang: &str) -> bool {
+    LocaleInfo::normalize(lang) == "ru"
+}
+
 type LocaleMap = HashMap<String, String>;
 type RegistryMap = HashMap<&'static str, LocaleMap>;
 
@@ -290,5 +296,35 @@ mod tests {
         // Args substitution
         let res = t_fmt("tabs.add_n_tabs", "ru", &["5", "вкладок..."]);
         assert_eq!(res, "Добавить в закладки 5 вкладок...");
+    }
+
+    #[test]
+    fn test_empty_language_normalizes_to_russian() {
+        assert!(is_russian(""));
+        assert!(is_russian("ru"));
+        assert!(is_russian("ru-RU"));
+        assert!(!is_russian("en"));
+        assert!(!is_russian("uk"));
+    }
+
+    /// The code-block header reads "8 строк", not a bare number: the plural
+    /// form must pick the right noun for each count.
+    #[test]
+    fn test_code_line_count_plurals() {
+        let label = |count: u64, lang: &str| {
+            let key = match plural_form(lang, count) {
+                0 => "editor.code_lines_one",
+                1 => "editor.code_lines_few",
+                _ => "editor.code_lines_many",
+            };
+            t_fmt(key, lang, &[&count.to_string()])
+        };
+
+        assert_eq!(label(1, "ru"), "1 строка");
+        assert_eq!(label(3, "ru"), "3 строки");
+        assert_eq!(label(8, "ru"), "8 строк");
+        assert_eq!(label(21, "ru"), "21 строка");
+        assert_eq!(label(8, "en"), "8 lines");
+        assert_eq!(label(1, "en"), "1 line");
     }
 }

@@ -339,7 +339,7 @@ impl AppView {
         let rel_x = (click_x - box_x + self.sidebar_search.scroll_x.get()).max(0.0);
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -512,10 +512,7 @@ impl AppView {
         if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                        .collect();
+                    let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                     if !filtered.is_empty() {
                         self.insert_panel_text(&filtered);
                         self.request_sidebar_search(cx);
@@ -650,7 +647,7 @@ impl AppView {
         let selection_range = self.sidebar_search.selection_range();
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -832,7 +829,7 @@ impl AppView {
                             })
                             .child(if query.is_empty() {
                                 div()
-                                    .font_family("Segoe UI")
+                                    .font_family(crate::fonts::ui_font_family())
                                     .text_xs()
                                     .line_height(px(16.0))
                                     .text_color(theme.text_muted)
@@ -842,7 +839,7 @@ impl AppView {
                                     .child(self.t("search.panel_hint"))
                             } else {
                                 div()
-                                    .font_family("Segoe UI")
+                                    .font_family(crate::fonts::ui_font_family())
                                     .text_xs()
                                     .line_height(px(16.0))
                                     .text_color(theme.text_primary)
@@ -882,7 +879,7 @@ impl AppView {
                             .when(!cs, |d| d.hover(|h| h.bg(theme.bg_hover)))
                             .child(
                                 div()
-                                    .font_family("Segoe UI")
+                                    .font_family(crate::fonts::ui_font_family())
                                     .text_xs()
                                     .text_color(if cs {
                                         theme.accent
@@ -1312,9 +1309,9 @@ impl AppView {
                                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
                                     let pointer_y: f32 = event.position.y.into();
-                                    this.set_panel_scroll_top(
-                                        geometry.offset_for_track_click(pointer_y),
-                                    );
+                                    let target_y = geometry.offset_for_track_click(pointer_y);
+                                    this.set_panel_scroll_top(target_y);
+                                    this.panel_scrollbar_drag.begin(pointer_y, target_y);
                                     cx.notify();
                                 }),
                                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

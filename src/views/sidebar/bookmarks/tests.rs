@@ -275,3 +275,59 @@ use std::path::{Path, PathBuf};
         assert!(loaded.contains_file("TestNote.md"));
         assert!(loaded.contains_folder("Work"));
     }
+
+    #[test]
+    fn test_rename_path_or_prefix_updates_root_group_and_folder_bookmarks() {
+        let temp = TempDir::new();
+        let ws = temp.path();
+
+        let mut data = BookmarksData::default();
+        data.add_file("OldNote.md".into(), None, None);
+        data.add_file("CustomAlias.md".into(), Some("Pinned Alias".into()), None);
+        data.add_file("OldFolder/SubNote.md".into(), Some("SubNote".into()), None);
+        data.add_file("OldFolder2/KeepMe.md".into(), None, None);
+        data.create_group("Section");
+        data.add_file("OldNoteInGroup.md".into(), None, Some("Section"));
+        data.add_folder("OldFolder".into(), None);
+
+        // Rename root note without custom title
+        assert!(data.rename_path_or_prefix(
+            &ws.join("OldNote.md"),
+            &ws.join("NewNote.md"),
+            Some(ws),
+        ));
+        assert!(data.contains_file("NewNote.md"));
+        assert!(!data.contains_file("OldNote.md"));
+
+        // Rename note inside a group
+        assert!(data.rename_path_or_prefix(
+            &ws.join("OldNoteInGroup.md"),
+            &ws.join("RenamedInGroup.md"),
+            Some(ws),
+        ));
+        assert!(data.contains_file("RenamedInGroup.md"));
+        assert!(!data.contains_file("OldNoteInGroup.md"));
+
+        // Rename note with explicit custom alias: path updates, custom alias stays
+        assert!(data.rename_path_or_prefix(
+            &ws.join("CustomAlias.md"),
+            &ws.join("CustomAliasRenamed.md"),
+            Some(ws),
+        ));
+        assert!(matches!(
+            &data.items[1],
+            BookmarkItem::File { path, title, .. }
+            if path == "CustomAliasRenamed.md" && title.as_deref() == Some("Pinned Alias")
+        ));
+
+        // Rename folder: updates folder bookmark and nested note path, leaves OldFolder2 untouched
+        assert!(data.rename_path_or_prefix(
+            &ws.join("OldFolder"),
+            &ws.join("NewFolder"),
+            Some(ws),
+        ));
+        assert!(data.contains_folder("NewFolder"));
+        assert!(!data.contains_folder("OldFolder"));
+        assert!(data.contains_file("NewFolder/SubNote.md"));
+        assert!(data.contains_file("OldFolder2/KeepMe.md"));
+    }

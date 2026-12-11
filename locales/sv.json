@@ -39,7 +39,8 @@
       "community_plugins": "Community-tillägg",
       "plugin_settings": "Plugin-inställningar",
       "editor_toolbar": "Redigerarens verktygsfält",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "Gränssnittsinställningar",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Håll ned Ctrl så att markörpositionen driver fillistan, som popupen med öppna flikar. Hjulet är inaktiverat när det hålls.",
       "swap_tab_bar_buttons": "Byt knappar för att skapa flikfält",
       "swap_tab_bar_buttons_desc": "Ny flikknapp '+' till vänster (öppnar fliken längst till vänster) och ny anteckningsknapp till höger (öppnar fliken längst till höger).",
+      "window_border": "Fönsterkant",
+      "window_border_desc": "Ritar en tunn kant runt fönstret medan det inte är maximerat, så att kanten syns mot skrivbordet.",
+      "window_shadow": "Fönsterskugga",
+      "window_shadow_desc": "Rita systemets skugga runt fönstret i Windows. Stäng av för en platt ram utan skugga.",
+      "combine_right_sidebar_links": "Kombinera länkar och bakåtlänkar",
+      "combine_right_sidebar_links_desc": "Visa bakåtlänkar och utgående länkar tillsammans i en panel i höger sidofält med hopfällbara listor.",
+      "hide_empty_link_sections": "Dölj tomma länksektioner",
+      "hide_empty_link_sections_desc": "Döljer sektionerna Bakåtlänkar, Utgående länkar och Bildlänkar utan poster i det kombinerade länkpanelen.",
+      "graph_animate_common_links": "Animera gemensamma länkar i grafen",
+      "graph_animate_common_links_desc": "I grafvyn ritas länkar som går via noder som delas av båda ändpunkterna (t.ex. när en länk dras med Shift) som animerade streckade linjer.",
+      "graph_link_direction_markers": "Länkriktning i grafen",
+      "graph_link_direction_markers_desc": "Visar riktningen för den markerade anteckningens länkar som en liten pil bredvid förbindelsen: utgående pekar utåt, inkommande mot anteckningen. En ömsesidig länk har pilspetsar i båda ändar.",
       "font_weight_semibold": "Halvfet",
-      "font_weight_regular": "Regelbunden"
+      "font_weight_regular": "Regelbunden",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D-grafläge",
+      "graph_3d_mode_desc": "Visa anteckningsgrafen i 3D-perspektiv. Dra bakgrunden för att rotera, höger- eller mittdra för att panorera."
     },
     "editor": {
       "title": "Markdown-redigerare",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "Ljusa band på båda sidor om anteckningskolumnen. Av: markeringen av aktuell rad sträcks över hela editorns bredd",
       "note_align": "Anteckningsjustering",
       "note_align_desc": "Horisontell justering av anteckningskolumnen: centrerad eller vänsterställd",
+      "properties_position": "Var egenskaper visas",
+      "properties_position_desc": "Visa egenskaper i anteckningen eller i höger sidopanel",
+      "properties_in_note": "I anteckningen",
+      "properties_in_sidebar": "I höger sidopanel",
       "align_center": "Centrerad",
       "align_left": "Vänster",
       "title_align": "Titeljustering",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "Justera dokumenttiteln i förhållande till fönstret: vänster eller centrerad",
       "title_align_editor": "Titelposition (redigerarbredd)",
       "title_align_editor_desc": "Justera dokumenttiteln i förhållande till anteckningskolumnen: vänster eller centrerad",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "Exakt markörpositionering vid avslöjande",
       "exact_reveal_cursor_desc": "Håll markören vid den klickade kolumnen när du expanderar komprimerade taggar och rubriker"
     },
@@ -177,7 +218,25 @@
       "daily_format": "Filnamnsformat",
       "daily_format_desc": "Platshållare: {{YYYY}} år, {{YY}} kort år, {{MM}}/{{M}} månad, {{DD}}/{{D}} dag, {{HH}}/{{H}} timme, {{mm}}/{{m}} minut, {{ss}}/{{s}} sekund. Övrig text används som den är.",
       "daily_folder": "Mapp för dagliga anteckningar",
-      "daily_folder_desc": "Relativt valvets rot; tom använder roten"
+      "daily_folder_desc": "Relativt valvets rot; tom använder roten",
+      "daily_enabled": "Aktivera dagliga anteckningar",
+      "daily_enabled_desc": "Visa knappen för daglig anteckning i sidofältet",
+      "daily_template": "Mall för daglig anteckning",
+      "daily_template_desc": "Markdown-anteckning i valvet som kopieras till en ny daglig anteckning",
+      "daily_presets": "Datumformat",
+      "daily_presets_desc": "Färdiga exempel; filnamnsfältet nedan är fortfarande redigerbart",
+      "daily_folder_pick": "Mapp",
+      "daily_folder_pick_desc": "Välj en mapp från valvet eller skriv en ny sökväg i filtret",
+      "daily_folder_root": "Valvets rot",
+      "daily_folder_search": "Sök eller skriv en mappsökväg",
+      "daily_folder_use": "Använd angiven sökväg",
+      "daily_template_none": "Ingen mall",
+      "daily_template_search": "Sök eller ange mallsökväg",
+      "daily_template_use": "Använd angiven sökväg",
+      "date_format": "Datumformat",
+      "date_format_desc": "Format för {{date}} i mallar (t.ex. YYYY-MM-DD). Stöder {{date:...}}, {{yesterday}}, {{tomorrow}}.",
+      "time_format": "Tidsformat",
+      "time_format_desc": "Format för {{time}} i mallar (t.ex. HH:mm eller HH:mm:ss). Stöder {{time:...}}."
     },
     "files": {
       "title": "Filer och media",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "Filåterställning",
           "desc": "Automatisk lokal ögonblicksbild för att skydda mot dataförlust"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. Ikon:",
       "save_button": "Spara-knappen",
       "add_formatting_button": "Lägg till formateringsknapp",
+      "edit_item": "Redigera objekt",
       "create_group_title": "Skapa rullgardinsgrupp",
       "select_group_icon": "Välj gruppikon:",
       "create_group": "Skapa grupp",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "Ljust tema",
-        "desc": "Temaförval som används när ljust utseende är aktivt"
-      },
-      "ui.darkTheme": {
-        "title": "Mörkt tema",
-        "desc": "Temaförval som används när mörkt utseende är aktivt"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "Ljust tema",
+          "desc": "Temaförval som används när ljust utseende är aktivt"
+        },
+        "darkTheme": {
+          "title": "Mörkt tema",
+          "desc": "Temaförval som används när mörkt utseende är aktivt"
+        },
         "theme": {
           "title": "Utseendetema",
           "desc": "Färgtema för användargränssnittet: system, mörkt eller ljust"
@@ -401,9 +465,25 @@
           "title": "Smart rullning i sidofältet",
           "desc": "Centrera automatiskt den aktiva filen i sidofältsträdet när du byter anteckningar"
         },
+        "windowBorder": {
+          "title": "Fönsterkant",
+          "desc": "Rita en tunn kant runt ett icke maximerat fönster"
+        },
+        "windowShadow": {
+          "title": "Fönsterskugga",
+          "desc": "Systemskugga runt fönstret i Windows"
+        },
         "swapTabBarButtons": {
           "title": "Byt knappar för att skapa flikfält",
           "desc": "Ny flikknapp '+' till vänster (öppnar flik längst till vänster), ny anteckningsknapp till höger (öppnar flik längst till höger)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "Kombinera länkar och bakåtlänkar",
+          "desc": "Visa bakåtlänkar och utgående länkar tillsammans i en panel i höger sidofält"
+        },
+        "hideEmptyLinkSections": {
+          "title": "Dölj tomma länksektioner",
+          "desc": "Döljer länksektioner utan poster i det kombinerade panelen i högra sidofältet"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "Anteckningstiteljustering (redigerare)",
           "desc": "Placering av filtiteln i förhållande till anteckningskolumnen: vänsterkant eller centrerad"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "Hitta föräldralösa filer",
     "create_folder_note": "Skapa mappnotering",
     "move_attachments": "Flytta bilagan till rätt mapp",
-    "no_matches": "Inga matchningar"
+    "no_matches": "Inga matchningar",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Vik flikar",
@@ -872,6 +983,9 @@
     "replace_all": "Ersätt alla",
     "mark_all": "Markera alla",
     "delete_marked_lines": "Ta bort markerade linjer",
+    "code_lines_one": "{} rad",
+    "code_lines_few": "{} rader",
+    "code_lines_many": "{} rader",
     "prev_match": "Föregående träff",
     "next_match": "Nästa träff",
     "close_search": "Stäng sökning",
@@ -893,8 +1007,13 @@
     "note_width": "Anteckningsbredd: {} px",
     "note_width_reset": "Återställ anteckningsbredd (100%)",
     "context": {
+      "fold_this_block": "Fäll ihop detta block",
+      "fold_all_blocks": "Fäll ihop alla block i anteckningen",
+      "unfold_all_blocks": "Fäll ut alla block i anteckningen",
       "insert_link": "Infoga länk",
       "insert_external_link": "Infoga extern länk",
+      "insert_uri": "Infoga URI",
+      "choose_link_target": "Välj fil eller mapp...",
       "search_for": "Sök efter \"{}\"",
       "search": "Söka...",
       "extract_selection": "Extrahera aktuellt urval...",
@@ -947,7 +1066,14 @@
       "table_align_right": "Justera höger",
       "table_delete_row": "Ta bort rad",
       "table_delete_column": "Ta bort kolumn",
-      "table_delete_table": "Ta bort tabell"
+      "table_delete_table": "Ta bort tabell",
+      "grammar_subject": "Subjekt",
+      "grammar_predicate": "Predikat",
+      "grammar_definition": "Attribut",
+      "grammar_object": "Objekt",
+      "grammar_adverbial": "Adverbial",
+      "grammar_address": "Tilltal",
+      "grammar_introductory": "Infogat ord"
     },
     "toolbar": {
       "undo": "Ångra",
@@ -963,7 +1089,14 @@
       "lists": "Listor",
       "alignment": "Justering",
       "more_actions": "Fler åtgärder",
-      "submenu": "Undermeny"
+      "submenu": "Undermeny",
+      "grammar": "Satsdelar"
+    },
+    "link_picker": {
+      "search": "Filtrera filer och mappar...",
+      "all_folders": "Alla mappar",
+      "folder": "Mapp",
+      "no_matches": "Inga träffar"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "Indexsökväg kopierad: {}"
   },
   "app": {
+    "outline": {
+      "title": "Disposition",
+      "empty": "Inga rubriker"
+    },
+    "right_sidebar": {
+      "links": "Länkar",
+      "no_links": "Inga länkar",
+      "no_backlinks": "Inga baklänkar",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "Andra dokument länkar till den här filen",
+      "subtitle": "Filen \"{old}\" länkas av {count} dokument. Uppdatera länkar till \"{new}\" i de valda filerna?",
+      "selected_count": "Valda: {checked} av {total}",
+      "select_all": "Välj alla",
+      "deselect_all": "Avmarkera alla",
+      "yes": "Ja",
+      "no": "Nej",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Ta bort bildfil?",
+      "subtitle": "Du tar bort länken till \"{name}\" från den här anteckningen. Vill du också ta bort bildfilen från mappen?",
+      "referenced_warning": "Varning: andra anteckningar i det här valvet refererar fortfarande till den här bilden.",
+      "keep_file": "Ta bara bort länk",
+      "delete_file": "Ta bort fil",
+      "delete_error": "Det gick inte att ta bort bildfilen: {error}"
+    },
+    "properties": {
+      "title": "Egenskaper",
+      "no_note": "Ingen aktiv anteckning",
+      "property_type": "Egenskapstyp",
+      "add_property": "Lägg till egenskap",
+      "name_placeholder": "Egenskapsnamn",
+      "empty_value": "Tom",
+      "add_item_placeholder": "Lägg till...",
+      "add_tag_placeholder": "Lägg till tagg...",
+      "delete_property": "Ta bort",
+      "type_text": "Text",
+      "type_list": "Lista",
+      "type_tags": "Taggar",
+      "type_number": "Tal",
+      "type_checkbox": "Kryssruta",
+      "type_date": "Datum",
+      "type_datetime": "Datum och tid",
+      "add_tag_entry": "Skapa tagg",
+      "add_value_entry": "Lägg till värde"
+    },
     "search_placeholder": "Snabbsökning i valv...",
+    "middle_scroll_hint": "⇅ Rulla med mittenknappen — flytta musen, släpp knappen",
+    "middle_scroll_hint_short": "⇅ Rulla med mittenknappen",
     "more_options": {
       "property_added": "Egendomen har lagts till i anteckningen",
       "show_backlinks": "Visa bakåtlänkar",
@@ -1049,8 +1234,11 @@
       "new_drawing": "Ny ritning",
       "sync_reload": "Synkronisera / ladda om",
       "trash": "Skräp",
-      "hide_panel": "Dölj vertikal panel"
-    }
+      "hide_panel": "Dölj vertikal panel",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Ange mallnamn...",
+    "template_picker_empty": "Inga mallar hittades"
   },
   "command": {
     "close_tab": "Stäng fliken",
@@ -1061,6 +1249,224 @@
     "split_down": "Dela nedåt",
     "export_pdf": "Exportera till PDF",
     "unused_attachments": "Hitta oanvända bilagor",
-    "export_markdown_zip": "Exportera anteckning till Markdown (zip)"
+    "export_markdown_zip": "Exportera anteckning till Markdown (zip)",
+    "open_graph": "Öppna grafvy",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Graf",
+    "unresolved": "Ej skapad",
+    "link_added": "Länk tillagd i egenskaper",
+    "link_exists": "Länk finns redan i egenskaper",
+    "link_hint": "Släpp på en anteckning för att länka",
+    "link_created": "Länk skapad",
+    "undo": "Ångra",
+    "link_removed": "Länk borttagen",
+    "menu_new_link": "Skapa ny länk",
+    "menu_delete_outgoing": "Ta bort utgående länkar",
+    "menu_delete_incoming": "Ta bort inkommande länkar",
+    "menu_delete_link": "Ta bort länk",
+    "links_removed": "Länkar borttagna: {}",
+    "links_restored": "Länkar återställda",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Visning & krafter",
+    "settings_display": "Visning",
+    "settings_forces": "Krafter",
+    "settings_node_scale": "Nodstorlek",
+    "settings_label_scale": "Etikettstorlek",
+    "settings_depth_contrast": "3D-djupkontrast",
+    "settings_fade_overlapping_labels": "Tona överlappande etiketter",
+    "settings_repulsion": "Repulsion",
+    "settings_link_distance": "Länkavstånd",
+    "settings_center_force": "Centrumkraft",
+    "menu_focus_node": "Fokusera på anteckning",
+    "search_title": "Sök",
+    "search_placeholder": "Sök anteckningar...",
+    "handshake_title": "Handslag",
+    "handshake_routes": "Rutter",
+    "handshake_max_handshakes": "Max handslag",
+    "handshake_max_routes": "Visade rutter",
+    "handshake_exclude_title": "Uteslutna anteckningar",
+    "handshake_exclude_placeholder": "Uteslut anteckning...",
+    "handshake_empty": "Inga indirekta kopplingar",
+    "handshake_count_one": "{} handslag",
+    "handshake_count_few": "{} handslag",
+    "handshake_count_many": "{} handslag",
+    "menu_filter": "Filter",
+    "menu_handshake": "Handslag",
+    "menu_handshake_from": "Lägg till i fält A",
+    "menu_handshake_to": "Lägg till i fält B",
+    "menu_add": "Lägg till",
+    "menu_exclude": "Uteslut",
+    "filters_title": "Filter",
+    "filters_include_title": "Filter",
+    "filters_exclude_title": "Omvänt filter",
+    "filters_placeholder": "Filtrera: path:, tag:, -...",
+    "filter_tags": "Taggar",
+    "filter_attachments": "Bilagor",
+    "filter_existing_only": "Endast befintliga filer",
+    "filter_orphans": "Föräldralösa",
+    "filter_neighbors": "Länkade anteckningar",
+    "filters_exclude_placeholder": "Exkludera: anteckning, path:, #tagg..."
+  },
+  "notifications": {
+    "title": "Aviseringar",
+    "clear_all": "Rensa alla",
+    "empty": "Inga aviseringar än"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "Alla enheter",
+      "playback": "Utgångsenhet",
+      "playbackHint": "Varifrån datorljudet är hämtat. \"Alla enheter\" är säkrast: ett samtal kan spelas via hörlurar, inte högtalarna. Om den valda är frånkopplad hörs alla tills den är tillbaka."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "Den valda mikrofonen är frånkopplad — med “{}”.",
+      "playbackFallback": "Vald utgångsenhet är frånkopplad — lyssnar på alla."
+    },
+    "writingTo": "Skriver till \"{}\""
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

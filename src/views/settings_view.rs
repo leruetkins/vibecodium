@@ -21,7 +21,9 @@ use crate::settings::{
 use crate::theme::Theme;
 use super::app_view::AppView;
 
+mod plugin_folder_hierarchy;
 mod plugin_toolbar;
+mod dictation;
 mod tab;
 mod tabs;
 mod ui;
@@ -70,6 +72,7 @@ impl AppView {
         self.is_settings_open = true;
         let weak_self = cx.weak_entity();
         let model = self.settings_model.clone();
+        let dictation = self.dictation.clone();
         let app_data_dir = crate::state::app_data_dir();
         let target_tab = tab.or_else(|| Some(self.settings_tab.clone()));
 
@@ -136,7 +139,7 @@ impl AppView {
 
             let handle_res = cx.open_window(options, |window, cx| {
                 let view = cx.new(|cx| {
-                    let mut v = SettingsView::new(model_clone, weak_app, target_tab_init, cx);
+                    let mut v = SettingsView::new(model_clone, weak_app, dictation, target_tab_init, cx);
                     if let Some(id) = target_id_init {
                         v.navigate_to_setting(&id, cx);
                     }
@@ -206,6 +209,7 @@ impl AppView {
 
     /// Persists the modified AppConfig to disk via SettingsModel.
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        crate::fonts::set_ui_font_family(&self.config.ui.font.font_family);
         for view in self.state.views.values_mut() {
             view.visual_cache_dirty = true;
         }
@@ -252,6 +256,7 @@ impl SettingsWindowManager {
         &mut self,
         model: Entity<SettingsModel>,
         weak_app: WeakEntity<AppView>,
+        dictation: crate::dictation::Dictation,
         target_tab: Option<SettingsTab>,
         target_setting_id: Option<String>,
         app_data_dir: &Path,
@@ -313,7 +318,7 @@ impl SettingsWindowManager {
 
         let handle_res = cx.open_window(options, |window, cx| {
             let view = cx.new(|cx| {
-                let mut v = SettingsView::new(model_clone, weak_app, target_tab_init, cx);
+                let mut v = SettingsView::new(model_clone, weak_app, dictation, target_tab_init, cx);
                 if let Some(id) = target_id_init {
                     v.navigate_to_setting(&id, cx);
                 }
@@ -378,6 +383,7 @@ impl SettingsWindowManager {
         &mut self,
         model: Entity<SettingsModel>,
         weak_app: WeakEntity<AppView>,
+        dictation: crate::dictation::Dictation,
         target_tab: Option<SettingsTab>,
         app_data_dir: &Path,
         cx: &mut App,
@@ -393,7 +399,7 @@ impl SettingsWindowManager {
             self.close_if_open(cx);
         } else {
             self.window = None;
-            self.open_or_focus(model, weak_app, target_tab, None, app_data_dir, cx);
+            self.open_or_focus(model, weak_app, dictation, target_tab, None, app_data_dir, cx);
         }
     }
 }
@@ -405,10 +411,26 @@ pub enum ThemeSlot {
     Dark,
 }
 
+/// Ready-made daily-note file name formats, the same presets the mobile app
+/// offers.
+pub const DAILY_FORMAT_PRESETS: &[&str] = &[
+    "{{YYYY}}-{{MM}}-{{DD}}",
+    "{{DD}}-{{MM}}-{{YYYY}}",
+    "{{DD}}.{{MM}}.{{YYYY}}",
+    "{{DD}}/{{MM}}/{{YYYY}}",
+    "{{YYYY}}.{{MM}}.{{DD}}",
+    "{{YYYY}} {{MM}} {{DD}}",
+    "{{D}} {{MMMM}} {{YYYY}}",
+    "{{D}} {{MMM}} {{YYYY}}",
+    "{{MMMM}} {{D}}, {{YYYY}}",
+    "{{MMM}} {{D}}, {{YYYY}}",
+];
+
 /// Independent view entity hosting all settings tabs in a standalone OS window.
 pub struct SettingsView {
     pub model: Entity<SettingsModel>,
     pub weak_app: WeakEntity<AppView>,
+    pub dictation: crate::dictation::Dictation,
     pub settings_tab: SettingsTab,
     pub config: AppConfig,
     pub theme: Theme,
@@ -427,6 +449,8 @@ pub struct SettingsView {
     pub hex_blink: BlinkManager,
     pub locale_popup: Option<gpui::Entity<TabListPopup>>,
     pub locale_popup_subscription: Option<Subscription>,
+    pub dictation_popup: Option<(dictation::DictationSelect, gpui::Entity<TabListPopup>)>,
+    pub dictation_popup_subscription: Option<Subscription>,
     pub sync_interval_popup: Option<gpui::Entity<TabListPopup>>,
     pub sync_interval_popup_subscription: Option<Subscription>,
     /// Custom interval editor state.
@@ -440,8 +464,14 @@ pub struct SettingsView {
     pub show_ignored: bool,
     pub font_popup: Option<gpui::Entity<TabListPopup>>,
     pub font_popup_subscription: Option<Subscription>,
+    pub ui_font_popup: Option<gpui::Entity<TabListPopup>>,
+    pub ui_font_popup_subscription: Option<Subscription>,
     pub theme_popup: Option<(ThemeSlot, gpui::Entity<TabListPopup>)>,
     pub theme_popup_subscription: Option<Subscription>,
+    pub daily_format_popup: Option<gpui::Entity<TabListPopup>>,
+    pub daily_format_popup_subscription: Option<Subscription>,
+    pub folder_popup: Option<(FolderPickerTarget, gpui::Entity<TabListPopup>)>,
+    pub folder_popup_subscription: Option<Subscription>,
     pub active_plugin_input: Option<PluginInputFocusState>,
     pub plugin_input_blink: BlinkManager,
     pub plugin_input_focus_handle: FocusHandle,
@@ -460,6 +490,8 @@ pub struct SettingsView {
     pub toolbar_add_button_open: bool,
     pub toolbar_add_dropdown_open: bool,
     pub toolbar_target_dropdown_id: Option<String>,
+    /// Path of the toolbar item open in the form; `None` means the form adds a new item.
+    pub toolbar_editing_path: Option<Vec<usize>>,
     pub toolbar_command_filter: String,
     pub toolbar_filter_focus_handle: FocusHandle,
     pub toolbar_command_dropdown_open: bool,
@@ -488,15 +520,45 @@ pub struct SettingsView {
     /// Folder name at the moment editing started, so Escape can restore it.
     pub files_folder_edit_origin: String,
     pub files_folder_editing: bool,
-    /// Inline editors for the daily-note name format and folder.
+    /// Inline editors for the daily-note name format.
     pub daily_format_input: crate::views::text_input::TextInput,
     pub daily_format_focus_handle: FocusHandle,
     pub daily_format_edit_origin: String,
     pub daily_format_editing: bool,
-    pub daily_folder_input: crate::views::text_input::TextInput,
-    pub daily_folder_focus_handle: FocusHandle,
-    pub daily_folder_edit_origin: String,
-    pub daily_folder_editing: bool,
+    /// Inline editors for default `{{date}}` / `{{time}}` template formats.
+    pub template_date_format: InlineTextSetting,
+    pub template_time_format: InlineTextSetting,
+    /// Inline editor for `folder-hierarchy` excluded folders setting.
+    pub folder_hierarchy_exclude_input: InlineTextSetting,
+    pub folder_hierarchy_status_msg: Option<String>,
+    /// Last `window_shadow` value applied to the Settings OS window.
+    pub applied_window_shadow: Option<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TemplateFormatField {
+    Date,
+    Time,
+}
+
+pub struct InlineTextSetting {
+    pub input: crate::views::text_input::TextInput,
+    pub focus_handle: FocusHandle,
+    pub edit_origin: String,
+    pub editing: bool,
+}
+
+impl InlineTextSetting {
+    pub fn new(initial: String, focus_handle: FocusHandle) -> Self {
+        let mut input = crate::views::text_input::TextInput::new(focus_handle.clone());
+        input.set_text(initial);
+        Self {
+            input,
+            focus_handle,
+            edit_origin: String::new(),
+            editing: false,
+        }
+    }
 }
 
 /// Encapsulates the complete state of the settings search input (based on quick_filter.rs).
@@ -584,7 +646,7 @@ impl SearchFilterState {
         } else {
             let run = gpui::TextRun {
                 len: query.len(),
-                font: gpui::font("Segoe UI"),
+                font: gpui::font(crate::fonts::ui_font_family()),
                 color: Default::default(),
                 underline: Default::default(),
                 strikethrough: None,
@@ -629,6 +691,11 @@ impl SearchFilterState {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::window_ops::sync_window_shadow(
+            window,
+            &mut self.applied_window_shadow,
+            self.config.ui.window_shadow,
+        );
         let is_search_focused = self.search_focus_handle.is_focused(window);
         self.search_filter.sync_focus(is_search_focused, cx);
         self.render_settings_modal(window, cx)

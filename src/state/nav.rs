@@ -33,6 +33,7 @@ impl AppState {
         }
         let default_text = String::new();
         let _ = std::fs::write(&candidate, &default_text);
+        self.apply_folder_hierarchy_on_note_created(&candidate);
         self.reload_file_tree();
         if at_front {
             self.open_note_at_front(candidate.clone());
@@ -72,6 +73,7 @@ impl AppState {
             counter += 1;
         }
         let _ = std::fs::write(&candidate, String::new());
+        self.apply_folder_hierarchy_on_note_created(&candidate);
         self.reload_file_tree();
         self.open_note(candidate.clone());
         if let Some((view, doc)) = self.active_view_and_doc_mut() {
@@ -308,11 +310,18 @@ impl AppState {
     /// tab strip instead of appended at the end.
     pub fn open_note_at_front(&mut self, path: PathBuf) {
         self.push_nav_history(path.clone());
-        self.open_note_internal_at(path, true);
+        self.open_note_internal_at(path, true, crate::workspace::OpenMode::Reuse);
+    }
+
+    /// Same as [`open_note`], but always appends a fresh tab in the active leaf,
+    /// even when the note is already shown there ("Open in new tab").
+    pub fn open_note_in_new_tab(&mut self, path: PathBuf) {
+        self.push_nav_history(path.clone());
+        self.open_note_internal_at(path, false, crate::workspace::OpenMode::ForceNewTab);
     }
 
     pub fn open_note_internal(&mut self, path: PathBuf) {
-        self.open_note_internal_at(path, false);
+        self.open_note_internal_at(path, false, crate::workspace::OpenMode::Reuse);
     }
 
     /// Records an opened note in the recent files list.
@@ -345,7 +354,12 @@ impl AppState {
         self.recent_files.add_file(&rel_path, &basename, now);
     }
 
-    pub fn open_note_internal_at(&mut self, path: PathBuf, at_front: bool) {
+    pub fn open_note_internal_at(
+        &mut self,
+        path: PathBuf,
+        at_front: bool,
+        mode: crate::workspace::OpenMode,
+    ) {
         // Empty-tab sentinels carry no file: just activate the New Tab page.
         if is_empty_tab_path(&path) {
             self.activate_empty_tab(path);
@@ -394,7 +408,7 @@ impl AppState {
 
         self.ensure_document_loaded(doc_id);
         if let Some(doc) = self.documents.get(&doc_id) {
-            self.workspace.open_file(&mut self.leaves, doc_id, self.workspace.active_leaf, crate::workspace::OpenMode::Reuse);
+            self.workspace.open_file(&mut self.leaves, doc_id, self.workspace.active_leaf, mode);
             if at_front {
                 if let Some(leaf) = self.leaves.get_mut(&self.workspace.active_leaf) {
                     if leaf.tabs.len() > 1 && leaf.active_tab_index != 0 {

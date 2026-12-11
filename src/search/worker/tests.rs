@@ -134,6 +134,22 @@
         assert_eq!(indexed.results[0].match_count, 2);
     }
 
+    /// The index splits on non-alphanumerics, so `set-hostname` is stored as
+    /// `set` + `hostname`; the hyphenated query must still reach those
+    /// postings and then verify the literal word. A note that merely has
+    /// `set` and `hostname` apart must not match.
+    #[test]
+    fn hyphenated_body_term_is_found_by_index() {
+        let dir = tmp_dir("hyphen");
+        let file = write_tmp(&dir, "cmd.md", "run set-hostname example.local to rename");
+        let other = write_tmp(&dir, "split.md", "set the hostname separately");
+        let worker = SearchWorker::spawn(Some(dir.clone()), settings());
+        worker.set_files(vec![file.clone(), other]);
+        let reply = ask_settled(&worker, SearchConsumer::Panel, 1, "set-hostname");
+        assert_eq!(reply.results.len(), 1, "only the literal hyphenated word matches");
+        assert_eq!(reply.results[0].path, file);
+    }
+
     /// A saved file gets reindexed (stage B5): new terms become findable.
     #[test]
     fn update_paths_picks_up_new_terms() {

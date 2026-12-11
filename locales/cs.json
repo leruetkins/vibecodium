@@ -39,7 +39,8 @@
       "community_plugins": "Komunitní pluginy",
       "plugin_settings": "Nastavení pluginu",
       "editor_toolbar": "Panel nástrojů editoru",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "Nastavení rozhraní",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Podržte klávesu Ctrl, aby pozice kurzoru řídila seznam souborů, jako je vyskakovací okno s otevřenými kartami. Při držení je kolo deaktivováno.",
       "swap_tab_bar_buttons": "Vyměňte tlačítka vytváření lišty karet",
       "swap_tab_bar_buttons_desc": "Tlačítko nové karty '+' vlevo (otevře kartu zcela vlevo) a tlačítko nové poznámky vpravo (otevře kartu zcela vpravo).",
+      "window_border": "Okraj okna",
+      "window_border_desc": "Kreslí tenký okraj kolem okna, dokud není maximalizované, aby byl jeho obrys vidět na ploše.",
+      "window_shadow": "Stín okna",
+      "window_shadow_desc": "Vykreslovat systémový stín kolem okna ve Windows. Vypněte pro plochý rámeček bez stínu.",
+      "combine_right_sidebar_links": "Sloučit odkazy a zpětné odkazy",
+      "combine_right_sidebar_links_desc": "Zobrazovat zpětné a odchozí odkazy společně v jednom panelu pravého postranního panelu se sbalitelnými seznamy.",
+      "hide_empty_link_sections": "Skrývat prázdné oddíly odkazů",
+      "hide_empty_link_sections_desc": "Skryje oddíly zpětných odkazů, odchozích odkazů a odkazů na obrázky bez položek ve sloučeném panelu odkazů.",
+      "graph_animate_common_links": "Animovat společné vazby v grafu",
+      "graph_animate_common_links_desc": "V zobrazení grafu se vazby procházející uzly společnými pro oba koncové body (např. při tažení vazby se Shiftem) vykreslují jako animované přerušované čáry.",
+      "graph_link_direction_markers": "Směr odkazů v grafu",
+      "graph_link_direction_markers_desc": "Zobrazuje směr odkazů zvýrazněné poznámky jako malou šipku vedle spoje: odchozí ukazují ven, příchozí k poznámce. Vzájemný odkaz má hroty na obou koncích.",
       "font_weight_semibold": "Polotučný",
-      "font_weight_regular": "Pravidelný"
+      "font_weight_regular": "Pravidelný",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D režim grafu",
+      "graph_3d_mode_desc": "Zobrazit graf poznámek ve 3D perspektivě. Tažením pozadí otáčejte, pravým nebo prostředním tlačítkem posouvejte."
     },
     "editor": {
       "title": "Editor Markdown",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "Světlé pruhy po obou stranách sloupce poznámky. Při vypnutí se zvýraznění aktuálního řádku roztáhne na celou šířku editoru",
       "note_align": "Zarovnání poznámky",
       "note_align_desc": "Vodorovné zarovnání sloupce poznámky: na střed nebo vlevo",
+      "properties_position": "Kde zobrazovat vlastnosti",
+      "properties_position_desc": "Zobrazovat vlastnosti v poznámce nebo v pravém postranním panelu",
+      "properties_in_note": "V poznámce",
+      "properties_in_sidebar": "V pravém panelu",
       "align_center": "Na střed",
       "align_left": "Vlevo",
       "title_align": "Zarovnání názvu",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "Zarovnání názvu dokumentu vůči oknu: vlevo nebo na střed",
       "title_align_editor": "Pozice názvu (šířka editoru)",
       "title_align_editor_desc": "Zarovnání názvu dokumentu vůči sloupci poznámky: vlevo nebo na střed",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "Přesné umístění kurzoru na Reveal",
       "exact_reveal_cursor_desc": "Při rozbalování sbalených značek a nadpisů držte kurzor na sloupci, na který jste klikli"
     },
@@ -177,7 +218,25 @@
       "daily_format": "Formát názvu souboru",
       "daily_format_desc": "Zástupné symboly: {{YYYY}} rok, {{YY}} krátký rok, {{MM}}/{{M}} měsíc, {{DD}}/{{D}} den, {{HH}}/{{H}} hodina, {{mm}}/{{m}} minuta, {{ss}}/{{s}} sekunda. Ostatní text se použije beze změny.",
       "daily_folder": "Složka denních poznámek",
-      "daily_folder_desc": "Relativně ke kořeni úložiště; prázdná použije kořen"
+      "daily_folder_desc": "Relativně ke kořeni úložiště; prázdná použije kořen",
+      "daily_enabled": "Povolit denní poznámky",
+      "daily_enabled_desc": "Zobrazit tlačítko denní poznámky na postranním panelu",
+      "daily_template": "Šablona denní poznámky",
+      "daily_template_desc": "Poznámka Markdown v úložišti zkopírovaná do nové denní poznámky",
+      "daily_presets": "Formát data",
+      "daily_presets_desc": "Připravené příklady; pole názvu souboru níže zůstává upravitelné",
+      "daily_folder_pick": "Složka",
+      "daily_folder_pick_desc": "Vyberte složku z úložiště nebo zadejte novou cestu do filtru",
+      "daily_folder_root": "Kořen úložiště",
+      "daily_folder_search": "Hledat nebo zadat cestu ke složce",
+      "daily_folder_use": "Použít zadanou cestu",
+      "daily_template_none": "Bez šablony",
+      "daily_template_search": "Hledat nebo zadat cestu k šabloně",
+      "daily_template_use": "Použít zadanou cestu",
+      "date_format": "Formát data",
+      "date_format_desc": "Formát pro {{date}} v šablonách (např. YYYY-MM-DD nebo DD.MM.YYYY). Lze přepsat pomocí {{date:...}}.",
+      "time_format": "Formát času",
+      "time_format_desc": "Formát pro {{time}} v šablonách (např. HH:mm nebo HH:mm:ss). Lze přepsat pomocí {{time:...}}."
     },
     "files": {
       "title": "Soubory a média",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "Obnova souboru",
           "desc": "Automatické lokální snímkování pro ochranu před ztrátou dat"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. Ikona:",
       "save_button": "Tlačítko Uložit",
       "add_formatting_button": "Přidat tlačítko formátování",
+      "edit_item": "Upravit položku",
       "create_group_title": "Vytvořit rozevírací skupinu",
       "select_group_icon": "Vyberte ikonu skupiny:",
       "create_group": "Vytvořit skupinu",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "Světlý motiv",
-        "desc": "Předvolba motivu použitá při aktivním světlém vzhledu"
-      },
-      "ui.darkTheme": {
-        "title": "Tmavý motiv",
-        "desc": "Předvolba motivu použitá při aktivním tmavém vzhledu"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "Světlý motiv",
+          "desc": "Předvolba motivu použitá při aktivním světlém vzhledu"
+        },
+        "darkTheme": {
+          "title": "Tmavý motiv",
+          "desc": "Předvolba motivu použitá při aktivním tmavém vzhledu"
+        },
         "theme": {
           "title": "Vzhled Téma",
           "desc": "Barevný motiv pro uživatelské rozhraní: systémový, tmavý nebo světlý"
@@ -401,9 +465,25 @@
           "title": "Inteligentní posouvání postranního panelu",
           "desc": "Při přepínání poznámek automaticky vycentrovat aktivní soubor ve stromu postranního panelu"
         },
+        "windowBorder": {
+          "title": "Okraj okna",
+          "desc": "Vykreslit tenký okraj kolem nemaximalizovaného okna"
+        },
+        "windowShadow": {
+          "title": "Stín okna",
+          "desc": "Systémový stín kolem okna ve Windows"
+        },
         "swapTabBarButtons": {
           "title": "Vyměňte tlačítka pro vytvoření panelu záložek",
           "desc": "Tlačítko nové karty „+“ vlevo (otevře kartu zcela vlevo), tlačítko nové poznámky vpravo (otevře kartu zcela vpravo)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "Sloučit odkazy a zpětné odkazy",
+          "desc": "Zobrazovat zpětné a odchozí odkazy společně v jednom panelu pravého postranního panelu"
+        },
+        "hideEmptyLinkSections": {
+          "title": "Skrývat prázdné oddíly odkazů",
+          "desc": "Skryje oddíly odkazů bez položek ve sloučeném panelu pravého postranního panelu"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "Zarovnání názvu poznámky (editor)",
           "desc": "Poloha názvu souboru vzhledem ke sloupci poznámky: levý okraj nebo střed"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "Najít osiřelé soubory",
     "create_folder_note": "Vytvořit poznámku ke složce",
     "move_attachments": "Přesunout přílohu do správné složky",
-    "no_matches": "Žádné shody"
+    "no_matches": "Žádné shody",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Skládací záložky",
@@ -872,6 +983,9 @@
     "replace_all": "Nahradit vše",
     "mark_all": "Označte všechny",
     "delete_marked_lines": "Odstraňte označené řádky",
+    "code_lines_one": "{} řádek",
+    "code_lines_few": "{} řádky",
+    "code_lines_many": "{} řádků",
     "prev_match": "Předchozí výskyt",
     "next_match": "Další výskyt",
     "close_search": "Zavřít hledání",
@@ -893,8 +1007,13 @@
     "note_width": "Šířka poznámky: {} px",
     "note_width_reset": "Obnovit šířku poznámky (100%)",
     "context": {
+      "fold_this_block": "Sbalit tento blok",
+      "fold_all_blocks": "Sbalit všechny bloky v poznámce",
+      "unfold_all_blocks": "Rozbalit všechny bloky v poznámce",
       "insert_link": "Vložit odkaz",
       "insert_external_link": "Vložte externí odkaz",
+      "insert_uri": "Vložit URI",
+      "choose_link_target": "Vybrat soubor nebo složku...",
       "search_for": "Hledat „{}“",
       "search": "Vyhledávání...",
       "extract_selection": "Extrahovat aktuální výběr...",
@@ -947,7 +1066,14 @@
       "table_align_right": "Zarovnejte doprava",
       "table_delete_row": "Smazat řádek",
       "table_delete_column": "Smazat sloupec",
-      "table_delete_table": "Smazat tabulku"
+      "table_delete_table": "Smazat tabulku",
+      "grammar_subject": "Podmět",
+      "grammar_predicate": "Přísudek",
+      "grammar_definition": "Přívlastek",
+      "grammar_object": "Předmět",
+      "grammar_adverbial": "Příslovečné určení",
+      "grammar_address": "Oslovení",
+      "grammar_introductory": "Vložený výraz"
     },
     "toolbar": {
       "undo": "Zpět",
@@ -963,7 +1089,14 @@
       "lists": "Seznamy",
       "alignment": "Zarovnání",
       "more_actions": "Další akce",
-      "submenu": "Podnabídka"
+      "submenu": "Podnabídka",
+      "grammar": "Větné členy"
+    },
+    "link_picker": {
+      "search": "Filtrovat soubory a složky...",
+      "all_folders": "Všechny složky",
+      "folder": "Složka",
+      "no_matches": "Žádné shody"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "Cesta k indexu zkopírována: {}"
   },
   "app": {
+    "outline": {
+      "title": "Osnova",
+      "empty": "Žádné nadpisy"
+    },
+    "right_sidebar": {
+      "links": "Odkazy",
+      "no_links": "Žádné odkazy",
+      "no_backlinks": "Žádné zpětné odkazy",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "Na tento soubor odkazují jiné dokumenty",
+      "subtitle": "Na soubor „{old}“ odkazuje {count} dokument(ů). Aktualizovat odkazy na „{new}“ ve vybraných souborech?",
+      "selected_count": "Vybráno: {checked} z {total}",
+      "select_all": "Vybrat vše",
+      "deselect_all": "Zrušit výběr",
+      "yes": "Ano",
+      "no": "Ne",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Smazat soubor obrázku?",
+      "subtitle": "Odstraňujete odkaz na \"{name}\" z této poznámky. Chcete také smazat soubor obrázku ze složky?",
+      "referenced_warning": "Upozornění: na tento obrázek stále odkazují jiné poznámky v tomto trezoru.",
+      "keep_file": "Odstranit jen odkaz",
+      "delete_file": "Smazat soubor",
+      "delete_error": "Nepodařilo se smazat soubor obrázku: {error}"
+    },
+    "properties": {
+      "title": "Vlastnosti",
+      "no_note": "Žádná aktivní poznámka",
+      "property_type": "Typ vlastnosti",
+      "add_property": "Přidat vlastnost",
+      "name_placeholder": "Název vlastnosti",
+      "empty_value": "Prázdné",
+      "add_item_placeholder": "Přidat...",
+      "add_tag_placeholder": "Přidat štítek...",
+      "delete_property": "Odebrat",
+      "type_text": "Text",
+      "type_list": "Seznam",
+      "type_tags": "Štítky",
+      "type_number": "Číslo",
+      "type_checkbox": "Zaškrtávací políčko",
+      "type_date": "Datum",
+      "type_datetime": "Datum a čas",
+      "add_tag_entry": "Vytvořit štítek",
+      "add_value_entry": "Přidat hodnotu"
+    },
     "search_placeholder": "Rychlé hledání trezoru...",
+    "middle_scroll_hint": "⇅ Rolování prostředním tlačítkem — pohybujte myší, tlačítko uvolněte",
+    "middle_scroll_hint_short": "⇅ Rolování prostředním tlačítkem",
     "more_options": {
       "property_added": "Nemovitost přidána do poznámky",
       "show_backlinks": "Zobrazit zpětné odkazy",
@@ -1049,8 +1234,11 @@
       "new_drawing": "Nová kresba",
       "sync_reload": "Synchronizovat / Znovu načíst",
       "trash": "Odpadky",
-      "hide_panel": "Skrýt vertikální panel"
-    }
+      "hide_panel": "Skrýt vertikální panel",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Zadejte název šablony...",
+    "template_picker_empty": "Žádné šablony nenalezeny"
   },
   "command": {
     "close_tab": "Zavřít kartu",
@@ -1061,6 +1249,224 @@
     "split_down": "Rozdělit dolů",
     "export_pdf": "Exportovat do PDF",
     "unused_attachments": "Najít nepoužité přílohy",
-    "export_markdown_zip": "Exportovat poznámku do Markdown (zip)"
+    "export_markdown_zip": "Exportovat poznámku do Markdown (zip)",
+    "open_graph": "Otevřít zobrazení grafu",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Graf",
+    "unresolved": "Nevytvořeno",
+    "link_added": "Odkaz přidán do vlastností",
+    "link_exists": "Odkaz už ve vlastnostech je",
+    "link_hint": "Pusťte na poznámce pro propojení",
+    "link_created": "Odkaz vytvořen",
+    "undo": "Zrušit",
+    "link_removed": "Odkaz odstraněn",
+    "menu_new_link": "Vytvořit nový odkaz",
+    "menu_delete_outgoing": "Odstranit odchozí odkazy",
+    "menu_delete_incoming": "Odstranit příchozí odkazy",
+    "menu_delete_link": "Odstranit odkaz",
+    "links_removed": "Odkazy odstraněny: {}",
+    "links_restored": "Odkazy obnoveny",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Zobrazení a síly",
+    "settings_display": "Zobrazení",
+    "settings_forces": "Síly",
+    "settings_node_scale": "Velikost uzlů",
+    "settings_label_scale": "Velikost popisků",
+    "settings_depth_contrast": "Kontrast hloubky 3D",
+    "settings_fade_overlapping_labels": "Ztlumit překryté popisky",
+    "settings_repulsion": "Odpuzování",
+    "settings_link_distance": "Délka vazeb",
+    "settings_center_force": "Dostředivá síla",
+    "menu_focus_node": "Přiblížit poznámku",
+    "search_title": "Hledat",
+    "search_placeholder": "Hledat poznámky...",
+    "handshake_title": "Podání rukou",
+    "handshake_routes": "Trasy",
+    "handshake_max_handshakes": "Max. podání rukou",
+    "handshake_max_routes": "Zobrazené trasy",
+    "handshake_exclude_title": "Vyloučené poznámky",
+    "handshake_exclude_placeholder": "Vyloučit poznámku...",
+    "handshake_empty": "Žádná nepřímá spojení",
+    "handshake_count_one": "{} podání ruky",
+    "handshake_count_few": "{} podání rukou",
+    "handshake_count_many": "{} podání rukou",
+    "menu_filter": "Filtr",
+    "menu_handshake": "Podání rukou",
+    "menu_handshake_from": "Přidat do pole A",
+    "menu_handshake_to": "Přidat do pole B",
+    "menu_add": "Přidat",
+    "menu_exclude": "Vyloučit",
+    "filters_title": "Filtry",
+    "filters_include_title": "Filtr",
+    "filters_exclude_title": "Opačný filtr",
+    "filters_placeholder": "Filtr: path:, tag:, -...",
+    "filter_tags": "Štítky",
+    "filter_attachments": "Přílohy",
+    "filter_existing_only": "Pouze existující soubory",
+    "filter_orphans": "Sirotci",
+    "filter_neighbors": "Propojené poznámky",
+    "filters_exclude_placeholder": "Vyloučit: poznámka, path:, #štítek..."
+  },
+  "notifications": {
+    "title": "Oznámení",
+    "clear_all": "Vymazat vše",
+    "empty": "Zatím žádná oznámení"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "Všechna zařízení",
+      "playback": "Výstupní zařízení",
+      "playbackHint": "Odkud se bere počítačový zvuk. „Všechna zařízení“ je nejbezpečnější: hovor může hrát přes sluchátka, ne přes reproduktory. Pokud je vybraný odpojen, všechny jsou slyšet, dokud se nevrátí."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "Vybraný mikrofon je odpojen — pomocí „{}“.",
+      "playbackFallback": "Vybrané výstupní zařízení je odpojeno — poslouchá vše."
+    },
+    "writingTo": "Psaní do „{}“"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

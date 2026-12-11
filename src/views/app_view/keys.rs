@@ -18,12 +18,29 @@ impl AppView {
             self.handle_compress_dialog_key(event, _window, cx);
             return;
         }
+        if self.note_preview.is_some() {
+            self.handle_note_preview_key(event, _window, cx);
+            return;
+        }
         if self.export_dialog.is_some() {
             self.handle_export_dialog_key(event, _window, cx);
             return;
         }
         if self.unused_attachments.is_some() {
             self.handle_unused_attachments_key(event, _window, cx);
+            return;
+        }
+        if self.rename_links_modal.is_some() {
+            self.handle_rename_links_modal_key(event, _window, cx);
+            return;
+        }
+        if self.folder_hierarchy_modal.is_some() || self.active_tab_is_folder_hierarchy() {
+            if self.handle_folder_hierarchy_key_down(event, _window, cx) {
+                return;
+            }
+        }
+        if self.delete_image_modal.is_some() {
+            self.handle_delete_image_modal_key(event, _window, cx);
             return;
         }
         if self.active_plugin_input.is_some() {
@@ -39,7 +56,7 @@ impl AppView {
             && self.selected_image_doc == self.state.active_doc_id()
         {
             if let Some(line) = self.selected_image_line {
-                self.delete_image_at_line(line, cx);
+                self.request_delete_image_at_line(line, cx);
                 return;
             }
         }
@@ -120,10 +137,7 @@ impl AppView {
         self.reset_editor_cursor_blink(cx);
         let keystroke = &event.keystroke;
         let ctrl = keystroke.modifiers.control || keystroke.modifiers.platform;
-        if ctrl != self.ctrl_held {
-            self.ctrl_held = ctrl;
-            cx.notify();
-        }
+        self.update_modifier_state(&keystroke.modifiers, cx);
         let alt = keystroke.modifiers.alt;
         let shift = keystroke.modifiers.shift;
         if alt && keystroke.key == "left" {
@@ -134,6 +148,12 @@ impl AppView {
         // Alt + Right (Navigate Forward in note history)
         if alt && keystroke.key == "right" {
             self.navigate_forward(_window, cx);
+            return;
+        }
+
+        // Escape cancels an active tab drag before closing popups
+        if keystroke.key == "escape" && self.tab_drag.is_some() {
+            self.cancel_tab_drag(Some(_window), cx);
             return;
         }
 
@@ -191,9 +211,15 @@ impl AppView {
             return;
         }
 
+        // Escape closes the notification history panel if open
+        if keystroke.key == "escape" && self.notification_panel.is_open {
+            self.close_notification_panel(cx);
+            return;
+        }
+
         // Escape closes folder modal if open
         if keystroke.key == "escape" && self.folder_modal != crate::views::sidebar::FolderModal::None {
-            self.close_folder_modal(cx);
+            self.close_folder_modal(Some(_window), cx);
             return;
         }
 
@@ -203,9 +229,35 @@ impl AppView {
             return;
         }
 
+        // Escape closes link target picker popup if open
+        if keystroke.key == "escape" && self.link_picker.is_some() {
+            self.close_link_picker(Some(_window), cx);
+            return;
+        }
+
+        // Escape closes template picker modal if open
+        if keystroke.key == "escape" && self.template_picker.is_some() {
+            self.close_template_picker(Some(_window), cx);
+            return;
+        }
+
+        // Escape closes property type menu or suggest popup if open
+        if keystroke.key == "escape" && self.properties_state.menu.is_some() {
+            self.close_property_menu(cx);
+            return;
+        }
+        if keystroke.key == "escape" && self.properties_state.suggest.is_some() {
+            self.cancel_property_edit(_window, cx);
+            return;
+        }
+
         // Escape closes settings window if open
         if keystroke.key == "escape" && self.settings_window_manager.is_open() {
             self.close_settings(cx);
+            return;
+        }
+
+        if self.active_tab_is_graph() && self.handle_graph_key(event, _window, cx) {
             return;
         }
 
@@ -213,6 +265,11 @@ impl AppView {
         if keystroke.key == "escape" {
             self.ctrl_preview_selection = false;
             if let Some(view) = self.state.active_view_mut() {
+                if view.block_selection.is_some() {
+                    view.block_selection = None;
+                    cx.notify();
+                    return;
+                }
                 if view.reveal_all_line.is_some() {
                     view.reveal_all_line = None;
                     cx.notify();
@@ -247,6 +304,12 @@ impl AppView {
             return;
         }
 
+        // Ctrl + Shift + D (Dictation)
+        if ctrl && shift && (keystroke.key.eq_ignore_ascii_case("d") || keystroke.key == "в" || keystroke.key == "В") {
+            self.toggle_dictation(_window, cx);
+            return;
+        }
+
         // Ctrl + P (Command palette)
         if ctrl && !shift && (keystroke.key.eq_ignore_ascii_case("p") || keystroke.key == "з" || keystroke.key == "З") {
             self.open_command_palette(_window, cx);
@@ -271,6 +334,12 @@ impl AppView {
             return;
         }
 
+        // Ctrl + Shift + G (Open Graph View)
+        if ctrl && shift && (keystroke.key.eq_ignore_ascii_case("g") || keystroke.key == "п" || keystroke.key == "П") {
+            self.open_graph_tab(_window, cx);
+            return;
+        }
+
         // Ctrl + N (New empty tab: no file is created, New Tab is shown)
         if ctrl && (keystroke.key.eq_ignore_ascii_case("n") || keystroke.key == "т" || keystroke.key == "Т") {
             self.open_empty_tab(_window, cx);
@@ -282,6 +351,8 @@ impl AppView {
             if let Some(doc) = self.state.active_document() {
                 let path = doc.path.clone();
                 self.close_tab(&path, cx);
+            } else if self.active_tab_is_graph() || self.active_tab_is_folder_hierarchy() {
+                self.close_active_leaf_tab(_window, cx);
             }
             return;
         }
@@ -424,6 +495,19 @@ impl AppView {
             }
         }
 
+        // Ctrl + Space / Ctrl + K (Open link target picker when cursor is inside a link)
+        if ctrl
+            && !alt
+            && (keystroke.key == "space"
+                || keystroke.key.eq_ignore_ascii_case("k")
+                || keystroke.key == "л"
+                || keystroke.key == "Л")
+            && self.link_target_at_cursor().is_some()
+        {
+            self.open_link_picker(None, _window, cx);
+            return;
+        }
+
         // Ctrl + V (Paste)
         if ctrl && (keystroke.key.eq_ignore_ascii_case("v") || keystroke.key == "м" || keystroke.key == "М") {
             // A raster on the clipboard is an image, even when the same payload
@@ -443,6 +527,7 @@ impl AppView {
                     if text.contains("![[") && self.copy_pasted_references(&text, None, cx) {
                         return;
                     }
+                    let text = crate::document_buffer::normalize_unicode_spaces(&text);
                     let text = crate::document_buffer::normalize_newlines(&text).into_owned();
                     enum PasteAction {
                         ApplyEdit(crate::table::LineEdit, Option<(usize, usize)>),
@@ -520,7 +605,10 @@ impl AppView {
         let table_action = if let Some((view, doc)) = self.state.active_view_and_doc() {
             let (cursor_line, cursor_col) = view.line_col(doc);
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
-            if let Some(tbl) = view.grid_table_at(doc, &tables, cursor_line, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
+            if let Some(tbl) = view
+                .grid_table_at(doc, &tables, cursor_line, cursor_line, self.ctrl_preview_selection || !self.edit_mode)
+                .filter(|_| view.active_block().is_none())
+            {
                 let line_str = doc.line_text(cursor_line);
                 let cells = crate::table::split_row(&line_str);
                 let current_row_cell = tbl
@@ -790,6 +878,7 @@ impl AppView {
             TableKeyAction::SetCursor(line, col) => {
                 self.state.active_set_cursor_line_col(line, col);
                 self.refresh_view_after_cursor_move();
+                self.scroll_cursor_horizontally_into_view(_window.text_system());
                 cx.notify();
                 return;
             }
@@ -883,16 +972,36 @@ impl AppView {
         // two). Scrolling keystrokes — typing at the viewport edge, cursor
         // moves that leave the viewport — still get their settle frame.
         let version_before = self.state.active_document().map(|d| d.version);
+        let len_before = self.state.active_document().map(|d| d.len()).unwrap_or(0);
         let anchor_before = self.state.active_view().and_then(|v| v.selection_anchor);
         let cursor_before = self.state.active_view().map(|v| v.cursor_offset);
         let scroll_before = self.current_scroll_top_f64();
+        let hidden_body_start = self.hidden_frontmatter_body_start();
+        let can_back_past_fm = self
+            .state
+            .active_view()
+            .zip(hidden_body_start)
+            .is_some_and(|(v, bs)| v.cursor_offset <= bs && v.selection_anchor.is_none());
         match keystroke.key.as_str() {
-            "backspace" => self.state.active_delete_backwards(),
+            "backspace" => {
+                if !can_back_past_fm {
+                    self.state.active_delete_backwards();
+                }
+            }
             "delete" => self.state.active_delete_forwards(),
+            "f8" if !ctrl && !alt && !shift && !keystroke.modifiers.platform => {
+                if self.state.active_delete_lines(hidden_body_start) {
+                    self.clear_image_selection();
+                }
+            }
             "enter" => self.state.active_insert_newline_auto_indent(),
             "tab" => self.state.active_insert_text("    "),
             "space" => self.state.active_insert_text(" "),
-            "left" => self.state.active_move_cursor_left(shift),
+            "left" => {
+                if !can_back_past_fm {
+                    self.state.active_move_cursor_left(shift);
+                }
+            }
             "right" => self.state.active_move_cursor_right(shift),
             "up" => self.move_cursor_up_visual(shift),
             "down" => self.move_cursor_down_visual(shift),
@@ -907,6 +1016,9 @@ impl AppView {
                     }
                 }
             }
+        }
+        if !shift && hidden_body_start.is_some() {
+            self.clamp_cursor_past_hidden_frontmatter();
         }
         let version_after = self.state.active_document().map(|d| d.version);
         let state_changed = version_before != version_after
@@ -925,11 +1037,17 @@ impl AppView {
         // otherwise a row created at the very bottom (Enter) stays hidden
         // under the status bar until the next frame's rebuild.
         self.refresh_view_after_cursor_move();
+        self.scroll_cursor_horizontally_into_view(_window.text_system());
         // Decided after the reveal ran: it is the only thing here that moves
         // the scroll, and it writes the final position directly, so the settle
         // frame is needed exactly when that write happened.
         if state_changed && (self.current_scroll_top_f64() - scroll_before).abs() > 0.5 {
             self.layout_settle_frames.set(1);
+        }
+        let len_after = self.state.active_document().map(|d| d.len()).unwrap_or(0);
+        if len_after > len_before && self.should_auto_open_link_picker() {
+            self.open_link_picker(None, _window, cx);
+            return;
         }
         cx.notify();
     }
@@ -966,6 +1084,8 @@ impl AppView {
             self.state.active_document().map(|d| d.path.clone())
                 .or_else(|| self.state.active_doc_id().and_then(|id| self.state.document_path(id).map(|p| p.to_path_buf())))
         };
+        let full_path_opt = full_path_opt
+            .map(|path| super::nav::lexical_normalize(&path));
         struct NavBreadcrumb {
             name: String,
             path: Option<PathBuf>,
@@ -998,12 +1118,15 @@ impl AppView {
                         }
                         let is_last = i == total.saturating_sub(1);
                         if is_last {
-                            let mut name = comp_str;
-                            if let Some(stripped) = name.strip_suffix(".md") {
-                                name = stripped.to_string();
-                            } else if let Some(stripped) = name.strip_suffix(".markdown") {
-                                name = stripped.to_string();
-                            }
+                            let name = self
+                                .pending_rename_label_stripping(doc_path, &[".md", ".markdown"])
+                                .unwrap_or_else(|| {
+                                    comp_str
+                                        .strip_suffix(".md")
+                                        .or_else(|| comp_str.strip_suffix(".markdown"))
+                                        .unwrap_or(&comp_str)
+                                        .to_string()
+                                });
                             list.push(NavBreadcrumb {
                                 name,
                                 path: Some(curr.clone()),
@@ -1159,9 +1282,8 @@ impl AppView {
                                     .child(icons::icon(icons::ICON_ARROW_RIGHT, 16.0, disabled_nav_color))
                             }),
                     )
-                    // Spacer between arrows and breadcrumbs
-                    .child(div().w(px(10.0)))
-                    // Breadcrumbs trail
+                    // Breadcrumbs trail: it starts right after the arrows, so its first
+                    // icon lines up with the first toolbar button below.
                     .child({
                         let mut crumbs_bar = div()
                             .flex()
@@ -1177,7 +1299,7 @@ impl AppView {
                                     div()
                                         .text_sm()
                                         .text_color(theme.text_muted)
-                                        .px_1p5()
+                                        .px_1()
                                         .flex_shrink_0()
                                         .child("/"),
                                 );
@@ -1193,6 +1315,18 @@ impl AppView {
                                 theme.text_muted
                             };
 
+                            // The crumb whose context menu is open is drawn selected,
+                            // the same way the tree marks the row its menu belongs to.
+                            let is_menu_target = item_path.as_ref().is_some_and(|p| {
+                                if is_folder {
+                                    self.folder_context_menu.is_open
+                                        && self.folder_context_menu.folder_path == *p
+                                } else {
+                                    self.file_context_menu.is_open
+                                        && self.file_context_menu.file_path == *p
+                                }
+                            });
+
                             let mut item_elem = div()
                                 .id(SharedString::from(format!("nav-crumb-{}", idx)))
                                 .flex()
@@ -1200,10 +1334,13 @@ impl AppView {
                                 .items_center()
                                 .gap_1p5()
                                 .min_w_0()
-                                .px_1p5()
+                                .px_1()
                                 .py_0p5()
                                 .rounded_md()
-                                .text_color(crumb_color);
+                                .text_color(crumb_color)
+                                .when(is_menu_target, |d| {
+                                    d.bg(theme.bg_selected).text_color(theme.accent)
+                                });
 
                             if is_root_folder {
                                 item_elem = item_elem.child(
@@ -1222,6 +1359,25 @@ impl AppView {
                                     .truncate()
                                     .child(crumb.name.clone()),
                             );
+
+                            // Right-click opens the same menu the tree row would: folders
+                            // get the folder menu, the file crumb gets the file menu.
+                            if let Some(path) = item_path.clone() {
+                                let menu_is_folder = is_folder;
+                                item_elem = item_elem.on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        let x: f32 = event.position.x.into();
+                                        let y: f32 = event.position.y.into();
+                                        if menu_is_folder {
+                                            this.open_folder_context_menu(path.clone(), x, y, cx);
+                                        } else {
+                                            this.open_file_context_menu(path.clone(), x, y, cx);
+                                        }
+                                    }),
+                                );
+                            }
 
                             if is_folder {
                                 item_elem = item_elem
@@ -1294,6 +1450,7 @@ impl AppView {
                     .items_center()
                     .gap_1p5()
                     .flex_shrink_0()
+                    .child(self.render_dictation_controls(leaf_id, theme, cx))
                     // Bookmark indicator / toggle
                     .when(!is_empty_tab && full_path_opt.is_some(), |row| {
                         let is_bookmarked = full_path_opt
@@ -1314,8 +1471,7 @@ impl AppView {
                                 .cursor_pointer()
                                 .hover(|h| h.bg(theme.bg_hover))
                                 .child(if is_bookmarked {
-                                    // Purple ribbon icon matching Image 2
-                                    icons::icon(icons::ICON_BOOKMARK_FILLED, 16.0, rgb(0x8b5cf6))
+                                    icons::icon(icons::ICON_BOOKMARK_FILLED, 16.0, theme.accent)
                                 } else {
                                     icons::icon(icons::ICON_BOOKMARK, 16.0, theme.text_muted)
                                 })
@@ -1339,7 +1495,7 @@ impl AppView {
                             .cursor_pointer()
                             .hover(|h| h.bg(theme.bg_hover))
                             .child(icons::icon(
-                                icons::ICON_CODE,
+                                icons::ICON_WRAP_TEXT,
                                 15.0,
                                 if self.word_wrap { theme.accent } else { theme.text_muted },
                             ))
@@ -1360,7 +1516,7 @@ impl AppView {
                             .cursor_pointer()
                             .hover(|h| h.bg(theme.bg_hover))
                             .child(icons::icon(
-                                icons::ICON_BOOK_OPEN,
+                                if !is_editing { icons::ICON_BOOK_OPEN_FILLED } else { icons::ICON_BOOK_OPEN },
                                 16.0,
                                 if !is_editing { theme.accent } else { theme.text_muted },
                             ))
@@ -1380,38 +1536,65 @@ impl AppView {
                         let target_path_left = full_path_opt.clone();
                         let target_path_right = full_path_opt.clone();
                         let target_leaf_for_click = leaf_id;
+                        // Prepaint fills this with the button's window rect, so the
+                        // menu attaches to the button rather than the cursor.
+                        let button_bounds: Rc<Cell<Bounds<Pixels>>> =
+                            Rc::new(Cell::new(Bounds::default()));
+                        let bounds_for_paint = button_bounds.clone();
+                        let bounds_for_left = button_bounds.clone();
+                        let bounds_for_right = button_bounds.clone();
                         div()
-                            .id("btn-more-options")
                             .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(is_menu_open, |d| d.bg(theme.bg_hover))
-                            .hover(|h| h.bg(theme.bg_hover))
-                            .child(icons::icon(
-                                icons::ICON_MORE_VERTICAL,
-                                16.0,
-                                if is_menu_open { theme.text_primary } else { theme.text_muted },
-                            ))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                let x: f32 = event.position.x.into();
-                                let y: f32 = event.position.y.into();
-                                if this.more_options_menu.is_open {
-                                    this.close_more_options_menu(cx);
-                                } else {
-                                    this.open_more_options_menu(target_path_left.clone(), target_leaf_for_click, x, y, cx);
+                            .flex_shrink_0()
+                            .on_children_prepainted(move |children, _, _| {
+                                if let Some(b) = children.first() {
+                                    bounds_for_paint.set(*b);
                                 }
-                            }))
-                            .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                let x: f32 = event.position.x.into();
-                                let y: f32 = event.position.y.into();
-                                this.open_more_options_menu(target_path_right.clone(), target_leaf_for_click, x, y, cx);
-                            }))
+                            })
+                            .child(
+                                div()
+                                    .id("btn-more-options")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .when(is_menu_open, |d| d.bg(theme.bg_hover))
+                                    .hover(|h| h.bg(theme.bg_hover))
+                                    .child(icons::icon(
+                                        icons::ICON_MORE_VERTICAL,
+                                        16.0,
+                                        if is_menu_open { theme.text_primary } else { theme.text_muted },
+                                    ))
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        if this.more_options_menu.is_open {
+                                            this.close_more_options_menu(cx);
+                                        } else {
+                                            let b = bounds_for_left.get();
+                                            this.open_more_options_menu(
+                                                target_path_left.clone(),
+                                                target_leaf_for_click,
+                                                f32::from(b.origin.x + b.size.width),
+                                                f32::from(b.origin.y + b.size.height),
+                                                cx,
+                                            );
+                                        }
+                                    }))
+                                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        let b = bounds_for_right.get();
+                                        this.open_more_options_menu(
+                                            target_path_right.clone(),
+                                            target_leaf_for_click,
+                                            f32::from(b.origin.x + b.size.width),
+                                            f32::from(b.origin.y + b.size.height),
+                                            cx,
+                                        );
+                                    })),
+                            )
                     }),
             )
     }

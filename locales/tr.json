@@ -39,7 +39,8 @@
       "community_plugins": "Topluluk eklentileri",
       "plugin_settings": "Eklenti ayarları",
       "editor_toolbar": "Düzenleyici Araç Çubuğu",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "Arayüz Ayarları",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "İmleç konumu, açık sekmeler açılır penceresi gibi dosya listesini yönlendirecek şekilde Ctrl tuşunu basılı tutun. Basılı tutulduğunda tekerlek devre dışı bırakılır.",
       "swap_tab_bar_buttons": "Sekme çubuğu oluşturma düğmelerini değiştirme",
       "swap_tab_bar_buttons_desc": "Soldaki yeni sekme düğmesi '+' (en soldaki sekmeyi açar) ve sağdaki yeni not düğmesi (en sağdaki sekmeyi açar).",
+      "window_border": "Pencere kenarlığı",
+      "window_border_desc": "Pencere tam ekran değilken çevresine ince bir kenarlık çizer, böylece kenarı masaüstünde görünür.",
+      "window_shadow": "Pencere gölgesi",
+      "window_shadow_desc": "Windows'ta pencerenin etrafında sistem gölgesini çiz. Gölgesiz düz bir kenarlık için kapatın.",
+      "combine_right_sidebar_links": "Bağlantıları ve geri bağlantıları birleştir",
+      "combine_right_sidebar_links_desc": "Geri bağlantıları ve giden bağlantıları sağ kenar çubuğunda daraltılabilir listelerle tek bir panelde göster.",
+      "hide_empty_link_sections": "Boş bağlantı bölümlerini gizle",
+      "hide_empty_link_sections_desc": "Birleşik bağlantı panelinde girişi olmayan geri bağlantılar, giden bağlantılar ve resim bağlantıları bölümlerini gizler.",
+      "graph_animate_common_links": "Grafikte ortak bağlantıları animasyonla göster",
+      "graph_animate_common_links_desc": "Grafik görünümünde, her iki uca da ortak düğümlerden geçen bağlantılar (örn. Shift ile bağlantı çekerken) animasyonlu kesikli çizgiler olarak çizilir.",
+      "graph_link_direction_markers": "Grafta bağlantı yönü",
+      "graph_link_direction_markers_desc": "Vurgulanan notun bağlantı yönlerini bağlantının yanında küçük bir okla gösterir: giden bağlantılar dışa, gelen bağlantılar notaya bakar. Karşılıklı bağlantının okunun iki ucunda da baş bulunur.",
       "font_weight_semibold": "Yarı kalın",
-      "font_weight_regular": "Düzenli"
+      "font_weight_regular": "Düzenli",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D grafik modu",
+      "graph_3d_mode_desc": "Not grafiğini 3D perspektifte göster. Döndürmek için boş alanı, kaydırmak için sağ veya orta tuşu sürükleyin."
     },
     "editor": {
       "title": "İşaretleme Düzenleyicisi",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "Not sütununun iki yanında soluk şeritler. Kapalıyken geçerli satır vurgusu editörün tam genişliğine yayılır",
       "note_align": "Not Hizalama",
       "note_align_desc": "Not sütununun yatay hizalaması: ortalı veya sola hizalı",
+      "properties_position": "Özellikler nerede gösterilsin",
+      "properties_position_desc": "Özellikleri notta veya sağ kenar çubuğunda göster",
+      "properties_in_note": "Notta",
+      "properties_in_sidebar": "Sağ kenar çubuğunda",
       "align_center": "Ortala",
       "align_left": "Sola",
       "title_align": "Başlık Hizalama",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "Belge başlığını pencereye göre hizala: solda veya ortada",
       "title_align_editor": "Başlık Konumu (Düzenleyici Genişliği)",
       "title_align_editor_desc": "Belge başlığını not sütununa göre hizala: solda veya ortada",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "Gösterimde İmlecin Tam Konumlandırılması",
       "exact_reveal_cursor_desc": "Daraltılmış etiketleri ve başlıkları genişletirken imleci tıklanan sütunda tutun"
     },
@@ -177,7 +218,25 @@
       "daily_format": "Dosya adı biçimi",
       "daily_format_desc": "Yer tutucular: {{YYYY}} yıl, {{YY}} kısa yıl, {{MM}}/{{M}} ay, {{DD}}/{{D}} gün, {{HH}}/{{H}} saat, {{mm}}/{{m}} dakika, {{ss}}/{{s}} saniye. Diğer metin olduğu gibi kullanılır.",
       "daily_folder": "Günlük notlar klasörü",
-      "daily_folder_desc": "Kasa köküne göre; boşsa kök kullanılır"
+      "daily_folder_desc": "Kasa köküne göre; boşsa kök kullanılır",
+      "daily_enabled": "Günlük notları etkinleştir",
+      "daily_enabled_desc": "Kenar çubuğunda günlük not düğmesini göster",
+      "daily_template": "Günlük not şablonu",
+      "daily_template_desc": "Kasada bulunan ve yeni günlük nota kopyalanan Markdown notu",
+      "daily_presets": "Tarih biçimi",
+      "daily_presets_desc": "Hazır örnekler; aşağıdaki dosya adı alanı düzenlenebilir kalır",
+      "daily_folder_pick": "Klasör",
+      "daily_folder_pick_desc": "Kasadan bir klasör seçin veya filtreye yeni bir yol yazın",
+      "daily_folder_root": "Kasa kökü",
+      "daily_folder_search": "Ara veya klasör yolu yaz",
+      "daily_folder_use": "Yazılan yolu kullan",
+      "daily_template_none": "Şablon yok",
+      "daily_template_search": "Şablon yolu arayın veya yazın",
+      "daily_template_use": "Yazılan yolu kullan",
+      "date_format": "Tarih biçimi",
+      "date_format_desc": "Şablonlarda {{date}} biçimi (ör. YYYY-MM-DD). {{date:...}}, {{yesterday}}, {{tomorrow}} desteklenir.",
+      "time_format": "Saat biçimi",
+      "time_format_desc": "Şablonlarda {{time}} biçimi (ör. HH:mm veya HH:mm:ss). {{time:...}} desteklenir."
     },
     "files": {
       "title": "Dosyalar ve Medya",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "Dosya kurtarma",
           "desc": "Veri kaybına karşı koruma sağlamak için otomatik yerel anlık görüntü alma"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. Simge:",
       "save_button": "Kaydet Düğmesi",
       "add_formatting_button": "Biçimlendirme Ekle Düğmesi",
+      "edit_item": "Öğeyi düzenle",
       "create_group_title": "Açılır Grup Oluştur",
       "select_group_icon": "Grup simgesini seçin:",
       "create_group": "Grup Oluştur",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "Açık tema",
-        "desc": "Açık görünüm etkinken kullanılan tema ön ayarı"
-      },
-      "ui.darkTheme": {
-        "title": "Koyu tema",
-        "desc": "Koyu görünüm etkinken kullanılan tema ön ayarı"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "Açık tema",
+          "desc": "Açık görünüm etkinken kullanılan tema ön ayarı"
+        },
+        "darkTheme": {
+          "title": "Koyu tema",
+          "desc": "Koyu görünüm etkinken kullanılan tema ön ayarı"
+        },
         "theme": {
           "title": "Görünüm Teması",
           "desc": "Kullanıcı arayüzü için renk teması: sistem, koyu veya açık"
@@ -401,9 +465,25 @@
           "title": "Kenar Çubuğu Akıllı Kaydırma",
           "desc": "Notlar arasında geçiş yaparken etkin dosyayı kenar çubuğu ağacında otomatik olarak ortalayın"
         },
+        "windowBorder": {
+          "title": "Pencere Kenarlığı",
+          "desc": "Ekranı kaplamayan pencerede ince kenarlık çiz"
+        },
+        "windowShadow": {
+          "title": "Pencere Gölgesi",
+          "desc": "Windows'ta pencere etrafındaki sistem gölgesi"
+        },
         "swapTabBarButtons": {
           "title": "Sekme Çubuğu Oluşturma Düğmelerini Değiştir",
           "desc": "Soldaki yeni sekme düğmesi '+' (en soldaki sekmeyi açar), sağdaki yeni not düğmesi (en sağdaki sekmeyi açar)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "Bağlantıları ve geri bağlantıları birleştir",
+          "desc": "Geri bağlantıları ve giden bağlantıları sağ kenar çubuğunda tek bir panelde göster"
+        },
+        "hideEmptyLinkSections": {
+          "title": "Boş bağlantı bölümlerini gizle",
+          "desc": "Sağ kenar çubuğunun birleşik panelinde girişi olmayan bağlantı bölümlerini gizler"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "Not Başlığı Hizalama (Düzenleyici)",
           "desc": "Dosya başlığının not sütununa göre konumu: sol kenar veya ortalanmış"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "Artık dosyaları bul",
     "create_folder_note": "Klasör Notu Oluştur",
     "move_attachments": "Eki uygun klasöre taşı",
-    "no_matches": "Eşleşme yok"
+    "no_matches": "Eşleşme yok",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Sekmeleri Katla",
@@ -872,6 +983,9 @@
     "replace_all": "Tümünü değiştir",
     "mark_all": "Tümünü işaretle",
     "delete_marked_lines": "İşaretli satırları sil",
+    "code_lines_one": "{} satır",
+    "code_lines_few": "{} satır",
+    "code_lines_many": "{} satır",
     "prev_match": "Önceki eşleşme",
     "next_match": "Sonraki eşleşme",
     "close_search": "Aramayı kapat",
@@ -893,8 +1007,13 @@
     "note_width": "Not genişliği: {} px",
     "note_width_reset": "Not genişliğini sıfırla (%100)",
     "context": {
+      "fold_this_block": "Bu bloğu daralt",
+      "fold_all_blocks": "Not içindeki tüm blokları daralt",
+      "unfold_all_blocks": "Not içindeki tüm blokları genişlet",
       "insert_link": "Bağlantı ekle",
       "insert_external_link": "Harici bağlantı ekle",
+      "insert_uri": "URI ekle",
+      "choose_link_target": "Dosya veya klasör seç...",
       "search_for": "\"{}\" ifadesini arayın",
       "search": "Aramak...",
       "extract_selection": "Geçerli seçimi çıkar...",
@@ -947,7 +1066,14 @@
       "table_align_right": "Sağa hizala",
       "table_delete_row": "Satırı sil",
       "table_delete_column": "Sütunu sil",
-      "table_delete_table": "Tabloyu sil"
+      "table_delete_table": "Tabloyu sil",
+      "grammar_subject": "Özne",
+      "grammar_predicate": "Yüklem",
+      "grammar_definition": "Sıfat tamlayıcısı",
+      "grammar_object": "Nesne",
+      "grammar_adverbial": "Zarf tümleci",
+      "grammar_address": "Hitap",
+      "grammar_introductory": "Ara söz"
     },
     "toolbar": {
       "undo": "Geri al",
@@ -963,7 +1089,14 @@
       "lists": "Listeler",
       "alignment": "Hizalama",
       "more_actions": "Diğer işlemler",
-      "submenu": "Alt menü"
+      "submenu": "Alt menü",
+      "grammar": "Cümle ögeleri"
+    },
+    "link_picker": {
+      "search": "Dosya ve klasörleri filtrele...",
+      "all_folders": "Tüm klasörler",
+      "folder": "Klasör",
+      "no_matches": "Eşleşme bulunamadı"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "Dizin yolu kopyalandı: {}"
   },
   "app": {
+    "outline": {
+      "title": "Ana hatlar",
+      "empty": "Başlık yok"
+    },
+    "right_sidebar": {
+      "links": "Bağlantılar",
+      "no_links": "Bağlantı yok",
+      "no_backlinks": "Geri bağlantı yok",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "Diğer belgeler bu dosyaya bağlantı veriyor",
+      "subtitle": "\"{old}\" dosyasına {count} belge bağlantı veriyor. Seçili dosyalardaki bağlantılar \"{new}\" olarak güncellensin mi?",
+      "selected_count": "Seçilen: {checked} / {total}",
+      "select_all": "Tümünü seç",
+      "deselect_all": "Seçimi kaldır",
+      "yes": "Evet",
+      "no": "Hayır",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Görsel dosyası silinsin mi?",
+      "subtitle": "Bu nottan \"{name}\" bağlantısını kaldırıyorsunuz. Görsel dosyasını da klasörden silmek istiyor musunuz?",
+      "referenced_warning": "Uyarı: Bu kasadaki diğer notlar hâlâ bu görsele referans veriyor.",
+      "keep_file": "Yalnızca bağlantıyı kaldır",
+      "delete_file": "Dosyayı sil",
+      "delete_error": "Görsel dosyası silinemedi: {error}"
+    },
+    "properties": {
+      "title": "Özellikler",
+      "no_note": "Etkin not yok",
+      "property_type": "Özellik türü",
+      "add_property": "Özellik ekle",
+      "name_placeholder": "Özellik adı",
+      "empty_value": "Boş",
+      "add_item_placeholder": "Ekle...",
+      "add_tag_placeholder": "Etiket ekle...",
+      "delete_property": "Kaldır",
+      "type_text": "Metin",
+      "type_list": "Liste",
+      "type_tags": "Etiketler",
+      "type_number": "Sayı",
+      "type_checkbox": "Onay kutusu",
+      "type_date": "Tarih",
+      "type_datetime": "Tarih ve saat",
+      "add_tag_entry": "Etiket oluştur",
+      "add_value_entry": "Değer ekle"
+    },
     "search_placeholder": "Hızlı kasa araması...",
+    "middle_scroll_hint": "⇅ Orta tuşla kaydırma — fareyi hareket ettirin, tuşu bırakın",
+    "middle_scroll_hint_short": "⇅ Orta tuşla kaydırma",
     "more_options": {
       "property_added": "Nota özellik eklendi",
       "show_backlinks": "Geri bağlantıları göster",
@@ -1049,8 +1234,11 @@
       "new_drawing": "Yeni Çizim",
       "sync_reload": "Senkronize Et / Yeniden Yükle",
       "trash": "Çöp",
-      "hide_panel": "Dikey paneli gizle"
-    }
+      "hide_panel": "Dikey paneli gizle",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Şablon adını girin...",
+    "template_picker_empty": "Şablon bulunamadı"
   },
   "command": {
     "close_tab": "Sekmeyi kapat",
@@ -1061,6 +1249,224 @@
     "split_down": "Aşağı böl",
     "export_pdf": "PDF olarak dışa aktar",
     "unused_attachments": "Kullanılmayan ekleri bul",
-    "export_markdown_zip": "Notu Markdown (zip) olarak dışa aktar"
+    "export_markdown_zip": "Notu Markdown (zip) olarak dışa aktar",
+    "open_graph": "Grafik görünümünü aç",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Grafik",
+    "unresolved": "Oluşturulmamış",
+    "link_added": "Bağlantı özelliklere eklendi",
+    "link_exists": "Bağlantı zaten özelliklerde",
+    "link_hint": "Bağlamak için bir notun üzerine bırakın",
+    "link_created": "Bağlantı oluşturuldu",
+    "undo": "Geri al",
+    "link_removed": "Bağlantı kaldırıldı",
+    "menu_new_link": "Yeni bağlantı oluştur",
+    "menu_delete_outgoing": "Giden bağlantıları sil",
+    "menu_delete_incoming": "Gelen bağlantıları sil",
+    "menu_delete_link": "Bağlantıyı sil",
+    "links_removed": "Bağlantılar kaldırıldı: {}",
+    "links_restored": "Bağlantılar geri yüklendi",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Görünüm ve Kuvvetler",
+    "settings_display": "Görünüm",
+    "settings_forces": "Kuvvetler",
+    "settings_node_scale": "Düğüm boyutu",
+    "settings_label_scale": "Etiket boyutu",
+    "settings_depth_contrast": "3D derinlik kontrastı",
+    "settings_fade_overlapping_labels": "Çakışan etiketleri soldur",
+    "settings_repulsion": "İtme kuvveti",
+    "settings_link_distance": "Bağlantı mesafesi",
+    "settings_center_force": "Merkez kuvveti",
+    "menu_focus_node": "Nota odaklan",
+    "search_title": "Arama",
+    "search_placeholder": "Notlarda ara...",
+    "handshake_title": "El sıkışmalar",
+    "handshake_routes": "Rotalar",
+    "handshake_max_handshakes": "Maks. el sıkışma",
+    "handshake_max_routes": "Gösterilen rotalar",
+    "handshake_exclude_title": "Hariç tutulan notlar",
+    "handshake_exclude_placeholder": "Notu hariç tut...",
+    "handshake_empty": "Dolaylı bağlantı yok",
+    "handshake_count_one": "{} el sıkışma",
+    "handshake_count_few": "{} el sıkışma",
+    "handshake_count_many": "{} el sıkışma",
+    "menu_filter": "Filtre",
+    "menu_handshake": "El sıkışma",
+    "menu_handshake_from": "A alanına ekle",
+    "menu_handshake_to": "B alanına ekle",
+    "menu_add": "Ekle",
+    "menu_exclude": "Hariç tut",
+    "filters_title": "Filtreler",
+    "filters_include_title": "Filtre",
+    "filters_exclude_title": "Ters filtre",
+    "filters_placeholder": "Filtrele: path:, tag:, -...",
+    "filter_tags": "Etiketler",
+    "filter_attachments": "Ekler",
+    "filter_existing_only": "Yalnızca mevcut dosyalar",
+    "filter_orphans": "Yalnız notlar",
+    "filter_neighbors": "Bağlı notlar",
+    "filters_exclude_placeholder": "Hariç tut: not, path:, #etiket..."
+  },
+  "notifications": {
+    "title": "Bildirimler",
+    "clear_all": "Tümünü temizle",
+    "empty": "Henüz bildirim yok"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "Tüm cihazlar",
+      "playback": "Çıkış cihazı",
+      "playbackHint": "Bilgisayar sesinin nereden alındığı. \"Tüm cihazlar\" en güvenli olanıdır: bir arama hoparlörlerden değil kulaklıktan yapılabilir. Seçilen kişinin fişi çekilirse geri dönene kadar herkes duyulur."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "Seçilen mikrofonun bağlantısı kesildi — “{}” kullanılarak.",
+      "playbackFallback": "Seçilen çıkış cihazının bağlantısı kesildi — tümü dinleniyor."
+    },
+    "writingTo": "“{}” adresine yazılıyor"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

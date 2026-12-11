@@ -18,6 +18,8 @@ use crate::toolbar::ToolbarItem;
 /// Dropdown state for toolbar popups.
 #[derive(Clone, Debug)]
 pub struct OpenToolbarDropdown {
+    /// Pane that drew the strip; the same toolbar id exists in every pane.
+    pub leaf_id: Option<crate::workspace::LeafId>,
     pub toolbar_id: String,
     pub item_id: String,
     pub anchor_x: f32,
@@ -54,6 +56,9 @@ pub struct ToolbarContextMenuState {
 /// Active drag of a toolbar icon.
 #[derive(Clone, Debug)]
 pub struct ToolbarDragState {
+    /// Pane that drew the strip. Every pane renders the same toolbar ids, so the
+    /// drag is only visible to the strip it was armed from.
+    pub leaf_id: Option<crate::workspace::LeafId>,
     pub toolbar_id: String,
     pub source_id: String,
     /// Pointer X at the mouse-down that started the gesture, in window coordinates.

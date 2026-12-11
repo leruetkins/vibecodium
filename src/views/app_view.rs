@@ -22,7 +22,9 @@ mod paint;
 mod render;
 mod sidebar_toggle;
 mod central_editor;
+mod dictation;
 mod tab_bar;
+mod tab_drag;
 mod tabs;
 mod keys;
 mod title;
@@ -30,16 +32,21 @@ mod plugins;
 mod mouse;
 mod table_ops;
 mod nav;
+mod note_preview;
 mod find;
+mod graph;
 mod notes;
 mod geometry;
 mod lifecycle;
+pub(crate) mod link_picker;
 
 pub use self::physics::WheelEase;
 pub(crate) use self::table_layout::*;
 pub(crate) use self::row_shape::{shape_row, RowShapedLayout};
 use self::row_shape::{headings_cache_key, selection_chars_in_line, LineKindTag};
 use self::paint::*;
+pub(crate) use self::paint::{code_chip_inset, render_live_styled_row};
+pub(crate) use self::nav::lexical_normalize;
 use self::physics::{editor_middle_cursor_target, wheel_glide_duration_secs, WIDE_THUMB_H};
 #[cfg(test)]
 use self::physics::{cubic_bezier, WHEEL_GLIDE_MAX_SECS, WHEEL_GLIDE_MIN_SECS};
@@ -76,6 +83,10 @@ pub struct AppView {
     /// Any direct write through `set_editor_scroll_top_f64` cancels it: the
     /// position came from elsewhere, so there is nothing left to ease towards.
     pub wheel_ease: Cell<Option<WheelEase>>,
+    /// Wheel motion over a tab strip, in pixel-equivalent units. Trackpads
+    /// deliver many small deltas per gesture, so a tab changes once enough
+    /// motion has accumulated instead of once per event.
+    pub tab_wheel_remainder: Cell<f32>,
     /// Start instants of the last three wheel notches: the glide duration
     /// adapts to how fast the wheel is spun (their mean × 2, clamped).
     pub wheel_notch_history: Cell<[Option<std::time::Instant>; 3]>,
@@ -83,6 +94,9 @@ pub struct AppView {
     pub settings_scroll_handle: ScrollHandle,
     pub need_scroll_sidebar_to_active: Cell<bool>,
     pub initial_sidebar_scroll_done: Cell<bool>,
+    /// Whether the quick filter had text on the previous file-tree render.
+    /// The falling edge (filter cleared) centers the folder picked in the results.
+    pub sidebar_filter_was_active: Cell<bool>,
     pub edit_mode: bool,
     pub source_mode: bool,
     pub editor_blink: BlinkManager,
@@ -96,7 +110,11 @@ pub struct AppView {
     pub mouse_down_pos: Option<(f32, f32)>,
     pub ctrl_preview_selection: bool,
     pub ctrl_held: bool,
+    /// Ctrl+Shift over a link means "open as a card" rather than "follow".
+    pub ctrl_shift_held: bool,
     pub hovered_link_id: Option<String>,
+    /// Hovered internal link points at a note that does not exist yet.
+    pub hovered_link_missing: bool,
     pub hovered_tag: bool,
     /// Image block under the pointer (its line) — the hover toolbar follows it.
     pub hovered_image_line: Option<usize>,
@@ -116,7 +134,18 @@ pub struct AppView {
     pub caption_editor: Option<crate::views::image_editor::CaptionEditorState>,
     pub compress_dialog: Option<crate::views::image_compress::CompressDialogState>,
     pub export_dialog: Option<crate::views::export_dialog::ExportDialogState>,
+    /// Ctrl+Shift link card: the linked note shown read-only over the editor.
+    pub note_preview: Option<note_preview::NotePreviewState>,
+    pub note_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
     pub unused_attachments: Option<crate::views::unused_attachments::UnusedAttachmentsState>,
+    pub rename_links_modal: Option<crate::views::rename_links_modal::RenameLinksModalState>,
+    pub folder_hierarchy_modal: Option<crate::views::folder_hierarchy_modal::FolderHierarchyModalState>,
+    pub folder_hierarchy_tab: Option<crate::views::folder_hierarchy_modal::FolderHierarchyModalState>,
+    pub folder_hierarchy_fallback_blink: BlinkManager,
+    pub delete_image_modal: Option<crate::views::delete_image_modal::DeleteImageModalState>,
+    pub properties_state: crate::views::properties_panel::PropertiesUiState,
+    pub rename_links_scroll_handle: ScrollHandle,
+    pub rename_links_scrollbar_drag: ScrollbarDrag,
     /// Last painted image rectangle in window coordinates, for the editor
     /// panels that float next to it.
     pub image_editor_rect: Cell<Option<(f32, f32, f32, f32)>>,
@@ -145,6 +174,10 @@ pub struct AppView {
     pub selected_sidebar_folder: Option<PathBuf>,
     pub right_sidebar_width: f32,
     pub right_sidebar_collapsed: bool,
+    /// Right-sidebar outline panel (Obsidian-style table of contents).
+    pub outline: crate::views::right_sidebar::OutlineState,
+    pub right_sidebar_scroll_handle: ScrollHandle,
+    pub right_sidebar_scrollbar_drag: ScrollbarDrag,
     pub is_resizing_right_sidebar: bool,
     pub is_hovering_right_resizer: bool,
     pub split_drag_state: Option<crate::workspace::SplitDragState>,
@@ -161,6 +194,9 @@ pub struct AppView {
     /// Chrome-like behavior: the hovered tab's neighbours hide their
     /// dividers so the boundary always reads clean.
     pub hovered_tab: Option<(crate::workspace::LeafId, usize)>,
+    pub(crate) tab_drag: Option<tab_drag::TabDragState>,
+    pub(crate) tab_drag_armed: Rc<Cell<bool>>,
+    pub(crate) tab_drop_layout: Rc<std::cell::RefCell<tab_drag::TabDropLayout>>,
     /// Locale picker popup (same smart list, anchored to the language button).
     pub locale_popup: Option<Entity<crate::views::tab_list::TabListPopup>>,
     /// Keeps the locale picker's event subscription alive.
@@ -173,6 +209,10 @@ pub struct AppView {
     pub plugin_select_popup: Option<Entity<crate::views::tab_list::TabListPopup>>,
     /// Keeps the plugin select picker's event subscription alive.
     pub plugin_select_subscription: Option<Subscription>,
+    /// Link target file/folder picker popup anchored under the active caret or menu click.
+    pub link_picker: Option<link_picker::LinkPickerState>,
+    /// Obsidian-style template picker modal triggered from the left ribbon.
+    pub template_picker: Option<crate::views::template_picker::TemplatePickerState>,
     /// Keeps the window activation subscription alive; triggers save on blur / minimize.
     pub window_activation_subscription: Option<Subscription>,
     /// Command Palette modal dialog (Ctrl+P, Obsidian-style).
@@ -208,9 +248,18 @@ pub struct AppView {
     pub settings_tab: crate::views::settings_view::SettingsTab,
     pub settings_model: gpui::Entity<crate::settings::SettingsModel>,
     pub settings_window_manager: crate::views::settings_view::SettingsWindowManager,
+    pub dictation: crate::dictation::Dictation,
+    pub dictation_ui: dictation::DictationUi,
     pub is_dragging_scrollbar: bool,
     pub scrollbar_drag_start_y: f32,
     pub scrollbar_drag_start_scroll_y: f64,
+    pub is_dragging_h_scrollbar: bool,
+    pub h_scrollbar_drag_start_x: f32,
+    pub h_scrollbar_drag_start_scroll_x: f32,
+    pub h_scrollbar_track_left_x: Rc<Cell<f32>>,
+    pub h_scrollbar_viewport_w: Cell<f32>,
+    pub h_scrollbar_max_scroll: Cell<f32>,
+    pub is_hovering_h_scrollbar: bool,
     pub is_dragging_note_width_slider: bool,
     pub note_width_slider_origin_x: Rc<Cell<f32>>,
     /// Logical width of the window the editor lives in.
@@ -256,6 +305,26 @@ pub struct AppView {
     /// Last index-build percent shown in the status bar (`None` — idle);
     /// change detection for the 150 ms poll loop's notify.
     last_build_progress: Option<u8>,
+    /// Last wiki-index revision seen by the 150 ms poll loop; a change
+    /// repaints the link panels after the background builder finishes.
+    last_wiki_revision: u64,
+    /// Per-tab Graph View state keyed by `TabId`.
+    pub(crate) graph_views: std::cell::RefCell<
+        HashMap<crate::workspace::TabId, Rc<std::cell::RefCell<crate::views::graph::GraphViewState>>>,
+    >,
+    /// Right-click context menu of a graph node.
+    pub(crate) graph_context_menu: crate::views::graph::GraphContextMenuState,
+    /// Caret blink shared by the graph search inputs.
+    pub(crate) graph_search_blink: BlinkManager,
+    /// Sidebar explorer row (file or folder) currently under the pointer,
+    /// mirrored as node highlights inside open graph tabs.
+    pub(crate) hovered_sidebar_entry: Option<(std::path::PathBuf, bool)>,
+    /// Folder whose explorer chevron is under the pointer. While hovered the
+    /// chevron is drawn bold and accent, hinting that a single click toggles it.
+    pub(crate) sidebar_chevron_hovered: Option<std::path::PathBuf>,
+    /// Counts down the frames needed for GPUI's double-buffered frames to swap
+    /// and clear before compacting the process heap after closing a graph tab.
+    pub(crate) pending_memory_reclaim: Cell<u8>,
     /// Last sync status shown in the status bar (`None` until the first
     /// poll); change detection for the same 150 ms notify.
     last_sync_status: Option<crate::sync::SyncStatus>,
@@ -329,6 +398,7 @@ pub struct AppView {
     pub file_context_menu: crate::views::sidebar::FileContextMenuState,
     pub tab_context_menu: crate::views::tab_context_menu::TabContextMenuState,
     pub more_options_menu: crate::views::more_options_menu::MoreOptionsMenuState,
+    pub notification_panel: crate::views::notification::NotificationPanelState,
     pub ribbon_context_menu: crate::views::ribbon_menu::RibbonContextMenuState,
     pub editor_context_menu: crate::views::editor_context_menu::ContextMenuState,
     pub toolbar_view: crate::views::toolbar_view::ToolbarViewState,
@@ -359,6 +429,10 @@ pub struct AppView {
     /// Increments per flash so the fade animation restarts when the same path is moved again.
     pub sidebar_move_flash_seq: u64,
     pub expanded_bookmark_groups: std::collections::HashSet<String>,
+    /// Bookmark group index whose chevron is currently hovered.
+    pub(crate) bookmark_chevron_hovered: Option<usize>,
+    /// Currently selected bookmark group or folder in the bookmarks sidebar.
+    pub(crate) selected_bookmark_item: Option<crate::views::sidebar::bookmarks::SelectedBookmarkItem>,
     pub bookmark_context_menu: Option<crate::views::sidebar::bookmarks::BookmarkContextMenuState>,
     pub bookmark_rename: Option<crate::views::sidebar::bookmarks::BookmarkRenameState>,
     pub bookmark_rename_focus_handle: FocusHandle,
@@ -368,6 +442,12 @@ pub struct AppView {
     pub recent_files_sort_order: crate::views::sidebar::recent_files::RecentFilesSortOrder,
     pub recent_files_scroll_handle: ScrollHandle,
     pub recent_files_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
+    /// Scroll state of the graph handshake route list.
+    pub handshake_scroll_handle: ScrollHandle,
+    pub handshake_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
+    /// Last pointer y inside the handshake route list; the first move only
+    /// primes it so entering the list does not jump the content.
+    pub handshake_scroll_last_y: Option<f32>,
     /// Go to file dialog ("Search the knowledge base").
     pub search_dialog: crate::views::goto_search::SearchDialogState,
     pub goto_focus_handle: FocusHandle,
@@ -380,9 +460,10 @@ pub struct AppView {
     /// Vault switcher dialog ("Knowledge bases").
     pub vault_dialog_open: bool,
     pub vault_dialog_focus_handle: FocusHandle,
-    /// Code block whose copy button was just pressed; shows the check mark until the
-    /// reset timer fires.
-    pub copied_code_block: Option<usize>,
+    /// Pane and code block whose copy button was just pressed; shows the check mark
+    /// until the reset timer fires. The pane is part of the key because block ids
+    /// are per scan, so two panes usually have the same ids.
+    pub copied_code_block: Option<(Option<crate::workspace::LeafId>, usize)>,
     /// Community plugins catalog dialog.
     pub plugin_catalog: crate::views::plugin_catalog::PluginCatalogState,
     pub catalog_focus_handle: FocusHandle,
@@ -392,6 +473,7 @@ pub struct AppView {
     pub catalog_details_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
     pub catalog_blink: BlinkManager,
     pub catalog_window_manager: crate::views::plugin_catalog::CatalogWindowManager,
+    pub theme_catalog_window_manager: crate::views::theme_catalog::ThemeCatalogWindowManager,
     /// Compatibility filter dropdown of the in-settings catalog panel
     /// (the shared `TabListPopup`; the standalone catalog window keeps its
     /// own copy on `PluginCatalogView`).
@@ -404,6 +486,8 @@ pub struct AppView {
     pub plugin_input_blink: BlinkManager,
     /// Active interactive dropdown select popup in plugin UI (plugin_id, view_id, node_id, value, cursor_pos).
     pub active_plugin_select: Option<(String, u64, String)>,
+    /// Last `window_shadow` value applied to the main OS window.
+    pub applied_window_shadow: Option<bool>,
 }
 
 impl AppView {
@@ -449,6 +533,13 @@ impl AppView {
         } else {
             260.0
         };
+        let saved_right_width = state.session.right_sidebar_width;
+        let right_sidebar_width = if saved_right_width.is_finite() && saved_right_width >= 160.0 {
+            saved_right_width
+        } else {
+            260.0
+        };
+        let right_sidebar_collapsed = state.session.right_sidebar_collapsed;
         let sidebar_mode = state.session.sidebar_mode.clone();
         let sidebar_mode = if matches!(sidebar_mode, crate::views::sidebar::SidebarMode::Plugin(_)) {
             crate::views::sidebar::SidebarMode::Files
@@ -456,7 +547,15 @@ impl AppView {
             sidebar_mode
         };
         let recent_files_sort_order = state.session.recent_files_sort_order;
+        let expanded_bookmark_groups = state.session.expanded_bookmark_groups.clone();
         let always_on_top = state.session.always_on_top;
+        // Right-sidebar view selection: the outline toggle and the active
+        // plugin leaf come back as they were left when the app closed.
+        let right_sidebar_outline_open = state.session.right_sidebar_outline_open;
+        let right_sidebar_panel = crate::views::right_sidebar::RightSidebarPanel::from_str(
+            state.session.right_sidebar_panel.as_deref(),
+        );
+        let right_sidebar_leaf = state.session.right_sidebar_leaf.clone();
         let settings_model = cx.new(|_cx| {
             crate::settings::SettingsModel::new(state.settings.clone())
         });
@@ -477,11 +576,13 @@ impl AppView {
             editor_scroll_handle: ScrollHandle::new(),
             editor_scroll: Cell::new(0.0),
             wheel_ease: Cell::new(None),
+            tab_wheel_remainder: Cell::new(0.0),
             wheel_notch_history: Cell::new([None; 3]),
             sidebar_scroll_handle: ScrollHandle::new(),
             settings_scroll_handle: ScrollHandle::new(),
             need_scroll_sidebar_to_active: Cell::new(false),
             initial_sidebar_scroll_done: Cell::new(false),
+            sidebar_filter_was_active: Cell::new(false),
             edit_mode,
             source_mode: false,
             editor_blink: BlinkManager::new(),
@@ -492,7 +593,9 @@ impl AppView {
             mouse_down_pos: None,
             ctrl_preview_selection: false,
             ctrl_held: false,
+            ctrl_shift_held: false,
             hovered_link_id: None,
+            hovered_link_missing: false,
             hovered_tag: false,
             hovered_image_line: None,
             selected_image_line: None,
@@ -505,7 +608,17 @@ impl AppView {
             caption_editor: None,
             compress_dialog: None,
             export_dialog: None,
+            note_preview: None,
+            note_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
             unused_attachments: None,
+            rename_links_modal: None,
+            folder_hierarchy_modal: None,
+            folder_hierarchy_tab: None,
+            folder_hierarchy_fallback_blink: BlinkManager::new(),
+            delete_image_modal: None,
+            properties_state: Default::default(),
+            rename_links_scroll_handle: ScrollHandle::new(),
+            rename_links_scrollbar_drag: ScrollbarDrag::default(),
             image_editor_rect: Cell::new(None),
             caption_numbers_cache: std::cell::RefCell::new(None),
             sidebar_width,
@@ -516,8 +629,15 @@ impl AppView {
             is_resizing_sidebar: false,
             is_hovering_resizer: false,
             selected_sidebar_folder: None,
-            right_sidebar_width: 260.0,
-            right_sidebar_collapsed: true,
+            right_sidebar_width,
+            right_sidebar_collapsed,
+            outline: crate::views::right_sidebar::OutlineState {
+                open: right_sidebar_outline_open,
+                panel: right_sidebar_panel,
+                ..Default::default()
+            },
+            right_sidebar_scroll_handle: ScrollHandle::new(),
+            right_sidebar_scrollbar_drag: ScrollbarDrag::default(),
             is_resizing_right_sidebar: false,
             is_hovering_right_resizer: false,
             split_drag_state: None,
@@ -527,12 +647,17 @@ impl AppView {
             tabs_popup_pos: None,
             tabs_popup_subscription: None,
             hovered_tab: None,
+            tab_drag: None,
+            tab_drag_armed: Rc::new(Cell::new(false)),
+            tab_drop_layout: Rc::new(std::cell::RefCell::new(tab_drag::TabDropLayout::default())),
             locale_popup: None,
             locale_popup_subscription: None,
             font_popup: None,
             font_popup_subscription: None,
             plugin_select_popup: None,
             plugin_select_subscription: None,
+            link_picker: None,
+            template_picker: None,
             window_activation_subscription: None,
             command_palette: crate::views::command_palette::CommandPaletteState::default(),
             command_palette_focus_handle: cx.focus_handle(),
@@ -546,9 +671,18 @@ impl AppView {
             settings_tab: crate::views::settings_view::SettingsTab::Ui,
             settings_model,
             settings_window_manager: crate::views::settings_view::SettingsWindowManager::default(),
+            dictation: crate::dictation::Dictation::new(&crate::state::app_data_dir()),
+            dictation_ui: dictation::DictationUi::default(),
             is_dragging_scrollbar: false,
             scrollbar_drag_start_y: 0.0,
             scrollbar_drag_start_scroll_y: 0.0,
+            is_dragging_h_scrollbar: false,
+            h_scrollbar_drag_start_x: 0.0,
+            h_scrollbar_drag_start_scroll_x: 0.0,
+            h_scrollbar_track_left_x: Rc::new(Cell::new(0.0)),
+            h_scrollbar_viewport_w: Cell::new(0.0),
+            h_scrollbar_max_scroll: Cell::new(0.0),
+            is_hovering_h_scrollbar: false,
             is_dragging_note_width_slider: false,
             note_width_slider_origin_x: Rc::new(Cell::new(0.0)),
             window_width_px: 1920.0,
@@ -564,6 +698,13 @@ impl AppView {
             panel_search_seq: 0,
             panel_debounce_epoch: 0,
             last_build_progress: None,
+            last_wiki_revision: 0,
+            graph_views: std::cell::RefCell::new(HashMap::new()),
+            graph_context_menu: crate::views::graph::GraphContextMenuState::default(),
+            graph_search_blink: BlinkManager::new(),
+            hovered_sidebar_entry: None,
+            sidebar_chevron_hovered: None,
+            pending_memory_reclaim: Cell::new(0),
             last_sync_status: None,
             last_sync_revision: None,
             last_sync_done: None,
@@ -614,6 +755,7 @@ impl AppView {
             file_context_menu: crate::views::sidebar::FileContextMenuState::default(),
             tab_context_menu: crate::views::tab_context_menu::TabContextMenuState::default(),
             more_options_menu: crate::views::more_options_menu::MoreOptionsMenuState::default(),
+            notification_panel: crate::views::notification::NotificationPanelState::default(),
             ribbon_context_menu: crate::views::ribbon_menu::RibbonContextMenuState::default(),
             editor_context_menu: crate::views::editor_context_menu::ContextMenuState::default(),
             toolbar_view: crate::views::toolbar_view::ToolbarViewState::default(),
@@ -634,7 +776,9 @@ impl AppView {
             sidebar_tree_drag: None,
             sidebar_move_flash: None,
             sidebar_move_flash_seq: 0,
-            expanded_bookmark_groups: std::collections::HashSet::new(),
+            expanded_bookmark_groups,
+            bookmark_chevron_hovered: None,
+            selected_bookmark_item: None,
             bookmark_context_menu: None,
             bookmark_rename: None,
             bookmark_rename_focus_handle: cx.focus_handle(),
@@ -643,6 +787,9 @@ impl AppView {
             recent_files_sort_order,
             recent_files_scroll_handle: ScrollHandle::new(),
             recent_files_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
+            handshake_scroll_handle: ScrollHandle::new(),
+            handshake_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
+            handshake_scroll_last_y: None,
             search_dialog: crate::views::goto_search::SearchDialogState::default(),
             goto_focus_handle: cx.focus_handle(),
             goto_blink: BlinkManager::new(),
@@ -661,6 +808,7 @@ impl AppView {
             catalog_details_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
             catalog_blink: BlinkManager::new(),
             catalog_window_manager: crate::views::plugin_catalog::CatalogWindowManager::default(),
+            theme_catalog_window_manager: crate::views::theme_catalog::ThemeCatalogWindowManager::default(),
             catalog_compat_popup: None,
             catalog_compat_popup_subscription: None,
             active_plugin_input: None,
@@ -669,7 +817,7 @@ impl AppView {
             active_plugin_select: None,
             plugin_views: HashMap::new(),
             plugin_leaf_views: std::collections::BTreeMap::new(),
-            active_right_leaf: None,
+            active_right_leaf: right_sidebar_leaf,
             active_left_leaf: None,
             active_center_leaf: None,
             plugin_runtimes: Vec::new(),
@@ -679,6 +827,7 @@ impl AppView {
             row_shape_cache: std::cell::RefCell::new(HashMap::new()),
             manual_table_col_widths: HashMap::new(),
             table_col_resize_drag: None,
+            applied_window_shadow: None,
         };
         this.editor_blink.enable(BlinkTarget::Editor, cx);
         crate::commands_builtin::register_builtin_commands(&this.state.commands);
@@ -698,6 +847,13 @@ impl AppView {
                     for view in this.state.views.values_mut() {
                         view.visual_cache_dirty = true;
                     }
+                    if let Some(catalog_window) = this.catalog_window_manager.window.clone() {
+                        let window_shadow = this.config.ui.window_shadow;
+                        let _ = catalog_window.update(cx, |view, _, cx| {
+                            view.window_shadow = window_shadow;
+                            cx.notify();
+                        });
+                    }
                     cx.notify();
                 }
                 crate::settings::SettingsEvent::ThemeChanged => {
@@ -711,6 +867,9 @@ impl AppView {
                     this.word_wrap = *wrap;
                     for view in this.state.views.values_mut() {
                         view.visual_cache_dirty = true;
+                        if *wrap {
+                            view.scroll_x = 0.0;
+                        }
                     }
                     cx.notify();
                 }
@@ -784,7 +943,7 @@ impl AppView {
     pub(super) fn render_find_bar(&self, leaf_id: Option<crate::workspace::LeafId>, theme: &Theme, window: &mut Window, cx: &Context<Self>) -> Div {
         let pixel_scale = window.scale_factor();
         let font_size = 13.0;
-        let font_family = "Segoe UI";
+        let font_family = crate::fonts::ui_font_family();
         let query_focused = self.find_bar.query.is_focused(window);
         let replace_focused = self.find_bar.replace.is_focused(window);
         let has_matches = !self.find_bar.matches.is_empty();
@@ -811,7 +970,7 @@ impl AppView {
                 .when(!active, |d| d.hover(|h| h.bg(theme.bg_hover)))
                 .child(
                     div()
-                        .font_family("Segoe UI")
+                        .font_family(crate::fonts::ui_font_family())
                         .text_xs()
                         .text_color(if active { theme.accent } else { theme.text_muted })
                         .when(underline, |d| d.underline())
@@ -855,13 +1014,13 @@ impl AppView {
                 cx.stop_propagation();
                 this.find_bar.replace.blink.disable(cx);
                 this.find_bar.query.focus(window);
-                this.find_bar.query.handle_mouse_down(event, window, 13.0, "Segoe UI");
+                this.find_bar.query.handle_mouse_down(event, window, 13.0, crate::fonts::ui_font_family());
                 this.find_bar.query.blink.pause_and_show(BlinkTarget::FindQuery, cx);
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if this.find_bar.query.is_mouse_selecting {
-                    this.find_bar.query.handle_mouse_move(event, window, 13.0, "Segoe UI");
+                    this.find_bar.query.handle_mouse_move(event, window, 13.0, crate::fonts::ui_font_family());
                     cx.notify();
                 }
             }))
@@ -885,7 +1044,7 @@ impl AppView {
             .child(
                 div()
                     .flex_shrink_0()
-                    .font_family("Segoe UI")
+                    .font_family(crate::fonts::ui_font_family())
                     .text_xs()
                     .text_color(theme.text_muted)
                     .child(self.find_bar.counter()),
@@ -1011,7 +1170,7 @@ impl AppView {
         // right edge.
         let action_label = |text: String| {
             div()
-                .font_family("Segoe UI")
+                .font_family(crate::fonts::ui_font_family())
                 .text_xs()
                 .text_color(theme.text_primary)
                 .child(text)
@@ -1133,13 +1292,13 @@ impl AppView {
                     cx.stop_propagation();
                     this.find_bar.query.blink.disable(cx);
                     this.find_bar.replace.focus(window);
-                    this.find_bar.replace.handle_mouse_down(event, window, 13.0, "Segoe UI");
+                    this.find_bar.replace.handle_mouse_down(event, window, 13.0, crate::fonts::ui_font_family());
                     this.find_bar.replace.blink.pause_and_show(BlinkTarget::FindReplace, cx);
                     cx.notify();
                 }))
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                     if this.find_bar.replace.is_mouse_selecting {
-                        this.find_bar.replace.handle_mouse_move(event, window, 13.0, "Segoe UI");
+                        this.find_bar.replace.handle_mouse_move(event, window, 13.0, crate::fonts::ui_font_family());
                         cx.notify();
                     }
                 }))
@@ -1166,7 +1325,7 @@ impl AppView {
                     d.child(
                         div()
                             .flex_shrink_0()
-                            .font_family("Segoe UI")
+                            .font_family(crate::fonts::ui_font_family())
                             .text_xs()
                             .text_color(theme.text_secondary)
                             .child(percent),

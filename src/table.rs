@@ -1146,6 +1146,9 @@ pub fn guard_edit(block: &TableBlock, line_idx: usize, line: &str, sel: Range<us
 
 // ───────────────────────────── Tests ─────────────────────────────
 
+mod row_columns;
+pub use row_columns::*;
+
 #[cfg(test)]
 mod tests;
 

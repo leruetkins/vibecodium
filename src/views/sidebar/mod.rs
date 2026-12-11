@@ -9,6 +9,7 @@ pub mod quick_filter;
 pub mod recent_files;
 pub mod search_panel;
 pub mod tree;
+mod tree_drag;
 pub mod vault_dialog;
 
 pub use bookmarks::*;

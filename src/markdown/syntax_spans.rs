@@ -26,9 +26,10 @@ pub fn parse_inline_syntax_spans(mut s: &str) -> Vec<SyntaxSpan> {
             }
         }
 
-        // School-grammar member: `::s{red/blue}[text]`. The closing `]` ends the
-        // fragment (there is no `::` after it). An unknown type letter or a
-        // malformed construct is not consumed here, so it accumulates as plain text.
+        // School-grammar member: `::s{red/blue}[text]` or `::под{red/blue}[text]`.
+        // The closing `]` ends the fragment (there is no `::` after it). An unknown
+        // tag or a malformed construct is not consumed here, so it accumulates as
+        // plain text.
         if s.starts_with("::") {
             if let Some(scan) = scan_grammar_tag(s) {
                 if !plain_accum.is_empty() {

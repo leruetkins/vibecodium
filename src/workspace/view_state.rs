@@ -10,10 +10,13 @@ use crate::workspace::session_core::ops::{EditEvent, TextOp};
 use crate::workspace::session_core::undo::Selection;
 use crate::workspace::TabId;
 
+mod block;
 mod cache;
 mod title;
 mod edit;
 mod visual;
+
+pub use block::{BlockPoint, BlockSelection};
 
 #[derive(Clone, Copy, Debug)]
 pub struct WheelEaseState {
@@ -104,9 +107,14 @@ pub struct TabSession {
     pub doc_id: DocumentId,
     pub cursor_offset: usize,
     pub selection_anchor: Option<usize>,
+    /// Alt+Shift column selection. Independent of the linear anchor: while it
+    /// is live, `selection_range` reports nothing and the block owns the
+    /// selection paint, copy and edit paths.
+    pub block_selection: Option<BlockSelection>,
     pub table_cell_selection: Option<TableCellSelection>,
     pub viewport: ViewportAnchor,
     pub scroll_top: f64,
+    pub scroll_x: f32,
     pub wheel_ease: Option<WheelEaseState>,
     pub is_mouse_selecting: bool,
     pub word_wrap: bool,
@@ -121,6 +129,14 @@ pub struct TabSession {
     /// "Show original"). Stored with the target name so a line move does not
     /// apply it to another picture.
     pub image_show_original: Option<(usize, String)>,
+    /// Code blocks whose body is folded away, by the scanner's block id. The
+    /// fold is a view property: the document text is untouched and the body is
+    /// still copied, searched and saved.
+    pub collapsed_code_blocks: std::collections::HashSet<usize>,
+    /// Ephemeral dictation draft spliced into the visual window only:
+    /// `(line, char column, text)`. It is never part of the document, undo
+    /// history or autosave.
+    pub dictation_preview: Option<(usize, usize, String)>,
     pub cache: ViewCache,
 }
 
@@ -148,9 +164,11 @@ impl TabSession {
             doc_id,
             cursor_offset: 0,
             selection_anchor: None,
+            block_selection: None,
             table_cell_selection: None,
             viewport: ViewportAnchor::default(),
             scroll_top: 0.0,
+            scroll_x: 0.0,
             wheel_ease: None,
             is_mouse_selecting: false,
             word_wrap: true,
@@ -160,6 +178,8 @@ impl TabSession {
             measured_viewport_h: None,
             reveal_all_line: None,
             image_show_original: None,
+            collapsed_code_blocks: std::collections::HashSet::new(),
+            dictation_preview: None,
             cache: ViewCache::default(),
         }
     }
@@ -197,6 +217,52 @@ impl TabSession {
     #[inline]
     pub fn is_table_raw(&self, first_line: usize) -> bool {
         self.raw_tables.contains(&first_line)
+    }
+
+    #[inline]
+    pub fn is_code_block_collapsed(&self, block_id: usize) -> bool {
+        self.collapsed_code_blocks.contains(&block_id)
+    }
+
+    /// Folds or unfolds a code block. The fold changes row heights, so the
+    /// window has to be measured again before the next frame.
+    pub fn toggle_code_block_collapsed(&mut self, block_id: usize) {
+        if !self.collapsed_code_blocks.remove(&block_id) {
+            self.collapsed_code_blocks.insert(block_id);
+        }
+        self.cache.visual_cache_dirty = true;
+    }
+
+    /// Collapses blocks without toggling them: used by the fold button's menu.
+    /// One implementation serves both "this block" and "all blocks".
+    pub fn collapse_code_blocks(&mut self, ids: impl IntoIterator<Item = usize>) {
+        self.collapsed_code_blocks.extend(ids);
+        self.cache.visual_cache_dirty = true;
+    }
+
+    /// Opens every folded block again. Row heights change, so the window is
+    /// measured anew before the next frame.
+    pub fn expand_all_code_blocks(&mut self) {
+        if !self.collapsed_code_blocks.is_empty() {
+            self.collapsed_code_blocks.clear();
+            self.cache.visual_cache_dirty = true;
+        }
+    }
+
+    /// Offset of a header row to park the caret on when it sits in a folded
+    /// body. A caret left in an invisible row would unfold the block again on
+    /// the next cache rebuild. `None` when the caret is outside any body.
+    pub fn caret_park_offset_for_fold(
+        &self,
+        doc: &DocumentBuffer,
+        header_line: usize,
+    ) -> Option<usize> {
+        let caret_line = self.line_col(doc).0;
+        let in_body = self
+            .window
+            .code_state(caret_line)
+            .is_some_and(|st| st.kind == crate::markdown::CodeBlockKind::InsideCode);
+        in_body.then(|| self.offset_for_line_col(doc, header_line, usize::MAX))
     }
 
 }

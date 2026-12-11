@@ -15,7 +15,7 @@ pub(super) fn scaled_wheel_dy(delta: ScrollDelta, line_h: f32) -> f32 {
 }
 
 /// Helper to determine whether a command is a plugin command or built-in/internal.
-pub(super) fn is_plugin_command(cmd_id: &str, owner: Option<&str>) -> bool {
+pub(crate) fn is_plugin_command(cmd_id: &str, owner: Option<&str>) -> bool {
     if let Some(owner) = owner {
         if !owner.is_empty() {
             return true;
@@ -24,7 +24,7 @@ pub(super) fn is_plugin_command(cmd_id: &str, owner: Option<&str>) -> bool {
     if let Some((prefix, _)) = cmd_id.split_once(':') {
         !matches!(
             prefix,
-            "editor" | "workspace" | "view" | "app" | "markdown" | "core" | "file" | "folder" | "window"
+            "editor" | "workspace" | "view" | "app" | "markdown" | "core" | "file" | "folder" | "window" | "dictation"
         )
     } else {
         false
@@ -45,6 +45,7 @@ pub(super) fn command_type_icon(is_plugin: bool) -> &'static str {
 pub enum SettingsTab {
     Ui,
     Editor,
+    Dictation,
     Reader,
     Search,
     Templates,
@@ -64,6 +65,7 @@ impl SettingsTab {
         match self {
             Self::Ui => "settings.tabs.ui",
             Self::Editor => "settings.tabs.editor",
+            Self::Dictation => "dictation.tab",
             Self::Reader => "settings.tabs.reader",
             Self::Search => "settings.tabs.search",
             Self::Templates => "settings.tabs.templates",
@@ -87,6 +89,9 @@ impl SettingsTab {
             Self::PluginSettings(name) if name == "editor-toolbar" => {
                 crate::i18n::t("settings.tabs.editor_toolbar", lang)
             }
+            Self::PluginSettings(name) if name == "folder-hierarchy" => {
+                crate::i18n::t("settings.tabs.folder_hierarchy", lang)
+            }
             Self::PluginSettings(name) => name.clone(),
             _ => crate::i18n::t(self.key(), lang),
         }
@@ -97,6 +102,7 @@ impl SettingsTab {
         match self {
             Self::Ui => icons::ICON_MONITOR,
             Self::Editor => icons::ICON_TYPE,
+            Self::Dictation => icons::ICON_MIC,
             Self::Reader => icons::ICON_BOOK_OPEN,
             Self::Search => icons::ICON_SEARCH,
             Self::Templates => icons::ICON_FILE_TEXT,
@@ -110,6 +116,8 @@ impl SettingsTab {
             Self::PluginSettings(name) => {
                 if name == "editor-toolbar" {
                     icons::ICON_TYPE
+                } else if name == "folder-hierarchy" {
+                    icons::ICON_LAYERS
                 } else {
                     icons::ICON_SETTINGS
                 }
@@ -122,6 +130,7 @@ impl SettingsTab {
         &[
             Self::Ui,
             Self::Editor,
+            Self::Dictation,
             Self::Reader,
             Self::Search,
             Self::Templates,

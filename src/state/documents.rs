@@ -30,6 +30,13 @@ impl AppState {
         self.leaves.get(&self.workspace.active_leaf).and_then(|l| l.active_tab())
     }
 
+    /// True when the active leaf shows the blank "new tab" page. Used after a
+    /// vault switch to decide whether a note should be opened in its place.
+    pub fn active_tab_is_empty(&self) -> bool {
+        self.active_tab()
+            .is_some_and(|tab| matches!(tab.content, crate::workspace::TabContent::Empty))
+    }
+
     pub fn active_doc_id(&self) -> Option<DocumentId> {
         self.active_tab().and_then(|t| match &t.content {
             crate::workspace::TabContent::Document { id } => Some(*id),
@@ -54,6 +61,21 @@ impl AppState {
 
     pub fn active_view_mut(&mut self) -> Option<&mut EditorViewState> {
         let tab_id = self.active_tab_id()?;
+        self.views.get_mut(&tab_id)
+    }
+
+    /// View state of the tab shown in `leaf_id`, regardless of which leaf holds
+    /// focus. A pane's own widgets (the code block copy button, for one) must act
+    /// on the pane they are drawn in, not on the active leaf.
+    pub fn view_for_leaf(&self, leaf_id: crate::workspace::LeafId) -> Option<&EditorViewState> {
+        let tab_id = self.leaves.get(&leaf_id)?.active_tab()?.id;
+        self.views.get(&tab_id)
+    }
+
+    /// Mutable twin of [`Self::view_for_leaf`], for a pane's own controls that
+    /// change view state (the code block fold) in the pane they are drawn in.
+    pub fn view_for_leaf_mut(&mut self, leaf_id: crate::workspace::LeafId) -> Option<&mut EditorViewState> {
+        let tab_id = self.leaves.get(&leaf_id)?.active_tab()?.id;
         self.views.get_mut(&tab_id)
     }
 
@@ -100,8 +122,21 @@ impl AppState {
         let Some(tab_id) = self.active_tab_id() else { return; };
         let Some(doc_id) = self.active_doc_id() else { return; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return; };
+        if let Some((_, note_edits, edit_event)) = view.block_replace(doc, text) {
+            self.dispatch_edit_events(&edit_event, &note_edits);
+            return;
+        }
         let (_, note_edit, edit_event) = view.insert_text(doc, text);
         self.dispatch_edit_event(&edit_event, &note_edit);
+    }
+
+    /// Fans one multi-range edit out to the per-edit notification path: other
+    /// views holding the same document apply each change in recorded order,
+    /// each offset already valid in the text state at its turn.
+    fn dispatch_edit_events(&mut self, ev: &EditEvent, note_edits: &[NoteEditEvent]) {
+        for note_edit in note_edits {
+            self.dispatch_edit_event(ev, note_edit);
+        }
     }
 
     pub fn active_apply_formatting(&mut self, op: &crate::formatting::FormattingOp) -> bool {
@@ -109,11 +144,10 @@ impl AppState {
         let Some(doc_id) = self.active_doc_id() else { return false; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return false; };
 
-        let doc_len = doc.len();
-        let cur = view.cursor_offset.min(doc_len);
+        let cur = doc.clamp_offset(view.cursor_offset);
         let (sel_min, sel_max) = match view.selection_anchor {
             Some(a) => {
-                let a = a.min(doc_len);
+                let a = doc.clamp_offset(a);
                 (a.min(cur), a.max(cur))
             }
             None => (cur, cur),
@@ -198,6 +232,27 @@ impl AppState {
                 let rel_sel_start = char_sel_start - slice_char_start;
                 let rel_sel_end = char_sel_end - slice_char_start;
                 let res = crate::formatting::apply_toggle_inline(&slice_text, rel_sel_start, rel_sel_end, open, close);
+                crate::formatting::FormattingResult {
+                    byte_range: slice_byte_start + res.byte_range.start .. slice_byte_start + res.byte_range.end,
+                    new_text: res.new_text,
+                    new_cursor: slice_byte_start + res.new_cursor,
+                    new_anchor: res.new_anchor.map(|a| slice_byte_start + a),
+                }
+            }
+            crate::formatting::FormattingOp::ToggleGrammar(tag) => {
+                // The window must see a full `::x{line/text}[` prefix in front of
+                // the selection, including a colour spec inside `{...}`.
+                const GRAMMAR_LOOKBEHIND: usize = 64;
+                let char_sel_start = doc.byte_to_char(sel_min);
+                let char_sel_end = doc.byte_to_char(sel_max);
+                let slice_char_start = char_sel_start.saturating_sub(GRAMMAR_LOOKBEHIND);
+                let slice_char_end = (char_sel_end + 1).min(doc.char_len());
+                let slice_byte_start = doc.char_to_byte(slice_char_start);
+                let slice_byte_end = doc.char_to_byte(slice_char_end);
+                let slice_text = doc.slice_to_string(slice_byte_start..slice_byte_end);
+                let rel_sel_start = char_sel_start - slice_char_start;
+                let rel_sel_end = char_sel_end - slice_char_start;
+                let res = crate::formatting::apply_toggle_grammar(&slice_text, rel_sel_start, rel_sel_end, tag);
                 crate::formatting::FormattingResult {
                     byte_range: slice_byte_start + res.byte_range.start .. slice_byte_start + res.byte_range.end,
                     new_text: res.new_text,
@@ -294,22 +349,26 @@ impl AppState {
         if let Some(v) = self.views.get_mut(&tab_id) {
             v.cursor_offset = cursor;
             v.selection_anchor = anchor;
-            v.visual_cache_dirty = true;
-            if note_edit.line_diff != 0 {
-                v.shift_raw_tables(note_edit.edit_line, note_edit.line_diff);
-                v.shift_table_cell_cols(note_edit.edit_line, note_edit.line_diff);
-                v.shift_line_paints(note_edit.edit_line, note_edit.line_diff);
-                if note_edit.edit_line < v.viewport.offset {
-                    let line_h = v.est_rows_per_line * v.est_row_h;
-                    let h_diff = (note_edit.line_diff as f64) * line_h;
-                    v.viewport.offset = (v.viewport.offset as isize + note_edit.line_diff).max(0) as usize;
-                    v.above_lines = (v.above_lines as isize + note_edit.line_diff).max(0) as usize;
-                    v.above_h = (v.above_h + h_diff).max(0.0);
-                    v.scroll_top = (v.scroll_top + h_diff).max(0.0);
-                }
-            }
+            Self::apply_note_edit_view_shifts(v, &note_edit);
         }
         true
+    }
+
+    fn apply_note_edit_view_shifts(v: &mut EditorViewState, note_edit: &NoteEditEvent) {
+        v.visual_cache_dirty = true;
+        if note_edit.line_diff != 0 {
+            v.shift_raw_tables(note_edit.edit_line, note_edit.line_diff);
+            v.shift_table_cell_cols(note_edit.edit_line, note_edit.line_diff);
+            v.shift_line_paints(note_edit.edit_line, note_edit.line_diff);
+            if note_edit.edit_line < v.viewport.offset {
+                let line_h = v.est_rows_per_line * v.est_row_h;
+                let h_diff = (note_edit.line_diff as f64) * line_h;
+                v.viewport.offset = (v.viewport.offset as isize + note_edit.line_diff).max(0) as usize;
+                v.above_lines = (v.above_lines as isize + note_edit.line_diff).max(0) as usize;
+                v.above_h = (v.above_h + h_diff).max(0.0);
+                v.scroll_top = (v.scroll_top + h_diff).max(0.0);
+            }
+        }
     }
 
     pub fn active_formatting_state(&self) -> crate::formatting::ActiveFormatting {
@@ -489,12 +548,19 @@ impl AppState {
         let offset = view.offset_for_line_col(doc, line, col);
         view.cursor_offset = offset;
         view.selection_anchor = None;
+        view.block_selection = None;
     }
 
     pub fn active_delete_backwards(&mut self) {
         let Some(tab_id) = self.active_tab_id() else { return; };
         let Some(doc_id) = self.active_doc_id() else { return; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return; };
+        if view.active_block().is_some() {
+            if let Some((_, note_edits, edit_event)) = view.block_replace(doc, "") {
+                self.dispatch_edit_events(&edit_event, &note_edits);
+                return;
+            }
+        }
         if let Some((_, note_edit, edit_event)) = view.delete_backwards(doc) {
             self.dispatch_edit_event(&edit_event, &note_edit);
         }
@@ -504,6 +570,12 @@ impl AppState {
         let Some(tab_id) = self.active_tab_id() else { return; };
         let Some(doc_id) = self.active_doc_id() else { return; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return; };
+        if view.active_block().is_some() {
+            if let Some((_, note_edits, edit_event)) = view.block_replace(doc, "") {
+                self.dispatch_edit_events(&edit_event, &note_edits);
+                return;
+            }
+        }
         if let Some((_, note_edit, edit_event)) = view.delete_forwards(doc) {
             self.dispatch_edit_event(&edit_event, &note_edit);
         }
@@ -513,6 +585,12 @@ impl AppState {
         let Some(tab_id) = self.active_tab_id() else { return; };
         let Some(doc_id) = self.active_doc_id() else { return; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return; };
+        if view.active_block().is_some() {
+            if let Some((_, note_edits, edit_event)) = view.block_replace(doc, "\n") {
+                self.dispatch_edit_events(&edit_event, &note_edits);
+                return;
+            }
+        }
         let (_, note_edit, edit_event) = view.insert_newline_auto_indent(doc);
         self.dispatch_edit_event(&edit_event, &note_edit);
     }
@@ -521,8 +599,28 @@ impl AppState {
         let Some(tab_id) = self.active_tab_id() else { return false; };
         let Some(doc_id) = self.active_doc_id() else { return false; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return false; };
+        if let Some((_, note_edits, edit_event)) = view.block_replace(doc, "") {
+            self.dispatch_edit_events(&edit_event, &note_edits);
+            return true;
+        }
         if let Some((_, note_edit, edit_event)) = view.delete_selection(doc) {
             self.dispatch_edit_event(&edit_event, &note_edit);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn active_delete_lines(&mut self, min_body_byte: Option<usize>) -> bool {
+        let Some(tab_id) = self.active_tab_id() else { return false; };
+        let Some(doc_id) = self.active_doc_id() else { return false; };
+        let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return false; };
+        let min_line = min_body_byte.map_or(0, |b| doc.line_of_byte(b));
+        if let Some((_, note_edit, edit_event)) = view.delete_lines(doc, min_line) {
+            self.dispatch_edit_event(&edit_event, &note_edit);
+            if let Some(v) = self.views.get_mut(&tab_id) {
+                Self::apply_note_edit_view_shifts(v, &note_edit);
+            }
             true
         } else {
             false
@@ -568,9 +666,10 @@ impl AppState {
         let Some(tab_id) = self.active_tab_id() else { return false; };
         let Some(doc_id) = self.active_doc_id() else { return false; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return false; };
-        let offset = offset.min(doc.len());
+        let offset = doc.clamp_offset(offset);
         view.cursor_offset = offset;
         view.selection_anchor = None;
+        view.block_selection = None;
         view.visual_cache_dirty = true;
         true
     }
@@ -580,8 +679,9 @@ impl AppState {
         let Some(tab_id) = self.active_tab_id() else { return false; };
         let Some(doc_id) = self.active_doc_id() else { return false; };
         let (Some(view), Some(doc)) = (self.views.get_mut(&tab_id), self.documents.get_mut(&doc_id)) else { return false; };
-        view.cursor_offset = head.min(doc.len());
-        view.selection_anchor = Some(anchor.min(doc.len()));
+        view.cursor_offset = doc.clamp_offset(head);
+        view.selection_anchor = Some(doc.clamp_offset(anchor));
+        view.block_selection = None;
         view.visual_cache_dirty = true;
         true
     }

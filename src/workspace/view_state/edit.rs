@@ -433,6 +433,9 @@ impl TabSession {
     }
 
     pub fn selected_text(&self, doc: &DocumentBuffer) -> Option<String> {
+        if let Some(text) = self.block_text(doc) {
+            return Some(text);
+        }
         let range = self.selection_range(doc.len())?;
         if doc.is_char_boundary(range.start) && doc.is_char_boundary(range.end) {
             Some(doc.slice_to_string(range))
@@ -444,6 +447,7 @@ impl TabSession {
     pub fn select_all(&mut self, doc: &DocumentBuffer) {
         self.selection_anchor = Some(0);
         self.cursor_offset = doc.len();
+        self.block_selection = None;
     }
 
     pub fn move_cursor_left(&mut self, doc: &DocumentBuffer, shift: bool) {
@@ -696,6 +700,84 @@ impl TabSession {
         self.replace_selection(doc, &text)
     }
 
+    /// Deletes the logical line(s) covered by the active block selection, text
+    /// selection, or cursor, ignoring lines strictly before `min_line`.
+    pub fn delete_lines(
+        &mut self,
+        doc: &mut DocumentBuffer,
+        min_line: usize,
+    ) -> Option<(BufferEvent, NoteEditEvent, EditEvent)> {
+        if doc.is_empty() {
+            return None;
+        }
+        let total_lines = doc.line_index.lines().max(1);
+        let (raw_start, raw_end) = if let Some(block) = self.active_block() {
+            (
+                block.anchor.line.min(block.head.line),
+                block.anchor.line.max(block.head.line),
+            )
+        } else if let Some(range) = self.selection_range(doc.len()) {
+            let start_line = doc.line_of_byte(range.start);
+            let end_line_raw = doc.line_of_byte(range.end);
+            // A selection ending at column 0 of the next line (e.g. triple-click)
+            // spans only up to the previous line's newline.
+            let end_line = if end_line_raw > start_line
+                && doc.line_start_byte(end_line_raw) == range.end
+            {
+                end_line_raw - 1
+            } else {
+                end_line_raw
+            };
+            (start_line, end_line)
+        } else {
+            let line = doc.line_of_byte(doc.clamp_offset(self.cursor_offset));
+            (line, line)
+        };
+
+        if raw_end < min_line {
+            return None;
+        }
+        let start_line = raw_start.max(min_line);
+        let end_line = raw_end.min(total_lines - 1);
+        if start_line > end_line {
+            return None;
+        }
+
+        let (del_start, del_end, new_cursor) = if end_line + 1 < total_lines {
+            let start = doc.line_start_byte(start_line);
+            let end = doc.line_start_byte(end_line + 1);
+            (start, end, start)
+        } else if start_line > min_line {
+            let line_start = doc.line_start_byte(start_line);
+            let crlf = line_start >= 2 && doc.rope().byte(line_start - 2) == b'\r';
+            let start = line_start - if crlf { 2 } else { 1 };
+            let prev_line_start = doc.line_start_byte(start_line - 1);
+            (start, doc.len(), prev_line_start)
+        } else {
+            let start = doc.line_start_byte(start_line);
+            (start, doc.len(), start)
+        };
+
+        if del_start >= del_end {
+            return None;
+        }
+
+        let sel_before = self.selection();
+        let removed = doc.slice_to_string(del_start..del_end);
+        self.cursor_offset = new_cursor;
+        self.selection_anchor = None;
+        self.block_selection = None;
+        self.visual_cache_dirty = true;
+        Some(doc.record_change_with_selection(
+            del_start,
+            removed,
+            String::new(),
+            sel_before,
+            Selection::cursor_only(new_cursor),
+            Some(self.tab_id),
+        ))
+    }
+
     pub fn undo(&mut self, doc: &mut DocumentBuffer) -> Option<(BufferEvent, Vec<NoteEditEvent>, EditEvent)> {
         let (sel_before, note_edits, edit_event) = doc.undo_step(Some(self.tab_id))?;
         for edit in &note_edits {
@@ -705,6 +787,7 @@ impl TabSession {
         }
         self.cursor_offset = sel_before.cursor.min(doc.len());
         self.selection_anchor = sel_before.anchor;
+        self.block_selection = None;
         self.visual_cache_dirty = true;
         let buf_event = BufferEvent::Edited {
             edit: Edit {
@@ -729,6 +812,7 @@ impl TabSession {
         }
         self.cursor_offset = sel_after.cursor.min(doc.len());
         self.selection_anchor = sel_after.anchor;
+        self.block_selection = None;
         self.visual_cache_dirty = true;
         let buf_event = BufferEvent::Edited {
             edit: Edit {

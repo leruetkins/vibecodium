@@ -362,6 +362,15 @@
         assert_eq!(clean_link_url("../Люди/Михаил%20Валиев.md"), "../Люди/Михаил%20Валиев.md");
         assert_eq!(clean_link_url("<../Люди/Михаил Валиев.md>"), "../Люди/Михаил Валиев.md");
         assert_eq!(clean_link_url("Михаил%20Валиев.md"), "Михаил%20Валиев.md");
+        assert_eq!(clean_link_url("Директор Сергей.md"), "Директор Сергей.md");
+        assert_eq!(
+            clean_link_url("Люди/Директор Сергей.md#Контакты отдела"),
+            "Люди/Директор Сергей.md#Контакты отдела"
+        );
+        assert_eq!(
+            clean_link_url("Директор Сергей.md \"Карточка\""),
+            "Директор Сергей.md"
+        );
     }
 
     #[test]
@@ -2163,6 +2172,46 @@
     }
 
     #[test]
+    fn grammar_member_accepts_russian_tags() {
+        for (latin, russian) in [
+            ("s", "под"),
+            ("p", "ска"),
+            ("d", "опр"),
+            ("o", "доп"),
+            ("a", "обс"),
+            ("v", "обр"),
+            ("i", "вв"),
+        ] {
+            assert_eq!(GrammarKind::from_tag(latin), GrammarKind::from_tag(russian));
+        }
+
+        let cases = [
+            ("под", GrammarLine::Solid),
+            ("ска", GrammarLine::Double),
+            ("опр", GrammarLine::Wavy),
+            ("доп", GrammarLine::Dotted),
+            ("обс", GrammarLine::DashDot),
+            ("обр", GrammarLine::None),
+            ("вв", GrammarLine::None),
+        ];
+        for (tag, line_style) in cases {
+            let line = format!("::{tag}[слово]");
+            let kind = classify_line(&line, None);
+            let row = painted(&line, &kind, 0, line.chars().count(), 0, false);
+            assert_eq!(text_of(&row), "слово", "tag {tag}");
+            assert_eq!(
+                row.grammar_ranges(),
+                vec![(
+                    0,
+                    5,
+                    GrammarSpanStyle { line: line_style, line_color: None, text_color: None }
+                )],
+                "tag {tag}"
+            );
+        }
+    }
+
+    #[test]
     fn grammar_tag_colours_set_line_then_text() {
         // One colour is the line colour; the text keeps the row's colour.
         let line = "::s{#2a7}[слово]";
@@ -2380,4 +2429,25 @@
         let kind = classify_line(line, None);
         let row = painted(line, &kind, 0, line.chars().count(), 0, false);
         assert_eq!(text_of(&row), "кошка и ссылка");
+    }
+
+    #[test]
+    fn hidden_line_predicate_zeroes_only_its_own_rows() {
+        let lines = vec!["a", "b", "c"];
+        let rows = build_visual_rows(&lines, false, 0);
+        let index = VisualRowHeightIndex::from_rows_with_tables_and_hidden(
+            &lines,
+            &rows,
+            None,
+            false,
+            |line| line == 1,
+            |_, _| None,
+            |_, _| None,
+        );
+        assert_eq!(index.height_of(0), 24.0);
+        assert_eq!(index.height_of(1), 0.0);
+        assert_eq!(index.height_of(2), 24.0);
+        assert_eq!(index.total(), 48.0);
+        // A zero-height row is still a row: the index can be addressed by it.
+        assert_eq!(index.top_of(2), 24.0);
     }

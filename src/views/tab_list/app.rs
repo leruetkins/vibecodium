@@ -59,6 +59,19 @@ impl AppView {
                     crate::workspace::TabContent::Plugin { view_id } => {
                         (view_id.clone(), icons::ICON_PLUG)
                     }
+                    crate::workspace::TabContent::Graph => {
+                        (self.t("graph.tab_title"), icons::ICON_GRAPH)
+                    }
+                    crate::workspace::TabContent::FolderHierarchy => {
+                        let lang = &self.config.ui.language;
+                        let title = match self.folder_hierarchy_tab.as_ref().map(|s| s.mode) {
+                            Some(crate::plugins::folder_hierarchy::BuilderMode::Remove) => {
+                                crate::i18n::t("folder_hierarchy.modal.title_remove", lang)
+                            }
+                            _ => crate::i18n::t("folder_hierarchy.modal.title_build", lang),
+                        };
+                        (title, icons::ICON_FOLDER_INPUT)
+                    }
                 };
                 TabEntry {
                     id,

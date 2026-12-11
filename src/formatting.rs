@@ -20,6 +20,8 @@ pub enum FormattingOp {
         close: &'static str,
     },
     ToggleHeading(usize),
+    /// Wraps the selection in a school-parsing member: `::tag[text]`.
+    ToggleGrammar(&'static str),
     ClearFormatting,
     ToggleTask,
     ListBullet,
@@ -181,6 +183,223 @@ pub fn apply_toggle_inline(
         byte_range: byte_start..byte_end,
         new_text,
         new_cursor,
+        new_anchor: Some(new_anchor),
+    }
+}
+
+/// Parses an opening school-parsing token `::tag{line/text}[` at `start`.
+///
+/// Returns the char index just past `[`, the tag start and the tag end. The tag
+/// may be a Latin letter or a Russian abbreviation (`под`, `ска`, …).
+fn grammar_open_at(chars: &[char], start: usize) -> Option<(usize, usize, usize)> {
+    if start + 3 > chars.len() || chars[start] != ':' || chars[start + 1] != ':' {
+        return None;
+    }
+    let mut tag_end = start + 2;
+    while tag_end < chars.len() && chars[tag_end].is_alphabetic() {
+        tag_end += 1;
+    }
+    if tag_end == start + 2 {
+        return None;
+    }
+    let tag: String = chars[start + 2..tag_end].iter().collect();
+    crate::markdown::GrammarKind::from_tag(&tag)?;
+    let mut i = tag_end;
+    if chars.get(i) == Some(&'{') {
+        i += 1;
+        while i < chars.len() && chars[i] != '}' {
+            if chars[i] == '[' || chars[i] == '\n' {
+                return None;
+            }
+            i += 1;
+        }
+        if i >= chars.len() {
+            return None;
+        }
+        i += 1;
+    }
+    if chars.get(i) != Some(&'[') {
+        return None;
+    }
+    Some((i + 1, start + 2, tag_end))
+}
+
+/// Finds an opening `::tag{line/text}[` token that ends exactly at `end`.
+///
+/// Returns the token start, the tag start and the tag end.
+fn grammar_open_before(chars: &[char], end: usize) -> Option<(usize, usize, usize)> {
+    if end < 4 || chars.get(end - 1) != Some(&'[') {
+        return None;
+    }
+    let mut cursor = end - 2;
+    let tag_end = if chars[cursor] == '}' {
+        while cursor > 0 && chars[cursor] != '{' {
+            cursor -= 1;
+        }
+        if chars[cursor] != '{' || cursor == 0 {
+            return None;
+        }
+        cursor
+    } else {
+        cursor + 1
+    };
+    let mut tag_start = tag_end;
+    while tag_start > 0 && chars[tag_start - 1].is_alphabetic() {
+        tag_start -= 1;
+    }
+    if tag_start == tag_end || tag_start < 2 {
+        return None;
+    }
+    if chars[tag_start - 1] != ':' || chars[tag_start - 2] != ':' {
+        return None;
+    }
+    let tag: String = chars[tag_start..tag_end].iter().collect();
+    crate::markdown::GrammarKind::from_tag(&tag)?;
+    Some((tag_start - 2, tag_start, tag_end))
+}
+
+/// Tag to write when a member changes kind. The script of the existing tag is
+/// kept, so `::под[...]` switches to `::ска[...]` and `::s[...]` to `::p[...]`.
+fn grammar_switch_tag(
+    existing_tag: &str,
+    target: Option<crate::markdown::GrammarKind>,
+    requested_tag: &str,
+) -> String {
+    let Some(kind) = target else {
+        return requested_tag.to_string();
+    };
+    if existing_tag.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
+        kind.russian_tag().to_string()
+    } else {
+        kind.latin_tag().to_string()
+    }
+}
+
+/// Line colour the grammar commands write when a member has none: `::p{black}[…]`.
+const GRAMMAR_DEFAULT_COLOR: &str = "black";
+
+/// Toggles a sentence member of the school parsing markup (`::s[text]`).
+///
+/// `tag` is a tag the Markdown renderer accepts: `s`/`под` subject, `p`/`ска`
+/// predicate, `d`/`опр` definition, `o`/`доп` object, `a`/`обс` adverbial,
+/// `v`/`обр` address, `i`/`вв` introductory word.
+///
+/// Behavior:
+/// 1. Inside or around a member of the same kind, the member is removed.
+/// 2. Inside or around a member of another kind, the member switches kind. The
+///    script of the existing tag is kept (`::под` switches to `::ска`), and a
+///    member that already carries `{line/text}` keeps its colours. A member
+///    without colours gets the default one: `::p{black}[...]`.
+/// 3. Otherwise the selection is wrapped in `::tag{black}[...]` and selected
+///    again, so the member can be switched without reselecting the text.
+pub fn apply_toggle_grammar(
+    full_text: &str,
+    char_sel_start: usize,
+    char_sel_end: usize,
+    tag: &str,
+) -> FormattingResult {
+    let chars: Vec<char> = full_text.chars().collect();
+    let total_chars = chars.len();
+    let sel_min = char_sel_start.min(char_sel_end).min(total_chars);
+    let sel_max = char_sel_start.max(char_sel_end).min(total_chars);
+    let target = crate::markdown::GrammarKind::from_tag(tag);
+
+    // Case A: the whole member is selected: `::x[content]`.
+    if sel_max > sel_min && chars[sel_max - 1] == ']' {
+        if let Some((content_start, tag_start, tag_end)) = grammar_open_at(&chars, sel_min) {
+            if content_start < sel_max {
+                let existing_tag: String = chars[tag_start..tag_end].iter().collect();
+                let existing = crate::markdown::GrammarKind::from_tag(&existing_tag);
+                if existing.is_some() && existing == target {
+                    let byte_start = char_to_byte_offset(full_text, sel_min);
+                    let byte_end = char_to_byte_offset(full_text, sel_max);
+                    let content: String = chars[content_start..sel_max - 1].iter().collect();
+                    return FormattingResult {
+                        byte_range: byte_start..byte_end,
+                        new_text: content.clone(),
+                        new_cursor: byte_start + content.len(),
+                        new_anchor: Some(byte_start),
+                    };
+                }
+                let new_tag = grammar_switch_tag(&existing_tag, target, tag);
+                let token_byte = char_to_byte_offset(full_text, tag_start - 2);
+                let content_byte = char_to_byte_offset(full_text, content_start);
+                let closing_byte = char_to_byte_offset(full_text, sel_max - 1);
+                if chars.get(tag_end) == Some(&'{') {
+                    // Colours are already written: change only the tag.
+                    let tag_byte = char_to_byte_offset(full_text, tag_start);
+                    let tag_end_byte = char_to_byte_offset(full_text, tag_end);
+                    return FormattingResult {
+                        byte_range: tag_byte..tag_end_byte,
+                        new_text: new_tag,
+                        new_cursor: closing_byte,
+                        new_anchor: Some(content_byte),
+                    };
+                }
+                let prefix = format!("::{new_tag}{{{GRAMMAR_DEFAULT_COLOR}}}[");
+                let anchor = token_byte + prefix.len();
+                return FormattingResult {
+                    byte_range: token_byte..content_byte,
+                    new_text: prefix,
+                    new_cursor: anchor + closing_byte - content_byte,
+                    new_anchor: Some(anchor),
+                };
+            }
+        }
+    }
+
+    // Case B: the selection sits inside `::x[content]`.
+    if let Some((open_start, tag_start, tag_end)) = grammar_open_before(&chars, sel_min) {
+        if chars.get(sel_max) == Some(&']') {
+            let existing_tag: String = chars[tag_start..tag_end].iter().collect();
+            let existing = crate::markdown::GrammarKind::from_tag(&existing_tag);
+            if existing.is_some() && existing == target {
+                let byte_start = char_to_byte_offset(full_text, open_start);
+                let byte_end = char_to_byte_offset(full_text, sel_max + 1);
+                let content: String = chars[sel_min..sel_max].iter().collect();
+                return FormattingResult {
+                    byte_range: byte_start..byte_end,
+                    new_text: content.clone(),
+                    new_cursor: byte_start + content.len(),
+                    new_anchor: Some(byte_start),
+                };
+            }
+            let new_tag = grammar_switch_tag(&existing_tag, target, tag);
+            let token_byte = char_to_byte_offset(full_text, open_start);
+            let content_byte = char_to_byte_offset(full_text, sel_min);
+            let sel_end_byte = char_to_byte_offset(full_text, sel_max);
+            if chars.get(tag_end) == Some(&'{') {
+                // Colours are already written: change only the tag.
+                let tag_byte = char_to_byte_offset(full_text, tag_start);
+                let tag_end_byte = char_to_byte_offset(full_text, tag_end);
+                return FormattingResult {
+                    byte_range: tag_byte..tag_end_byte,
+                    new_text: new_tag,
+                    new_cursor: sel_end_byte,
+                    new_anchor: Some(content_byte),
+                };
+            }
+            let prefix = format!("::{new_tag}{{{GRAMMAR_DEFAULT_COLOR}}}[");
+            let delta = prefix.len() as isize - (content_byte - token_byte) as isize;
+            return FormattingResult {
+                byte_range: token_byte..content_byte,
+                new_text: prefix,
+                new_cursor: (sel_end_byte as isize + delta).max(0) as usize,
+                new_anchor: Some((content_byte as isize + delta).max(0) as usize),
+            };
+        }
+    }
+
+    // Case C: wrap the selection and keep it selected inside the member.
+    let prefix = format!("::{tag}{{{GRAMMAR_DEFAULT_COLOR}}}[");
+    let selected: String = chars[sel_min..sel_max].iter().collect();
+    let byte_start = char_to_byte_offset(full_text, sel_min);
+    let byte_end = char_to_byte_offset(full_text, sel_max);
+    let new_anchor = byte_start + prefix.len();
+    FormattingResult {
+        byte_range: byte_start..byte_end,
+        new_text: format!("{prefix}{selected}]"),
+        new_cursor: new_anchor + selected.len(),
         new_anchor: Some(new_anchor),
     }
 }

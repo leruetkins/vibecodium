@@ -3995,6 +3995,32 @@ fn setup_plugin_environment<'js>(
             }
         }
 
+        // Obsidian exposes the vault as a TFolder tree, but the host snapshot is a flat
+        // list of markdown paths. Assemble the tree on demand from the path segments.
+        function __build_vault_root() {
+            const root = new TFolder("/");
+            const folders = new Map([["/", root]]);
+            for (const path of __host_get_markdown_files()) {
+                const parts = String(path).split("/");
+                let parent = root;
+                for (let i = 0; i < parts.length - 1; i++) {
+                    const folderPath = parent === root ? parts[i] : parent.path + "/" + parts[i];
+                    let folder = folders.get(folderPath);
+                    if (!folder) {
+                        folder = new TFolder(folderPath);
+                        folder.parent = parent;
+                        folders.set(folderPath, folder);
+                        parent.children.push(folder);
+                    }
+                    parent = folder;
+                }
+                const file = new TFile(path);
+                file.parent = parent;
+                parent.children.push(file);
+            }
+            return root;
+        }
+
         function normalizePath(path) {
             if (!path) return "";
             return String(path).replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "");
@@ -4602,17 +4628,19 @@ fn setup_plugin_environment<'js>(
                 console.log(`[plugin] vault.getMarkdownFiles: found ${mdFiles.length} file(s)`);
                 return mdFiles;
             },
-            // The host vault has a single root; folders are not modeled, so every
-            // file is returned regardless of type (Obsidian returns TFiles+TFolders).
-            getRoot: () => new TFolder("/"),
+            // Obsidian's root folder, with children assembled from the flat file snapshot.
+            getRoot: () => __build_vault_root(),
             getFolderByPath: (path) => {
-                // The host does not model folders; a folder path resolves to a TFolder
-                // handle when it is a real prefix of listed files, otherwise null.
                 const p = typeof path === 'object' ? path.path : path;
-                const norm = normalizePath(String(p || "")).replace(/\/+$/, "");
-                if (!norm || norm === "/") return new TFolder("/");
-                const prefix = norm + "/";
-                if (__host_get_markdown_files().some((f) => f.startsWith(prefix))) return new TFolder(norm);
+                const norm = normalizePath(String(p || ""));
+                const root = __build_vault_root();
+                if (!norm) return root;
+                const stack = [root];
+                while (stack.length) {
+                    const folder = stack.pop();
+                    if (folder.path === norm) return folder;
+                    for (const child of folder.children) if (child instanceof TFolder) stack.push(child);
+                }
                 return null;
             },
             getConfig: (_key) => {
@@ -5448,6 +5476,38 @@ fn setup_plugin_environment<'js>(
         };
         globalThis.Platform = Platform;
         globalThis.window = globalThis;
+        // QuickJS has no structuredClone, but plugins bundle calls to it for data snapshots.
+        // Handles plain data plus Date/RegExp/Map/Set/typed arrays.
+        if (typeof globalThis.structuredClone !== "function") {
+            const __structured_clone = (value, seen) => {
+                if (value === null || typeof value !== "object") return value;
+                if (seen.has(value)) return seen.get(value);
+                if (value instanceof Date) return new Date(value.getTime());
+                if (value instanceof RegExp) return new RegExp(value.source, value.flags);
+                if (value instanceof ArrayBuffer) return value.slice(0);
+                if (ArrayBuffer.isView(value)) {
+                    const buffer = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+                    return value instanceof DataView ? new DataView(buffer) : new value.constructor(buffer);
+                }
+                if (value instanceof Map) {
+                    const copy = new Map();
+                    seen.set(value, copy);
+                    for (const [key, item] of value) copy.set(__structured_clone(key, seen), __structured_clone(item, seen));
+                    return copy;
+                }
+                if (value instanceof Set) {
+                    const copy = new Set();
+                    seen.set(value, copy);
+                    for (const item of value) copy.add(__structured_clone(item, seen));
+                    return copy;
+                }
+                const copy = Array.isArray(value) ? new Array(value.length) : {};
+                seen.set(value, copy);
+                for (const key of Object.keys(value)) copy[key] = __structured_clone(value[key], seen);
+                return copy;
+            };
+            globalThis.structuredClone = (value) => __structured_clone(value, new Map());
+        }
         // Window/document-level event listeners: plugins register them expecting the real
         // DOM; the host never fires window events, so the registrations are silent no-ops
         // that keep `typeof window.addEventListener === "function"` true.

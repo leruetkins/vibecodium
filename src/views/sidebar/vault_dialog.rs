@@ -52,14 +52,16 @@ impl AppView {
             return;
         }
         self.unload_all_plugins();
+        self.save_graph_panels();
         self.state.open_workspace(path.clone());
+        // Graph tabs survive the switch: drop their cached snapshots so the
+        // next frame builds the new vault's graph instead of flashing the old.
+        self.reset_graph_views();
+        self.reset_folder_hierarchy_views(cx);
         self.load_installed_plugins_for_vault();
-        let still_valid = self
-            .state
-            .active_document()
-            .map(|d| d.path.starts_with(&path))
-            .unwrap_or(false);
-        if !still_valid {
+        // Only a blank tab is replaced with the new vault's first note; graph
+        // and plugin tabs stay exactly as the user left them.
+        if self.state.active_tab_is_empty() {
             if let Some(first) = AppState::first_file_in_tree(&self.state.file_tree) {
                 self.select_note(first, true, window, cx);
                 return;
@@ -88,6 +90,7 @@ impl AppView {
                 self.unload_all_plugins();
                 self.state.detach_fs_watcher();
                 self.state.search_worker.reset(None);
+                self.state.wiki_index.reset(None);
                 self.state.workspace_path = None;
                 self.state.workspace_name = "No Workspace".to_owned();
                 self.state.vault = None;
@@ -97,6 +100,8 @@ impl AppView {
                 self.state.session.workspace_path = None;
                 self.state.bind_sync();
                 self.state.save_session_state();
+                self.reset_graph_views();
+                self.reset_folder_hierarchy_views(cx);
                 self.open_empty_tab(window, cx);
                 self.close_vault_dialog(cx);
             }

@@ -4,9 +4,27 @@ use super::super::RowShapedLayout;
 /// 1. Any leading space at the start of the line (even a single space).
 /// 2. Any run of 2 or more consecutive spaces anywhere in the line.
 /// 3. Any trailing space at the end of the line (even a single space).
+/// 4. Any space between a word and closing punctuation (`word .`, `word ,`).
 #[allow(dead_code)]
 pub(crate) fn whitespace_dot_ranges(line: &str) -> Vec<std::ops::Range<usize>> {
     whitespace_dot_ranges_with_mode(line, false)
+}
+
+/// Punctuation that must not be separated from the word before it.
+fn is_closing_punctuation(c: char) -> bool {
+    matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '…' | ')' | ']' | '}' | '»' | '”' | '’')
+}
+
+/// Whether `c` can end a word right before closing punctuation.
+fn ends_word(c: char) -> bool {
+    c.is_alphanumeric()
+        || is_closing_punctuation(c)
+        || matches!(c, '"' | '\'' | '`' | '*' | '_' | '~')
+}
+
+#[inline]
+fn is_dot_whitespace(c: char) -> bool {
+    c == ' ' || crate::document_buffer::is_non_ascii_space(c)
 }
 
 pub(crate) fn whitespace_dot_ranges_with_mode(line: &str, show_all: bool) -> Vec<std::ops::Range<usize>> {
@@ -14,7 +32,7 @@ pub(crate) fn whitespace_dot_ranges_with_mode(line: &str, show_all: bool) -> Vec
     let mut ranges = Vec::new();
     if show_all {
         for (i, ch) in line.chars().enumerate() {
-            if ch == ' ' {
+            if is_dot_whitespace(ch) {
                 ranges.push(i..i + 1);
             }
         }
@@ -22,21 +40,34 @@ pub(crate) fn whitespace_dot_ranges_with_mode(line: &str, show_all: bool) -> Vec
     }
     let mut run_start: Option<usize> = None;
     let mut count = 0;
+    let mut has_non_ascii_space = false;
+    let mut prev_ends_word = false;
     for (i, ch) in line.chars().enumerate() {
-        if ch == ' ' {
+        if is_dot_whitespace(ch) {
             if run_start.is_none() {
                 run_start = Some(i);
             }
             count += 1;
+            if crate::document_buffer::is_non_ascii_space(ch) {
+                has_non_ascii_space = true;
+            }
         } else {
-            // Leading spaces (start == 0) and runs of >= 2 spaces anywhere show dots.
-            if count >= 2 || (run_start == Some(0) && count >= 1) {
+            // Leading spaces (start == 0), non-ASCII spaces, runs of >= 2 spaces
+            // anywhere, and a space between a word and closing punctuation show dots.
+            let before_punctuation = prev_ends_word && is_closing_punctuation(ch);
+            if count >= 2
+                || has_non_ascii_space
+                || (run_start == Some(0) && count >= 1)
+                || before_punctuation
+            {
                 if let Some(start) = run_start {
                     ranges.push(start..i);
                 }
             }
             run_start = None;
             count = 0;
+            has_non_ascii_space = false;
+            prev_ends_word = ends_word(ch);
         }
     }
     // Trailing spaces at the end of the line are visible even if count == 1.
@@ -49,8 +80,9 @@ pub(crate) fn whitespace_dot_ranges_with_mode(line: &str, show_all: bool) -> Vec
 }
 
 /// Computes quads `(x, y, width, height, corner_radius)` for faint dots
-/// centered in each space of consecutive space runs (>= 2 spaces in a row)
-/// or trailing spaces at the end of the line.
+/// centered in each space of consecutive space runs (>= 2 spaces in a row),
+/// trailing spaces at the end of the line, or spaces between a word and
+/// closing punctuation.
 ///
 /// If `preview_selection` is `Some((sel_x, sel_w))`, dots that fall inside
 /// that horizontal selection range are omitted.
@@ -114,7 +146,7 @@ pub(crate) fn whitespace_dot_quads(
                     + table_row.line_h / 2.0;
                 let columns = sub.columns.min(sub.line_chars.len().saturating_sub(1));
                 for (col, ch) in sub.text.chars().enumerate().take(columns) {
-                    if ch != ' ' {
+                    if !is_dot_whitespace(ch) {
                         continue;
                     }
                     let lc = sub.line_chars[col];
@@ -144,7 +176,7 @@ pub(crate) fn whitespace_dot_quads(
     let line_chars = &row_layout.line_chars;
 
     for (col, ch) in row_layout.text.chars().enumerate().take(columns) {
-        if ch != ' ' {
+        if !is_dot_whitespace(ch) {
             continue;
         }
         if col >= line_chars.len() {

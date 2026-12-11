@@ -4,7 +4,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, SharedString, Window,
 };
 use crate::icons;
-use crate::theme::Theme;
+use crate::theme::{Theme, MENU_ITEM_FONT_SIZE, MENU_ITEM_HEIGHT};
 use crate::views::app_view::AppView;
 use super::data::*;
 
@@ -56,6 +56,22 @@ impl AppView {
         })
     }
 
+    fn sync_expanded_bookmark_groups(&mut self, persist: bool) {
+        self.state.session.expanded_bookmark_groups = self.expanded_bookmark_groups.clone();
+        if persist {
+            self.state.queue_session_state_save(false);
+        }
+    }
+
+    fn toggle_bookmark_group_expanded(&mut self, title: &str) {
+        if self.expanded_bookmark_groups.contains(title) {
+            self.expanded_bookmark_groups.remove(title);
+        } else {
+            self.expanded_bookmark_groups.insert(title.to_string());
+        }
+        self.sync_expanded_bookmark_groups(true);
+    }
+
     /// Toggles expand / collapse for all bookmark groups.
     pub fn toggle_expand_all_bookmark_groups(&mut self, cx: &mut Context<Self>) {
         if self.is_any_bookmark_group_expanded() {
@@ -67,6 +83,7 @@ impl AppView {
                 }
             }
         }
+        self.sync_expanded_bookmark_groups(true);
         cx.notify();
     }
 
@@ -161,6 +178,12 @@ impl AppView {
                     if self.expanded_bookmark_groups.remove(&old_title) {
                         self.expanded_bookmark_groups.insert(new_name.clone());
                     }
+                    if self.selected_bookmark_item
+                        == Some(SelectedBookmarkItem::Group(old_title))
+                    {
+                        self.selected_bookmark_item =
+                            Some(SelectedBookmarkItem::Group(new_name.clone()));
+                    }
                     self.state.bookmarks.rename_group(group_idx, new_name);
                     self.save_bookmarks();
                 }
@@ -179,6 +202,41 @@ impl AppView {
                 self.save_bookmarks();
             }
             BookmarkRenameTarget::TreePath { path, is_folder } => {
+                if !is_folder {
+                    match crate::views::sidebar::file_actions::validate_file_rename(&path, &new_name) {
+                        Ok(target) if target == path => {}
+                        Ok(target) => {
+                            let backlinks = self.state.wiki_index.all_backlinks(&path);
+                            if !backlinks.is_empty() {
+                                let new_title = target
+                                    .file_stem()
+                                    .map(|s| s.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| new_name.clone());
+                                self.open_rename_links_modal(path, target, new_title, true, backlinks);
+                                if self.bookmark_rename.is_none() {
+                                    self.bookmark_rename_blur_subscription = None;
+                                }
+                                cx.notify();
+                                return;
+                            }
+                        }
+                        Err(e) => {
+                            self.bookmark_rename = Some(rename);
+                            self.bookmark_rename_blink
+                                .enable(crate::blink_manager::BlinkTarget::SidebarRename, cx);
+                            self.push_notification(
+                                crate::views::notification::NotificationType::Error,
+                                None,
+                                e,
+                                Some(6000),
+                                cx,
+                            );
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
+
                 match crate::views::sidebar::folder_actions::rename_folder(&path, &new_name) {
                     Ok(new_path) if new_path == path => {
                         // Unchanged name: the inline field simply closes.
@@ -333,15 +391,9 @@ impl AppView {
 
     /// Saves bookmarks to `.vault/bookmarks.json` (if workspace is open) and session state.
     pub fn save_bookmarks(&mut self) {
-        if let Some(ref ws) = self.state.workspace_path {
-            let vault_dir = ws.join(".vault");
-            let _ = std::fs::create_dir_all(&vault_dir);
-            let path = vault_dir.join("bookmarks.json");
-            if let Ok(json) = serde_json::to_string_pretty(&self.state.bookmarks) {
-                let _ = std::fs::write(path, json);
-            }
-        }
+        self.state.save_bookmarks_to_vault();
         self.state.session.bookmarks = self.state.bookmarks.clone();
+        self.state.session.expanded_bookmark_groups = self.expanded_bookmark_groups.clone();
         self.state.save_session_state();
     }
 
@@ -500,7 +552,7 @@ impl AppView {
         // the one the handlers drive, so the caret would never blink.
         let mut input = rename.input.clone();
         input.blink = self.bookmark_rename_blink.clone();
-        let input_div = input.render("", theme, window, pixel_scale, 12.0, "Segoe UI");
+        let input_div = input.render("", theme, window, pixel_scale, 12.0, crate::fonts::ui_font_family());
 
         div()
             .id("bookmark-inline-rename-box")
@@ -523,7 +575,7 @@ impl AppView {
                     cx.stop_propagation();
                     window.focus(&this.bookmark_rename_focus_handle);
                     if let Some(ref mut r) = this.bookmark_rename {
-                        r.input.handle_mouse_down(event, window, 12.0, "Segoe UI");
+                        r.input.handle_mouse_down(event, window, 12.0, crate::fonts::ui_font_family());
                     }
                     this.bookmark_rename_blink
                         .pause_and_show(crate::blink_manager::BlinkTarget::SidebarRename, cx);
@@ -533,7 +585,7 @@ impl AppView {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if let Some(ref mut r) = this.bookmark_rename {
                     if r.input.is_mouse_selecting {
-                        r.input.handle_mouse_move(event, window, 12.0, "Segoe UI");
+                        r.input.handle_mouse_move(event, window, 12.0, crate::fonts::ui_font_family());
                         cx.notify();
                     }
                 }
@@ -819,7 +871,8 @@ impl AppView {
     ) -> AnyElement {
         let is_menu_open = self.bookmark_context_menu.is_some();
         let abs_path = bookmark_str_to_path(self.state.workspace_path.as_deref(), path);
-        let is_selected = active_path.map(|p| p == &abs_path).unwrap_or(false);
+        let is_selected = self.selected_bookmark_item.is_none()
+            && active_path.map(|p| p == &abs_path).unwrap_or(false);
 
         let is_being_dragged = self.bookmark_drag.as_ref().map(|d| {
             d.is_dragging && d.source.group_index == group_index && d.source.item_index == item_index
@@ -1010,10 +1063,17 @@ impl AppView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let abs_path = bookmark_str_to_path(self.state.workspace_path.as_deref(), path);
+        let norm_path = BookmarksData::normalize_path(path);
         let folder_svg = icons::icon(icons::ICON_FOLDER, 14.0, theme.accent);
         let abs_path_click = abs_path.clone();
 
         let is_menu_open = self.bookmark_context_menu.is_some();
+        let is_selected = self.selected_bookmark_item.as_ref()
+            == Some(&SelectedBookmarkItem::Folder(norm_path.clone()))
+            || matches!(
+                self.bookmark_context_menu.as_ref().map(|m| &m.target),
+                Some(BookmarkContextTarget::Folder { item_index: idx, .. }) if *idx == item_index
+            );
         let is_editing = self
             .bookmark_rename
             .as_ref()
@@ -1031,8 +1091,14 @@ impl AppView {
             .px_2()
             .rounded_md()
             .cursor_pointer()
-            .when(!is_menu_open && !is_dragging_active, |s| {
+            .when(is_selected, |s| {
+                s.bg(theme.bg_selected)
+                    .text_color(theme.accent)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+            })
+            .when(!is_selected && !is_menu_open && !is_dragging_active, |s| {
                 s.hover(|h| h.bg(theme.bg_hover))
+                    .text_color(theme.text_primary)
             })
             .child(folder_svg);
 
@@ -1041,16 +1107,21 @@ impl AppView {
         } else {
             let path_owned = path.to_string();
             let title_owned = custom_title;
+            let norm_path_click = norm_path;
             row = row
                 .child(
                     div()
                         .text_xs()
                         .truncate()
-                        .text_color(theme.text_primary)
+                        .text_color(if is_selected {
+                            theme.accent
+                        } else {
+                            theme.text_primary
+                        })
                         .child(display_name.to_string()),
                 )
-                // Clicking folder reveals it in the file explorer sidebar
-                .on_click(cx.listener(move |this, _, _, cx| {
+                // Single click selects the folder; double click opens it in the file explorer.
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     if this.bookmark_context_menu.is_some() {
                         this.close_bookmark_context_menu(cx);
                         return;
@@ -1058,7 +1129,13 @@ impl AppView {
                     if this.bookmark_rename.is_some() {
                         this.commit_bookmark_rename(cx);
                     }
-                    this.reveal_folder_in_sidebar(abs_path_click.clone(), cx);
+                    this.selected_bookmark_item =
+                        Some(SelectedBookmarkItem::Folder(norm_path_click.clone()));
+                    if event.click_count() == 2 {
+                        this.reveal_folder_in_sidebar(abs_path_click.clone(), cx);
+                    } else {
+                        cx.notify();
+                    }
                 }))
                 // Right click opens folder context menu
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1114,13 +1191,41 @@ impl AppView {
             .unwrap_or(false);
         let frame_group = source_outside_group && (is_drop_target_group || is_drop_target_item);
 
-        let chevron = if is_expanded {
-            icons::icon(icons::ICON_CHEVRON_DOWN, 12.0, theme.text_muted)
+        let is_chevron_hovered = self.bookmark_chevron_hovered == Some(group_idx);
+        let chevron_color = if is_chevron_hovered {
+            theme.accent
         } else {
-            icons::icon(icons::ICON_CHEVRON_RIGHT, 12.0, theme.text_muted)
+            theme.text_muted
+        };
+        let chevron = if is_expanded {
+            icons::icon(
+                if is_chevron_hovered {
+                    icons::ICON_CHEVRON_DOWN_BOLD
+                } else {
+                    icons::ICON_CHEVRON_DOWN
+                },
+                12.0,
+                chevron_color,
+            )
+        } else {
+            icons::icon(
+                if is_chevron_hovered {
+                    icons::ICON_CHEVRON_RIGHT_BOLD
+                } else {
+                    icons::ICON_CHEVRON_RIGHT
+                },
+                12.0,
+                chevron_color,
+            )
         };
 
         let title_owned = title.to_string();
+        let is_group_selected = self.selected_bookmark_item.as_ref()
+            == Some(&SelectedBookmarkItem::Group(title_owned.clone()))
+            || matches!(
+                self.bookmark_context_menu.as_ref().map(|m| &m.target),
+                Some(BookmarkContextTarget::Group { group_index: idx, .. }) if *idx == group_idx
+            );
         let is_editing = self
             .bookmark_rename
             .as_ref()
@@ -1138,28 +1243,69 @@ impl AppView {
             .px_2()
             .rounded_md()
             .cursor_pointer()
+            .when(is_group_selected, |s| {
+                s.bg(theme.bg_selected)
+                    .text_color(theme.accent)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+            })
             // No row highlight for the group while reordering: the insertion line at
             // the end of the group is the only marker (same as the ribbon rail).
-            .when(!is_menu_open && !is_dragging_active, |s| {
+            .when(!is_group_selected && !is_menu_open && !is_dragging_active, |s| {
                 s.hover(|h| h.bg(theme.bg_hover))
+                    .text_color(theme.text_primary)
             })
             .child(
                 div()
                     .id(SharedString::from(format!("bm-group-chevron-{}", group_idx)))
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .px_0p5()
                     .cursor_pointer()
-                    .p_0p5()
-                    .child(chevron)
-                    .on_click(cx.listener({
+                    // A single click on the chevron toggles the group without selecting it;
+                    // hovering draws it bold and accent like the file explorer chevron.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_mouse_up(MouseButton::Left, cx.listener({
                         let title = title_owned.clone();
-                        move |this, _, _, cx| {
-                            if this.expanded_bookmark_groups.contains(&title) {
-                                this.expanded_bookmark_groups.remove(&title);
-                            } else {
-                                this.expanded_bookmark_groups.insert(title.clone());
+                        move |this, event: &gpui::MouseUpEvent, _, cx| {
+                            cx.stop_propagation();
+                            if this.bookmark_context_menu.is_some() {
+                                this.close_bookmark_context_menu(cx);
+                                return;
                             }
+                            if let Some(drag) = this.bookmark_drag.take() {
+                                if drag.is_dragging {
+                                    this.execute_bookmark_move(
+                                        drag.source,
+                                        BookmarkDropTarget::IntoGroup(group_idx),
+                                        cx,
+                                    );
+                                    return;
+                                }
+                            }
+                            if this.bookmark_rename.is_some() {
+                                this.commit_bookmark_rename(cx);
+                            }
+                            if event.click_count <= 1 {
+                                this.toggle_bookmark_group_expanded(&title);
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            if this.bookmark_chevron_hovered != Some(group_idx) {
+                                this.bookmark_chevron_hovered = Some(group_idx);
+                                cx.notify();
+                            }
+                        } else if this.bookmark_chevron_hovered == Some(group_idx) {
+                            this.bookmark_chevron_hovered = None;
                             cx.notify();
                         }
-                    })),
+                    }))
+                    .child(chevron),
             );
 
         if is_editing {
@@ -1169,14 +1315,23 @@ impl AppView {
                 .child(
                     div()
                         .text_xs()
-                        .font_weight(gpui::FontWeight::NORMAL)
+                        .font_weight(if is_group_selected {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
                         .truncate()
-                        .text_color(theme.text_primary)
+                        .text_color(if is_group_selected {
+                            theme.accent
+                        } else {
+                            theme.text_primary
+                        })
                         .child(title.to_string()),
                 )
+                // Single click selects the section; double click opens/collapses it.
                 .on_click(cx.listener({
                     let title = title_owned.clone();
-                    move |this, _, _, cx| {
+                    move |this, event: &gpui::ClickEvent, _, cx| {
                         if this.bookmark_context_menu.is_some() {
                             this.close_bookmark_context_menu(cx);
                             return;
@@ -1184,10 +1339,10 @@ impl AppView {
                         if this.bookmark_rename.is_some() {
                             this.commit_bookmark_rename(cx);
                         }
-                        if this.expanded_bookmark_groups.contains(&title) {
-                            this.expanded_bookmark_groups.remove(&title);
-                        } else {
-                            this.expanded_bookmark_groups.insert(title.clone());
+                        this.selected_bookmark_item =
+                            Some(SelectedBookmarkItem::Group(title.clone()));
+                        if event.click_count() == 2 {
+                            this.toggle_bookmark_group_expanded(&title);
                         }
                         cx.notify();
                     }
@@ -1355,7 +1510,7 @@ impl AppView {
                 .items_center()
                 .gap_2()
                 .px_2()
-                .py_1p5()
+                .h(px(MENU_ITEM_HEIGHT))
                 .rounded_md()
                 .cursor_pointer()
                 .hover(|h| h.bg(theme.bg_hover))
@@ -1371,7 +1526,7 @@ impl AppView {
                 .child(icons::icon(icon_svg, 13.0, icon_color))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(MENU_ITEM_FONT_SIZE))
                         .text_color(text_color)
                         .child(label),
                 )
@@ -1685,11 +1840,23 @@ impl AppView {
                                     cx.notify();
                                 }
                                 BookmarkContextTarget::Folder { path, .. } => {
+                                    let norm = BookmarksData::normalize_path(path);
+                                    if this.selected_bookmark_item.as_ref()
+                                        == Some(&SelectedBookmarkItem::Folder(norm))
+                                    {
+                                        this.selected_bookmark_item = None;
+                                    }
                                     this.state.bookmarks.remove_folder(path);
                                     this.save_bookmarks();
                                     cx.notify();
                                 }
-                                BookmarkContextTarget::Group { group_index, .. } => {
+                                BookmarkContextTarget::Group { group_index, title } => {
+                                    this.expanded_bookmark_groups.remove(title);
+                                    if this.selected_bookmark_item.as_ref()
+                                        == Some(&SelectedBookmarkItem::Group(title.clone()))
+                                    {
+                                        this.selected_bookmark_item = None;
+                                    }
                                     this.state.bookmarks.delete_group(*group_index);
                                     this.save_bookmarks();
                                     cx.notify();

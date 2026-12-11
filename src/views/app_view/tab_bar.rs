@@ -1,5 +1,67 @@
 use super::*;
 
+pub(super) mod wheel;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ActiveLeafFrameMetrics {
+    pub left_w: f32,
+    pub win_w: f32,
+    pub avail_h: f32,
+    pub div_len: f32,
+    pub x0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub body_y0: f32,
+    pub body_y1: f32,
+    pub in_titlebar: bool,
+    pub touches_left: bool,
+    pub touches_right: bool,
+    pub touches_bottom: bool,
+}
+
+impl ActiveLeafFrameMetrics {
+    /// Returns `(top, bottom)` clipped to a vertical line spanning workspace `[ny .. ny + node_h]`.
+    pub(crate) fn vertical_segment_in_span(&self, ny: f32, node_h: f32) -> Option<(f32, f32)> {
+        let seg_top = self.body_y0;
+        let seg_bot = if self.touches_bottom {
+            self.avail_h
+        } else {
+            (self.body_y1 + self.div_len).min(self.avail_h)
+        };
+        let rel_top = (seg_top - ny).clamp(0.0, node_h);
+        let rel_bot = (seg_bot - ny).clamp(0.0, node_h);
+        (rel_bot > rel_top).then_some((rel_top, rel_bot))
+    }
+
+    /// Builds a `1px` vertical accent stripe for a side divider (`width = None` fills `left_0..right_0`;
+    /// `Some(w)` pins `w` along `right_0`), snapping `top_0` / `bottom_0` when flush with workspace edges.
+    pub(crate) fn render_vertical_edge_stripe(
+        &self,
+        id: &'static str,
+        width: Option<f32>,
+        color: gpui::Rgba,
+    ) -> gpui::Stateful<Div> {
+        let mut el = div().id(id).absolute().bg(color);
+        el = match width {
+            Some(w) => el.right_0().w(px(w)),
+            None => el.left_0().right_0(),
+        };
+        if self.in_titlebar {
+            el = el.top_0();
+        } else {
+            el = el.top(px(self.body_y0));
+        }
+        if self.touches_bottom {
+            el = el.bottom_0();
+        } else {
+            let bot = (self.body_y1 + self.div_len).min(self.avail_h);
+            let top = if self.in_titlebar { 0.0 } else { self.body_y0 };
+            el = el.h(px((bot - top).max(0.0)));
+        }
+        el
+    }
+}
+
 impl AppView {
     pub(super) fn render_leaf_tab_bar_strip(
         &self,
@@ -34,15 +96,29 @@ impl AppView {
         let tab_widths = tab_layout.widths;
         let is_tabs_overflowing = tab_layout.is_overflowing;
         let effective_tab_gap = tab_layout.tab_gap;
+        let active_tab_shrinking = is_tabs_overflowing
+            && num_tabs > 1
+            && active_tab_index < num_tabs
+            && tab_widths.get(active_tab_index).copied().unwrap_or(160.0) < 160.0;
 
         let cap_top = 4.0;
         let sep_top = 13.0;
-        let tab_body_h = 34.0;
+        let border_h = crate::snap::frame_border_px(scale);
 
         let is_leaf_focused = self.state.workspace.active_leaf == leaf_id;
-        let hovered_tab = self
-            .hovered_tab
-            .and_then(|(l, i)| if l == leaf_id && i < num_tabs { Some(i) } else { None });
+        let is_multi_pane = self.state.leaves.len() > 1;
+        let active_pane_border_color = if is_leaf_focused && is_multi_pane {
+            theme.accent
+        } else {
+            theme.border
+        };
+        let is_tab_dragging = self.tab_drag.as_ref().is_some_and(|d| d.is_dragging);
+        let hovered_tab = if is_tab_dragging {
+            None
+        } else {
+            self.hovered_tab
+                .and_then(|(l, i)| if l == leaf_id && i < num_tabs { Some(i) } else { None })
+        };
 
         let mut tabs_strip = div()
             .id(gpui::ElementId::Name(format!("tabs-strip-inner-{}", leaf_id.0).into()))
@@ -53,8 +129,10 @@ impl AppView {
             .h_full()
             .pl(px(8.0))
             .min_w_0()
+            .when(is_tabs_overflowing, |d| d.flex_1())
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if !hovered {
+                    this.tab_wheel_remainder.set(0.0);
                     if let Some((l, _)) = this.hovered_tab {
                         if l == leaf_id {
                             this.hovered_tab = None;
@@ -66,7 +144,8 @@ impl AppView {
 
         let snap = |v: f32| if scale > 0.0 { (v * scale).round() / scale } else { v };
         let div_w = snap(1.0);
-        let leading_sep_right = snap(-(effective_tab_gap / 2.0).floor());
+        let leading_extra_mr = (6.0 - effective_tab_gap).max(0.0);
+        let leading_sep_right = snap(-3.0);
         let sep_right = snap(-(effective_tab_gap / 2.0).floor());
 
         let first_tab_active = active_tab_index == 0;
@@ -88,6 +167,7 @@ impl AppView {
                 .justify_center()
                 .h_full()
                 .w(px(32.0))
+                .mr(px(leading_extra_mr))
                 .flex_shrink_0()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -146,6 +226,7 @@ impl AppView {
                 .justify_center()
                 .h_full()
                 .w(px(32.0))
+                .mr(px(leading_extra_mr))
                 .flex_shrink_0()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -205,26 +286,51 @@ impl AppView {
                         && hovered_tab != Some(tab_idx + 1)
                 };
 
-                let (title, is_dirty, tab_path) = match &tab.content {
+                let (title, is_dirty, tab_path, tab_icon) = match &tab.content {
                     crate::workspace::TabContent::Document { id } => {
                         if let Some(doc) = self.state.documents.get(id) {
-                            (doc.title.clone(), doc.is_dirty, Some(doc.path.clone()))
+                            let display_title = self
+                                .pending_rename_display_title(&doc.path)
+                                .unwrap_or_else(|| doc.title.clone());
+                            (display_title, doc.is_dirty, Some(doc.path.clone()), icons::ICON_FILE_TEXT)
                         } else if let Some(meta) = self.state.doc_meta.get(id) {
-                            (meta.title.clone(), meta.is_dirty, Some(meta.path.clone()))
+                            let display_title = self
+                                .pending_rename_display_title(&meta.path)
+                                .unwrap_or_else(|| meta.title.clone());
+                            (display_title, meta.is_dirty, Some(meta.path.clone()), icons::ICON_FILE_TEXT)
                         } else {
-                            (self.t("common.untitled"), false, None)
+                            (self.t("common.untitled"), false, None, icons::ICON_FILE_TEXT)
                         }
                     }
                     crate::workspace::TabContent::Empty => {
-                        (self.t("tabs.newTab"), false, Some(std::path::PathBuf::from("newtab")))
+                        (self.t("tabs.newTab"), false, Some(std::path::PathBuf::from("newtab")), icons::ICON_FILE_TEXT)
                     }
                     crate::workspace::TabContent::Plugin { view_id } => {
-                        (view_id.clone(), false, Some(std::path::PathBuf::from(format!("plugin:{}", view_id))))
+                        (view_id.clone(), false, Some(std::path::PathBuf::from(format!("plugin:{}", view_id))), icons::ICON_PLUG)
+                    }
+                    crate::workspace::TabContent::Graph => {
+                        (self.t("graph.tab_title"), false, None, icons::ICON_GRAPH)
+                    }
+                    crate::workspace::TabContent::FolderHierarchy => {
+                        let lang = &self.config.ui.language;
+                        let title = match self.folder_hierarchy_tab.as_ref().map(|s| s.mode) {
+                            Some(crate::plugins::folder_hierarchy::BuilderMode::Remove) => {
+                                crate::i18n::t("folder_hierarchy.modal.title_remove", lang)
+                            }
+                            _ => crate::i18n::t("folder_hierarchy.modal.title_build", lang),
+                        };
+                        (title, false, None, icons::ICON_FOLDER_INPUT)
                     }
                 };
 
                 let tab_w = tab_widths.get(tab_idx).copied().unwrap_or(160.0);
                 let tab_path_context = tab_path.clone();
+                let drag_title = title.clone();
+                let is_dragged_tab = is_tab_dragging
+                    && self
+                        .tab_drag
+                        .as_ref()
+                        .is_some_and(|d| d.source_leaf == leaf_id && d.source_tab_id == tab.id);
 
                 let is_focused_tab = is_active && is_leaf_focused;
 
@@ -235,9 +341,39 @@ impl AppView {
                     .flex_row()
                     .items_center()
                     .h_full()
-                    .w(px(tab_w))
-                    .flex_shrink_0()
+                    .when(!is_tabs_overflowing, |d| {
+                        d.w(px(tab_w)).flex_shrink_0()
+                    })
+                    .when(is_tabs_overflowing && is_active && !active_tab_shrinking && num_tabs > 1, |d| {
+                        d.w(px(160.0)).flex_shrink_0()
+                    })
+                    .when(
+                        is_tabs_overflowing
+                            && ((is_active && (active_tab_shrinking || num_tabs <= 1))
+                                || (!is_active && !active_tab_shrinking)),
+                        |d| d.flex_1().min_w_0(),
+                    )
+                    .when(is_tabs_overflowing && !is_active && active_tab_shrinking, |d| {
+                        d.w(px(0.0)).flex_shrink_0().overflow_hidden()
+                    })
+                    .when(is_dragged_tab, |d| d.opacity(0.45))
+                    .child(
+                        gpui::canvas(
+                            {
+                                let layout = self.tab_drop_layout.clone();
+                                move |bounds, _, _| {
+                                    layout.borrow_mut().record_tab_bounds(leaf_id, tab_idx, bounds);
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if this.tab_drag.as_ref().is_some_and(|d| d.is_dragging) {
+                            return;
+                        }
                         if *hovered && this.hovered_tab != Some((leaf_id, tab_idx)) {
                             this.hovered_tab = Some((leaf_id, tab_idx));
                             cx.notify();
@@ -261,19 +397,23 @@ impl AppView {
                 let ext_l = (effective_tab_gap - ext_r).max(0.0);
 
                 tab_item = tab_item.when(!is_active, |tab| {
-                    let tab = tab
-                        .bg(theme.bg_sidebar)
-                        .rounded_t_lg()
-                        .border_b_1()
-                        .border_color(theme.border);
+                    // No own bg/bottom border: the strip's bottom border (titlebar-editor-
+                    // bottom-border / leaf-panel-bottom-border) must show through uniformly.
+                    // The tab's element border re-paints the same line with a different
+                    // subpixel snap (border width stays fractional while the border div's
+                    // layout height rounds to whole device pixels), darkening the line's
+                    // top device row under every inactive tab.
+                    let tab = tab.rounded_t_lg();
                     if hovered_tab == Some(tab_idx) {
                         tab.child(
                             div()
                                 .absolute()
-                                .bottom_0()
+                                // Keep the hover fill strictly above the snapped bottom border
+                                // so it never dims or clips the upper pixel row at fractional DPI.
+                                .top(px(cap_top))
+                                .bottom(px(border_h))
                                 .left_0()
                                 .right_0()
-                                .h(px(tab_body_h))
                                 .rounded_t_lg()
                                 .bg(theme.bg_hover),
                         )
@@ -282,7 +422,7 @@ impl AppView {
                     }
                 });
 
-                if show_divider {
+                if show_divider && tab_w >= 2.0 {
                     tab_item = tab_item.child(
                         div()
                             .id(gpui::ElementId::Name(format!("leaf-tab-separator-{}-{}", leaf_id.0, tab_idx).into()))
@@ -306,11 +446,24 @@ impl AppView {
                             .w(px(ext_l))
                             .cursor_pointer()
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if this.tab_drag.as_ref().is_some_and(|d| d.is_dragging) {
+                                    return;
+                                }
                                 if *hovered && this.hovered_tab != Some((leaf_id, tab_idx)) {
                                     this.hovered_tab = Some((leaf_id, tab_idx));
                                     cx.notify();
                                 }
                             }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(Self::arm_tab_drag_listener(
+                                    leaf_id,
+                                    tab.id,
+                                    tab_idx,
+                                    drag_title.clone(),
+                                    tab_icon,
+                                )),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.select_leaf_tab(leaf_id, tab_idx, window, cx);
                             })),
@@ -325,93 +478,49 @@ impl AppView {
                             .w(px(ext_r))
                             .cursor_pointer()
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if this.tab_drag.as_ref().is_some_and(|d| d.is_dragging) {
+                                    return;
+                                }
                                 if *hovered && this.hovered_tab != Some((leaf_id, tab_idx)) {
                                     this.hovered_tab = Some((leaf_id, tab_idx));
                                     cx.notify();
                                 }
                             }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(Self::arm_tab_drag_listener(
+                                    leaf_id,
+                                    tab.id,
+                                    tab_idx,
+                                    drag_title.clone(),
+                                    tab_icon,
+                                )),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.select_leaf_tab(leaf_id, tab_idx, window, cx);
                             })),
                     );
 
                 if is_active {
-                    // 1. Solid center body fill connecting to active editor
+                    let active_tab_bg = theme.bg_editor;
+                    let strip_bg = theme.bg_sidebar;
                     tab_item = tab_item.child(
-                        div()
-                            .id("tab-body-fill")
-                            .absolute()
-                            .top(px(cap_top))
-                            .bottom_0()
-                            .left(px(8.0))
-                            .right(px(8.0))
-                            .bg(theme.bg_editor),
-                    );
-                    // 2. Solid fill mask at the baseline connecting active tab into the editor
-                    tab_item = tab_item.child(
-                        div()
-                            .id("tab-baseline-mask")
-                            .absolute()
-                            .bottom(px(-1.0))
-                            .left(px(-8.0))
-                            .right(px(-8.0))
-                            .h(px(2.0))
-                            .bg(theme.bg_editor),
-                    );
-                    // 3. Top border stroke
-                    tab_item = tab_item.child(
-                        div()
-                            .id("tab-top-stroke")
-                            .absolute()
-                            .top(px(cap_top))
-                            .left(px(8.0))
-                            .right(px(8.0))
-                            .h(px(1.0))
-                            .bg(theme.border),
-                    );
-                    // 4. Left cap
-                    tab_item = tab_item.child(
-                        div()
-                            .id("tab-cap-left")
-                            .absolute()
-                            .top(px(cap_top))
-                            .left(px(-8.0))
-                            .w(px(20.0))
-                            .h(px(36.0))
-                            .child(
-                                icons::svg_sized(icons::ICON_TAB_ACTIVE_LEFT_FILL, 20.0, 36.0, theme.bg_editor)
-                                    .absolute()
-                                    .top_0()
-                                    .left_0(),
-                            )
-                            .child(
-                                icons::svg_sized(icons::ICON_TAB_ACTIVE_LEFT_STROKE, 20.0, 36.0, theme.border)
-                                    .absolute()
-                                    .top_0()
-                                    .left_0(),
-                            ),
-                    );
-                    // 5. Right cap
-                    tab_item = tab_item.child(
-                        div()
-                            .id("tab-cap-right")
-                            .absolute()
-                            .top(px(cap_top))
-                            .right(px(-8.0))
-                            .w(px(20.0))
-                            .h(px(36.0))
-                            .child(
-                                icons::svg_sized(icons::ICON_TAB_ACTIVE_RIGHT_FILL, 20.0, 36.0, theme.bg_editor)
-                                    .absolute()
-                                    .top_0()
-                                    .left_0(),
-                            )
-                            .child(
-                                icons::svg_sized(icons::ICON_TAB_ACTIVE_RIGHT_STROKE, 20.0, 36.0, theme.border)
-                                    .absolute()
-                                    .top_0()
-                                    .left_0(),
-                            ),
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |bounds, (), window, _| {
+                                paint_active_tab_chrome(
+                                    bounds,
+                                    cap_top,
+                                    border_h,
+                                    active_tab_bg,
+                                    strip_bg,
+                                    active_pane_border_color,
+                                    window,
+                                );
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
                     );
                 }
 
@@ -428,14 +537,14 @@ impl AppView {
                                 .items_center()
                                 .gap(if tab_w < 48.0 { px(2.0) } else { px(6.0) })
                                 .h_full()
-                                .pl(if tab_w < 40.0 { px(2.0) } else { px(10.0) })
+                                .pl(if !is_active && tab_w < 40.0 { px(2.0) } else { px(10.0) })
                                 .pr(if tab_w < 40.0 { px(2.0) } else { px(4.0) })
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_hidden()
                                 .cursor_pointer()
                                 .child(icons::icon(
-                                    icons::ICON_FILE_TEXT,
+                                    tab_icon,
                                     12.0,
                                     if is_focused_tab {
                                         theme.accent
@@ -475,6 +584,16 @@ impl AppView {
                                             .child("●"),
                                     )
                                 })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(Self::arm_tab_drag_listener(
+                                        leaf_id,
+                                        tab.id,
+                                        tab_idx,
+                                        drag_title,
+                                        tab_icon,
+                                    )),
+                                )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.select_leaf_tab(leaf_id, tab_idx, window, cx);
                                 }))
@@ -589,6 +708,8 @@ impl AppView {
                 )
         };
 
+        let tabs_strip = wheel::attach(tabs_strip, leaf_id, cx);
+
         if in_titlebar {
             div()
                 .id(gpui::ElementId::Name(format!("leaf-tab-strip-titlebar-{}", leaf_id.0).into()))
@@ -602,6 +723,7 @@ impl AppView {
                 .overflow_hidden()
                 .when(is_tabs_overflowing, |d| d.w(px(available_strip_w)))
                 .h_full()
+                .child(self.record_strip_bounds_canvas(leaf_id))
                 .child(tabs_strip)
                 .child(trailing_button)
         } else {
@@ -622,8 +744,8 @@ impl AppView {
                         .bottom_0()
                         .left_0()
                         .right_0()
-                        .h(px(1.0))
-                        .bg(theme.border),
+                        .h(px(border_h))
+                        .bg(active_pane_border_color),
                 )
                 .child(
                     div()
@@ -638,16 +760,21 @@ impl AppView {
                         .overflow_hidden()
                         .when(is_tabs_overflowing, |d| d.w(px(available_strip_w)))
                         .h_full()
+                        .child(self.record_strip_bounds_canvas(leaf_id))
                         .child(tabs_strip)
                         .child(trailing_button),
                 )
-                .child(
+                .child(Self::attach_leaf_activate_mouse_down(
                     div()
                         .id(gpui::ElementId::Name(format!("leaf-panel-spacer-{}", leaf_id.0).into()))
+                        .relative()
                         .flex_1()
                         .min_w_0()
-                        .h_full(),
-                )
+                        .h_full()
+                        .child(self.record_strip_bounds_canvas(leaf_id)),
+                    leaf_id,
+                    cx,
+                ))
                 .child(
                     div()
                         .id(gpui::ElementId::Name(format!("leaf-panel-tabs-btn-wrap-{}", leaf_id.0).into()))
@@ -661,6 +788,23 @@ impl AppView {
         }
     }
 
+    /// Activates `leaf_id` on left press without preventing default or stopping propagation,
+    /// so native titlebar drag/double-click on `WindowControlArea::Drag` regions keeps working.
+    fn attach_leaf_activate_mouse_down(
+        el: gpui::Stateful<Div>,
+        leaf_id: crate::workspace::LeafId,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        el.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                if this.state.workspace.active_leaf != leaf_id {
+                    this.switch_to_leaf(leaf_id, window, cx);
+                }
+            }),
+        )
+    }
+
     pub(super) fn render_titlebar_editor_header(
         &self,
         is_maximized: bool,
@@ -668,6 +812,9 @@ impl AppView {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let scale = window.scale_factor();
+        let div_len = crate::snap::frame_border_px(scale);
+
         let mut header = div()
             .id("titlebar-editor-header-col")
             .relative()
@@ -687,34 +834,40 @@ impl AppView {
                     .bottom_0()
                     .left_0()
                     .right_0()
-                    .h(px(1.0))
+                    .h(px(div_len))
                     .bg(theme.border),
             );
 
         let top_cols = self.state.workspace.top_columns();
         let num_cols = top_cols.len();
 
-        let viewport_w: f32 = window.viewport_size().width.into();
-        let sidebar_area_w = if self.sidebar_collapsed {
-            44.0
-        } else {
-            self.sidebar_width + 1.0
-        };
-        let right_sidebar_area_w = if self.right_sidebar_collapsed {
-            0.0
-        } else {
-            self.right_sidebar_width + 1.0
-        };
-        let header_w = (viewport_w - sidebar_area_w - right_sidebar_area_w).max(100.0);
-        let right_controls_w = if self.right_sidebar_collapsed { 178.0 } else { 40.0 };
+        let win_w: f32 = window.viewport_size().width.into();
+        let win_h: f32 = window.viewport_size().height.into();
+        let (left_sb, right_sb) = self.effective_sidebar_widths(win_w);
+        let sidebar_area_w = if self.sidebar_collapsed { 44.0 } else { left_sb + div_len };
+        let right_sidebar_area_w = if self.right_sidebar_collapsed { 0.0 } else { right_sb + div_len };
+        let header_w = (win_w - sidebar_area_w - right_sidebar_area_w).max(100.0);
+        let avail_h = (win_h - 66.0).max(100.0);
+        let bell_w = if self.state.notifications.history_is_empty() { 0.0 } else { 32.0 };
+        let right_controls_w = (if self.right_sidebar_collapsed { 178.0 } else { 40.0 }) + bell_w;
 
-        for (col_idx, col) in top_cols.into_iter().enumerate() {
+        for (col_idx, col) in top_cols.iter().enumerate() {
             let is_last = col_idx + 1 == num_cols;
-            let col_w = (header_w * col.ratio).max(60.0);
-            let available_strip_w = if is_last {
+            let col_w = self
+                .state
+                .workspace
+                .leaf_pixel_bounds(col.leaf_id, header_w, avail_h, scale)
+                .map(|(x0, _, x1, _)| (x1 - x0).max(0.0))
+                .unwrap_or_else(|| (header_w * col.ratio).max(60.0));
+            let raw_strip_w = if is_last {
                 (col_w - right_controls_w - 40.0).max(40.0)
             } else {
                 (col_w - 40.0).max(40.0)
+            };
+            let available_strip_w = if scale > 0.0 {
+                ((raw_strip_w * scale).floor() / scale).max(40.0)
+            } else {
+                raw_strip_w
             };
 
             let mut col_div = div()
@@ -730,7 +883,20 @@ impl AppView {
             if is_last {
                 col_div = col_div.flex_1().min_w_0();
             } else {
-                col_div = col_div.w(gpui::relative(col.ratio)).flex_shrink_0();
+                col_div = col_div.w(px(col_w)).flex_shrink_0();
+            }
+
+            if self.state.leaves.len() > 1 && self.state.workspace.active_leaf == col.leaf_id {
+                col_div = col_div.child(
+                    div()
+                        .id(gpui::ElementId::from(("titlebar-col-bottom-border", col_idx)))
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(div_len))
+                        .bg(theme.accent),
+                );
             }
 
             // Tab bar strip for this top column leaf
@@ -739,14 +905,23 @@ impl AppView {
             );
 
             // Drag area filling empty space in this top column
-            col_div = col_div.child(
+            let drag_leaf_id = col.leaf_id;
+            col_div = col_div.child(Self::attach_leaf_activate_mouse_down(
                 div()
                     .id(gpui::ElementId::from(("titlebar-col-drag", col_idx)))
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            );
+                    .window_control_area(WindowControlArea::Drag)
+                    // `occlude()` keeps the tracked root out of the hit test here;
+                    // otherwise its `prevent_default` on mouse-down cancels the
+                    // native window move.
+                    .occlude()
+                    .child(self.record_strip_bounds_canvas(drag_leaf_id)),
+                drag_leaf_id,
+                cx,
+            ));
 
             // Open tabs dropdown button for this leaf on the right side of the window, closer to divider
             col_div = col_div.child(
@@ -759,6 +934,23 @@ impl AppView {
                     .px_1()
                     .child(self.render_leaf_tabs_dropdown_button(col.leaf_id, theme, cx)),
             );
+
+            // Notification bell sits at the editor header's right edge, next to
+            // the tabs dropdown and before the window controls. It appears only
+            // once the history has something to show.
+            if is_last {
+                if let Some(bell) = self.render_notification_bell(theme, cx) {
+                    col_div = col_div.child(
+                        div()
+                            .id("titlebar-notification-bell-wrap")
+                            .flex()
+                            .items_center()
+                            .h_full()
+                            .flex_shrink_0()
+                            .child(bell),
+                    );
+                }
+            }
 
             // On the rightmost column: anchor the window controls
             if is_last {
@@ -809,15 +1001,31 @@ impl AppView {
 
                 let is_resizing_or_hovered = is_active || is_hovered;
                 let divider_color = if is_resizing_or_hovered { theme.accent } else { theme.border };
+                let touches_active_top_col = self.state.leaves.len() > 1
+                    && (col.leaf_id == self.state.workspace.active_leaf
+                        || top_cols
+                            .get(col_idx + 1)
+                            .is_some_and(|next| next.leaf_id == self.state.workspace.active_leaf));
 
                 header = header.child(
                     div()
                         .id(gpui::ElementId::from(("titlebar-split-divider", col_idx)))
                         .relative()
-                        .w(px(1.0))
+                        .w(px(div_len))
                         .h_full()
                         .flex_shrink_0()
                         .bg(divider_color)
+                        .when(touches_active_top_col, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(div_len))
+                                    .bg(theme.accent),
+                            )
+                        })
                         .child(
                             div()
                                 .id(gpui::ElementId::from(("titlebar-split-divider-hitbox", col_idx)))
@@ -830,7 +1038,7 @@ impl AppView {
                                 .on_hover(cx.listener({
                                     let div_path = div_path.clone();
                                     move |this, hovered: &bool, _, cx| {
-                                        this.hovered_split_divider = if *hovered && !this.is_dragging_scrollbar {
+                                        this.hovered_split_divider = if *hovered && !this.is_dragging_scrollbar && !this.is_dragging_h_scrollbar {
                                             Some((crate::workspace::SplitDirection::Row, div_path.clone(), div_idx))
                                         } else {
                                             None
@@ -842,16 +1050,17 @@ impl AppView {
                                     cx.stop_propagation();
                                     this.is_mouse_selecting = false;
                                     this.is_dragging_scrollbar = false;
+                                    this.is_dragging_h_scrollbar = false;
                                     this.is_hovering_editor_scrollbar = false;
                                     this.is_hovering_editor_thumb = false;
                                     let top_y = this.current_scroll_top_f64();
                                     if let Some((view, doc)) = this.state.active_view_and_doc_mut() {
                                         view.viewport.offset = view.line_at_doc_y(doc.line_index.lines(), top_y);
                                     }
-                                    let editor_left_w = if this.sidebar_collapsed { 44.0 } else { this.sidebar_width + 1.0 };
-                                    let editor_right_w = if this.right_sidebar_collapsed { 0.0 } else { this.right_sidebar_width + 1.0 };
                                     let win_w: f32 = window.bounds().size.width.into();
-                                    let span = (win_w - editor_left_w - editor_right_w).max(100.0);
+                                    let (editor_left_w, editor_right_w) = this.effective_editor_side_widths(win_w);
+                                    let workspace_w = (win_w - editor_left_w - editor_right_w).max(100.0);
+                                    let span = (workspace_w * this.state.workspace.horizontal_span_of_node(&div_path)).max(100.0);
                                     this.split_drag_state = Some(crate::workspace::SplitDragState {
                                         path: div_path.clone(),
                                         direction: crate::workspace::SplitDirection::Row,
@@ -860,6 +1069,7 @@ impl AppView {
                                         span,
                                         initial_ratio: init_ratio,
                                     });
+                                    window.set_custom_drag_cursor_style(Some(gpui::CursorStyle::ResizeColumn), cx);
                                     cx.notify();
                                 })),
                         ),
@@ -870,12 +1080,86 @@ impl AppView {
         header
     }
 
+    pub(crate) fn active_leaf_frame_metrics(&self, window: &Window) -> Option<ActiveLeafFrameMetrics> {
+        if self.state.leaves.len() <= 1 {
+            return None;
+        }
+        let active_leaf = self.state.workspace.active_leaf;
+        let win_w: f32 = window.bounds().size.width.into();
+        let win_h: f32 = window.bounds().size.height.into();
+        let scale = window.scale_factor();
+        let (left_w, right_w) = self.effective_editor_side_widths(win_w);
+        let avail_w = (win_w - left_w - right_w).max(100.0);
+        let avail_h = (win_h - 66.0).max(100.0);
+        let div_len = crate::snap::frame_border_px(scale);
+        let strip_h = crate::workspace::snap_split_px(38.0, scale);
+
+        let (x0, y0, x1, y1) = self
+            .state
+            .workspace
+            .leaf_pixel_bounds(active_leaf, avail_w, avail_h, scale)?;
+        let (h_start, h_width) = self.state.workspace.horizontal_span_of_leaf(active_leaf);
+        let (v_start, v_height) = self.state.workspace.vertical_span_of_leaf(active_leaf);
+        let in_titlebar = self.state.workspace.is_leaf_in_titlebar(active_leaf);
+
+        let body_y0 = if in_titlebar {
+            0.0
+        } else {
+            (y0 + strip_h - div_len).max(0.0)
+        };
+
+        Some(ActiveLeafFrameMetrics {
+            left_w,
+            win_w,
+            avail_h,
+            div_len,
+            x0,
+            x1,
+            y1,
+            body_y0,
+            body_y1: y1,
+            in_titlebar,
+            touches_left: h_start <= 1e-4,
+            touches_right: (h_start + h_width) >= 1.0 - 1e-4,
+            touches_bottom: (v_start + v_height) >= 1.0 - 1e-4,
+        })
+    }
+
     pub(super) fn render_workspace_node(
         &self,
         node: &crate::workspace::WorkspaceNode,
         tree_path: &[usize],
         avail_w: f32,
         avail_h: f32,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let active_frame = self.active_leaf_frame_metrics(window);
+        self.render_workspace_node_at(
+            node,
+            tree_path,
+            0.0,
+            0.0,
+            avail_w,
+            avail_h,
+            active_frame.as_ref(),
+            theme,
+            window,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_workspace_node_at(
+        &self,
+        node: &crate::workspace::WorkspaceNode,
+        tree_path: &[usize],
+        nx: f32,
+        ny: f32,
+        avail_w: f32,
+        avail_h: f32,
+        active_frame: Option<&ActiveLeafFrameMetrics>,
         theme: &Theme,
         window: &mut Window,
         cx: &Context<Self>,
@@ -898,19 +1182,15 @@ impl AppView {
                     container = container.flex_col();
                 }
 
-                // Snap pane boundaries and the divider to whole physical pixels so the
-                // pane's tab strip bottom (and every border on it) lands on an exact
-                // device-pixel row at any split ratio / fractional DPI.
                 let scale = window.scale_factor();
-                let snap = |v: f32| if scale > 0.0 { (v * scale).round() / scale } else { v };
-                let div_len = snap(1.0);
                 let main_avail = if is_row { avail_w } else { avail_h };
                 let cross_avail = if is_row { avail_h } else { avail_w };
-                let mut acc: f32 = 0.0;
+                let (div_len, panes) =
+                    crate::workspace::split_pane_metrics(ratios, children.len(), main_avail, scale);
 
                 for (idx, child) in children.iter().enumerate() {
+                    let (offset, main_size) = panes[idx];
                     if idx > 0 {
-                        acc = snap(acc + div_len);
                         let div_idx = idx - 1;
                         let div_path = tree_path.to_vec();
                         let dir = *direction;
@@ -933,10 +1213,29 @@ impl AppView {
                             .flex_shrink_0()
                             .bg(divider_color);
 
+                        let prev_end = panes[idx - 1].0 + panes[idx - 1].1;
                         if is_row {
+                            divider_el = divider_el.w(px(div_len)).h_full();
+                            if !is_resizing_or_hovered {
+                                if let Some(m) = active_frame {
+                                    let div_x0 = nx + prev_end;
+                                    let div_x1 = nx + offset;
+                                    if (m.x1 - div_x0).abs() <= 1.5 || (m.x0 - div_x1).abs() <= 1.5 {
+                                        if let Some((seg_top, seg_bot)) = m.vertical_segment_in_span(ny, avail_h) {
+                                            divider_el = divider_el.child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(seg_top))
+                                                    .h(px(seg_bot - seg_top))
+                                                    .left_0()
+                                                    .right_0()
+                                                    .bg(theme.accent),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
                             divider_el = divider_el
-                                .w(px(div_len))
-                                .h_full()
                                 .child(
                                     div()
                                         .id(gpui::ElementId::from(("split-divider-hitbox-r", div_idx)))
@@ -949,7 +1248,7 @@ impl AppView {
                                         .on_hover(cx.listener({
                                             let div_path = div_path.clone();
                                             move |this, hovered: &bool, _, cx| {
-                                                this.hovered_split_divider = if *hovered && !this.is_dragging_scrollbar {
+                                                this.hovered_split_divider = if *hovered && !this.is_dragging_scrollbar && !this.is_dragging_h_scrollbar {
                                                     Some((dir, div_path.clone(), div_idx))
                                                 } else {
                                                     None
@@ -961,16 +1260,14 @@ impl AppView {
                                             cx.stop_propagation();
                                             this.is_mouse_selecting = false;
                                             this.is_dragging_scrollbar = false;
+                                            this.is_dragging_h_scrollbar = false;
                                             this.is_hovering_editor_scrollbar = false;
                                             this.is_hovering_editor_thumb = false;
                                             let top_y = this.current_scroll_top_f64();
                                             if let Some((view, doc)) = this.state.active_view_and_doc_mut() {
                                                 view.viewport.offset = view.line_at_doc_y(doc.line_index.lines(), top_y);
                                             }
-                                            let editor_left_w = if this.sidebar_collapsed { 44.0 } else { this.sidebar_width + 1.0 };
-                                            let editor_right_w = if this.right_sidebar_collapsed { 0.0 } else { this.right_sidebar_width + 1.0 };
-                                            let win_w: f32 = window.bounds().size.width.into();
-                                            let span = (win_w - editor_left_w - editor_right_w).max(100.0);
+                                            let span = avail_w.max(100.0);
                                             this.split_drag_state = Some(crate::workspace::SplitDragState {
                                                 path: div_path.clone(),
                                                 direction: dir,
@@ -979,13 +1276,39 @@ impl AppView {
                                                 span,
                                                 initial_ratio: init_ratio,
                                             });
+                                            window.set_custom_drag_cursor_style(Some(gpui::CursorStyle::ResizeColumn), cx);
                                             cx.notify();
                                         }))
                                 );
                         } else {
+                            divider_el = divider_el.h(px(div_len)).w_full();
+                            if !is_resizing_or_hovered {
+                                if let Some(m) = active_frame {
+                                    let div_y0 = ny + prev_end;
+                                    if (m.y1 - div_y0).abs() <= 1.5 {
+                                        let mut seg_left = (m.x0 - nx).clamp(0.0, avail_w);
+                                        let mut seg_right = (m.x1 - nx).clamp(0.0, avail_w);
+                                        if seg_left > 0.5 {
+                                            seg_left = (seg_left - div_len).max(0.0);
+                                        }
+                                        if seg_right + 0.5 < avail_w {
+                                            seg_right = (seg_right + div_len).min(avail_w);
+                                        }
+                                        if seg_right > seg_left {
+                                            divider_el = divider_el.child(
+                                                div()
+                                                    .absolute()
+                                                    .top_0()
+                                                    .bottom_0()
+                                                    .left(px(seg_left))
+                                                    .w(px(seg_right - seg_left))
+                                                    .bg(theme.accent),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
                             divider_el = divider_el
-                                .h(px(div_len))
-                                .w_full()
                                 .child(
                                     div()
                                         .id(gpui::ElementId::from(("split-divider-hitbox-c", div_idx)))
@@ -998,7 +1321,7 @@ impl AppView {
                                         .on_hover(cx.listener({
                                             let div_path = div_path.clone();
                                             move |this, hovered: &bool, _, cx| {
-                                                this.hovered_split_divider = if *hovered && !this.is_dragging_scrollbar {
+                                                this.hovered_split_divider = if *hovered && !this.is_dragging_scrollbar && !this.is_dragging_h_scrollbar {
                                                     Some((dir, div_path.clone(), div_idx))
                                                 } else {
                                                     None
@@ -1010,6 +1333,7 @@ impl AppView {
                                             cx.stop_propagation();
                                             this.is_mouse_selecting = false;
                                             this.is_dragging_scrollbar = false;
+                                            this.is_dragging_h_scrollbar = false;
                                             this.is_hovering_editor_scrollbar = false;
                                             this.is_hovering_editor_thumb = false;
                                             let top_y = this.current_scroll_top_f64();
@@ -1026,6 +1350,7 @@ impl AppView {
                                                 span,
                                                 initial_ratio: init_ratio,
                                             });
+                                            window.set_custom_drag_cursor_style(Some(gpui::CursorStyle::ResizeRow), cx);
                                             cx.notify();
                                         }))
                                 );
@@ -1033,25 +1358,28 @@ impl AppView {
                         container = container.child(divider_el);
                     }
 
-                    let ratio = ratios.get(idx).copied().unwrap_or(1.0 / children.len().max(1) as f32);
                     let is_last = idx + 1 == children.len();
-                    // Non-last panes get an exact device-snapped extent; the last pane
-                    // fills the rest, so its (already snapped) top stays pixel-aligned.
-                    let main_size = if is_last {
-                        (snap(main_avail) - acc).max(0.0)
+                    let (cell_x, cell_y, cell_w, cell_h) = if is_row {
+                        (nx + offset, ny, main_size, cross_avail)
                     } else {
-                        (snap(acc + ratio * main_avail) - acc).max(0.0)
-                    };
-                    let (cell_w, cell_h) = if is_row {
-                        (main_size, cross_avail)
-                    } else {
-                        (cross_avail, main_size)
+                        (nx, ny + offset, cross_avail, main_size)
                     };
 
                     let mut child_path = tree_path.to_vec();
                     child_path.push(idx);
 
-                    let child_rendered = self.render_workspace_node(child, &child_path, cell_w, cell_h, theme, window, cx);
+                    let child_rendered = self.render_workspace_node_at(
+                        child,
+                        &child_path,
+                        cell_x,
+                        cell_y,
+                        cell_w,
+                        cell_h,
+                        active_frame,
+                        theme,
+                        window,
+                        cx,
+                    );
                     let mut pane_wrapper = div()
                         .flex()
                         .min_w_0()
@@ -1073,7 +1401,6 @@ impl AppView {
                     }
 
                     container = container.child(pane_wrapper.child(child_rendered));
-                    acc += main_size;
                 }
 
                 container
@@ -1093,9 +1420,13 @@ impl AppView {
     ) -> gpui::Stateful<Div> {
         let is_active = self.state.workspace.active_leaf == leaf_id;
         let in_titlebar = self.state.workspace.is_leaf_in_titlebar(leaf_id);
+        let scale = window.scale_factor();
+        let strip_h = if scale > 0.0 { (38.0 * scale).round() / scale } else { 38.0 };
+        let body_top_offset = if in_titlebar { 0.0 } else { strip_h };
 
         let mut leaf_container = div()
             .id(gpui::ElementId::Name(format!("workspace-leaf-{}", leaf_id.0).into()))
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -1103,98 +1434,669 @@ impl AppView {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .bg(theme.bg_editor);
+            .bg(theme.bg_editor)
+            .child(self.record_leaf_body_bounds_canvas(leaf_id, body_top_offset));
 
         if !in_titlebar {
             let viewport_w: f32 = window.viewport_size().width.into();
-            let sidebar_area_w = if self.sidebar_collapsed {
-                44.0
-            } else {
-                self.sidebar_width + 1.0
-            };
-            let right_sidebar_area_w = if self.right_sidebar_collapsed {
-                0.0
-            } else {
-                self.right_sidebar_width + 1.0
-            };
+            let (sidebar_area_w, right_sidebar_area_w) = self.effective_editor_side_widths(viewport_w);
             let workspace_w = (viewport_w - sidebar_area_w - right_sidebar_area_w).max(100.0);
             let panel_w = (workspace_w * self.state.workspace.horizontal_width_ratio_of_leaf(leaf_id)).max(60.0);
-            let available_strip_w = (panel_w - 40.0).max(40.0);
+            let raw_strip_w = (panel_w - 40.0).max(40.0);
+            let available_strip_w = if scale > 0.0 {
+                ((raw_strip_w * scale).floor() / scale).max(40.0)
+            } else {
+                raw_strip_w
+            };
             leaf_container = leaf_container.child(self.render_leaf_tab_bar_strip(leaf_id, false, available_strip_w, theme, window, cx));
         }
 
-        if is_active {
-            leaf_container.child(
-                self.render_central_editor(None, None, true, Some(leaf_id), theme, window, cx)
-            )
-        } else {
-            let active_tab = self.state.leaves.get(&leaf_id).and_then(|l| l.active_tab());
-            if let Some(tab) = active_tab {
-                match &tab.content {
-                    crate::workspace::TabContent::Document { id } => {
-                        if let Some(doc) = self.state.documents.get(id) {
-                            let view = self.state.views.get(&tab.id);
-                            leaf_container.child(
-                                self.render_central_editor(view, Some(doc), false, Some(leaf_id), theme, window, cx)
-                            )
-                        } else {
-                            leaf_container.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size_full()
-                                    .text_color(theme.text_muted)
-                                    .child("Document not found")
-                            )
-                        }
-                    }
-                    crate::workspace::TabContent::Empty => {
-                        leaf_container.child(
-                            self.render_central_editor(None, None, false, Some(leaf_id), theme, window, cx)
-                        )
-                    }
-                    crate::workspace::TabContent::Plugin { view_id } => {
-                        if let Some(leaf) = self.plugin_leaf_views.get(view_id) {
-                            leaf_container.child(
-                                div()
-                                    .id(gpui::ElementId::Name(format!("leaf-plugin-view-{}", leaf_id.0).into()))
-                                    .flex()
-                                    .flex_col()
-                                    .size_full()
-                                    .p(px(16.0))
-                                    .overflow_scroll()
-                                    .child(crate::plugins::ui::render_ui_node(
-                                        &leaf.tree,
-                                        &leaf.plugin_id,
-                                        0,
-                                        theme,
-                                        self.active_plugin_input.as_ref(),
-                                        &self.plugin_input_focus_handle,
-                                        self.active_plugin_select.as_ref(),
-                                        self.plugin_select_popup.as_ref(),
-                                        self.plugin_input_blink.visible(),
-                                        window,
-                                        cx,
-                                        None,
-                                    ))
-                            )
-                        } else {
-                            leaf_container
-                        }
+        let active_tab = self.state.leaves.get(&leaf_id).and_then(|l| l.active_tab());
+        let body_el: gpui::AnyElement = if let Some(tab) = active_tab {
+            match &tab.content {
+                crate::workspace::TabContent::Graph => {
+                    self.render_graph_tab(tab.id, leaf_id, is_active, theme, window, cx)
+                        .into_any_element()
+                }
+                crate::workspace::TabContent::FolderHierarchy => {
+                    self.render_folder_hierarchy_tab(leaf_id, is_active, theme, window, cx)
+                        .into_any_element()
+                }
+                _ if is_active => {
+                    self.render_central_editor(None, None, true, Some(leaf_id), theme, window, cx)
+                        .into_any_element()
+                }
+                crate::workspace::TabContent::Document { id } => {
+                    if let Some(doc) = self.state.documents.get(id) {
+                        let view = self.state.views.get(&tab.id);
+                        self.render_central_editor(view, Some(doc), false, Some(leaf_id), theme, window, cx)
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size_full()
+                            .text_color(theme.text_muted)
+                            .child("Document not found")
+                            .into_any_element()
                     }
                 }
+                crate::workspace::TabContent::Empty => {
+                    self.render_central_editor(None, None, false, Some(leaf_id), theme, window, cx)
+                        .into_any_element()
+                }
+                crate::workspace::TabContent::Plugin { view_id } => {
+                    if let Some(leaf) = self.plugin_leaf_views.get(view_id) {
+                        div()
+                            .id(gpui::ElementId::Name(format!("leaf-plugin-view-{}", leaf_id.0).into()))
+                            .flex()
+                            .flex_col()
+                            .size_full()
+                            .p(px(16.0))
+                            .overflow_scroll()
+                            .child(crate::plugins::ui::render_ui_node(
+                                &leaf.tree,
+                                &leaf.plugin_id,
+                                0,
+                                theme,
+                                self.active_plugin_input.as_ref(),
+                                &self.plugin_input_focus_handle,
+                                self.active_plugin_select.as_ref(),
+                                self.plugin_select_popup.as_ref(),
+                                self.plugin_input_blink.visible(),
+                                window,
+                                cx,
+                                None,
+                            ))
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    }
+                }
+            }
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size_full()
+                .text_color(theme.text_muted)
+                .child("No open tabs")
+                .into_any_element()
+        };
+
+        leaf_container = leaf_container.child(body_el);
+
+        leaf_container
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TabCapCacheKey {
+    cap_w: u32,
+    cap_h: u32,
+    border_dev: u32,
+    r_flare_dev: u32,
+    r_top_dev: u32,
+    fill_rgba: u32,
+    stroke_rgba: u32,
+}
+
+fn rgba_to_u32(c: gpui::Rgba) -> u32 {
+    let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (c.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (c.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let a = (c.a.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (r << 24) | (g << 16) | (b << 8) | a
+}
+
+fn alpha_mask_to_solid_bgra(src: &[u8], color: gpui::Rgba) -> Vec<u8> {
+    let r = (color.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (color.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (color.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let a_mul = color.a.clamp(0.0, 1.0);
+    let mut out = Vec::with_capacity(src.len());
+    for px in src.chunks_exact(4) {
+        let cov = px[3];
+        if cov == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let a = if (a_mul - 1.0).abs() < 1e-4 {
+                cov
             } else {
-                leaf_container.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_full()
-                        .text_color(theme.text_muted)
-                        .child("No open tabs")
-                )
+                (cov as f32 * a_mul).round().clamp(0.0, 255.0) as u8
+            };
+            out.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+    out
+}
+
+fn mirror_bgra_horizontal(width: u32, src: &[u8]) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let row_bytes = width as usize * 4;
+    for row in out.chunks_exact_mut(row_bytes) {
+        let mut l = 0;
+        let mut r = row_bytes.saturating_sub(4);
+        while l < r {
+            for c in 0..4 {
+                row.swap(l + c, r + c);
+            }
+            l += 4;
+            r -= 4;
+        }
+    }
+    out
+}
+
+fn make_render_image(width: u32, height: u32, bgra: Vec<u8>) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let img = image::RgbaImage::from_raw(width, height, bgra)?;
+    let frame = image::Frame::new(img);
+    Some(std::sync::Arc::new(gpui::RenderImage::new(
+        smallvec::smallvec![frame],
+    )))
+}
+
+#[derive(Clone)]
+pub(super) struct ActiveTabCapSprites {
+    pub left_fill: std::sync::Arc<gpui::RenderImage>,
+    pub right_fill: std::sync::Arc<gpui::RenderImage>,
+    pub left_stroke: std::sync::Arc<gpui::RenderImage>,
+    pub right_stroke: std::sync::Arc<gpui::RenderImage>,
+}
+
+const CORNER_TAPER_PX: f32 = 2.0;
+const CORNER_EDGE_ALPHA: f32 = 0.75;
+const VERTICAL_EDGE_ALPHA: f32 = 0.88;
+
+fn corner_taper_alpha(dist: f32) -> f32 {
+    let t = (dist / CORNER_TAPER_PX).clamp(0.0, 1.0);
+    CORNER_EDGE_ALPHA + (1.0 - CORNER_EDGE_ALPHA) * t
+}
+
+fn flare_vertical_radius(cap_h: u32, border_dev: u32, r_flare_dev: u32, r_top_dev: u32) -> f32 {
+    let extra = if r_flare_dev >= 4
+        && cap_h >= border_dev + r_top_dev + r_flare_dev + 2
+    {
+        2.0
+    } else {
+        0.0
+    };
+    r_flare_dev as f32 + extra
+}
+
+/// Applies subtle translucency (`CORNER_EDGE_ALPHA`) along the inner vertical wall
+/// and a `2px` outer-edge transition at the top/bottom horizontal corners (`border_dev >= 2`).
+fn apply_corner_edge_taper(
+    data: &mut [u8],
+    cap_w: u32,
+    cap_h: u32,
+    border_dev: u32,
+    r_flare_dev: u32,
+    r_top_dev: u32,
+) {
+    if border_dev < 2 || cap_w == 0 || cap_h == 0 {
+        return;
+    }
+    let scale_alpha = |buf: &mut [u8], x: u32, y: u32, factor: f32| {
+        if x >= cap_w || y >= cap_h || factor >= 0.999 {
+            return;
+        }
+        let idx = ((y * cap_w + x) * 4) as usize;
+        if idx + 3 < buf.len() && buf[idx + 3] > 0 {
+            buf[idx + 3] = ((buf[idx + 3] as f32) * factor).round().clamp(0.0, 255.0) as u8;
+        }
+    };
+
+    let border = border_dev as f32;
+    let r_flare_v = flare_vertical_radius(cap_h, border_dev, r_flare_dev, r_top_dev);
+    let y_top_tan = 0.5 * border + r_top_dev as f32;
+    let y_bot_tan = cap_h as f32 - 0.5 * border - r_flare_v;
+
+    // 1. Vertical wall inner pixel(s): uniform slight translucency along the vertical segment.
+    if y_bot_tan > y_top_tan {
+        let y_start = (y_top_tan - 1.0).floor().max(0.0) as u32;
+        let y_end = y_bot_tan.floor().min((cap_h - 1) as f32) as u32;
+        for x in (r_flare_dev + 1)..(r_flare_dev + border_dev).min(cap_w) {
+            for py in y_start..=y_end {
+                scale_alpha(data, x, py, VERTICAL_EDGE_ALPHA);
             }
         }
+    }
+
+    // 2. Top corner tangent upper row(s): short transition only at the cap boundary.
+    let x_top_tan = r_flare_dev as f32 + 0.5 * border + r_top_dev as f32;
+    let top_x_start = x_top_tan.floor().max(0.0) as u32;
+    for y in 0..(border_dev - 1).min(cap_h) {
+        for px in top_x_start..cap_w {
+            scale_alpha(data, px, y, CORNER_EDGE_ALPHA);
+        }
+    }
+
+    // 3. Bottom flare tangent lower row(s): short transition only at the cap boundary.
+    if r_flare_dev > 0 && cap_h >= border_dev {
+        for y in (cap_h - (border_dev - 1))..cap_h {
+            scale_alpha(data, 0, y, CORNER_EDGE_ALPHA);
+        }
+    }
+}
+
+fn rasterize_tab_cap_sprites(
+    key: TabCapCacheKey,
+    fill: gpui::Rgba,
+    stroke_color: gpui::Rgba,
+) -> Option<ActiveTabCapSprites> {
+    // Cubic Bezier control-point factor approximating a 90-degree circular arc.
+    const K: f32 = 0.55228475;
+
+    let border = key.border_dev as f32;
+    let r_flare = key.r_flare_dev as f32;
+    let r_flare_v = flare_vertical_radius(key.cap_h, key.border_dev, key.r_flare_dev, key.r_top_dev);
+    let r_top = key.r_top_dev as f32;
+    let w = key.cap_w as f32;
+    let h = key.cap_h as f32;
+
+    let x_wall = r_flare + 0.5 * border;
+    let y_top = 0.5 * border;
+    let y_base = h - 0.5 * border;
+
+    let trace_contour = |pb: &mut tiny_skia::PathBuilder| {
+        pb.move_to(0.0, y_base);
+        if r_flare > 0.01 {
+            pb.cubic_to(
+                r_flare * K,
+                y_base,
+                x_wall,
+                y_base - r_flare_v * (1.0 - K),
+                x_wall,
+                y_base - r_flare_v,
+            );
+        }
+        if y_base - r_flare_v > y_top + r_top + 0.01 {
+            pb.line_to(x_wall, y_top + r_top);
+        }
+        if r_top > 0.01 {
+            pb.cubic_to(
+                x_wall,
+                y_top + r_top * (1.0 - K),
+                x_wall + r_top * (1.0 - K),
+                y_top,
+                x_wall + r_top,
+                y_top,
+            );
+        }
+        if w > x_wall + r_top + 0.01 {
+            pb.line_to(w, y_top);
+        }
+    };
+
+    let mut mask_paint = tiny_skia::Paint::default();
+    mask_paint.set_color(tiny_skia::Color::WHITE);
+    mask_paint.anti_alias = true;
+
+    let mut fill_pixmap = tiny_skia::Pixmap::new(key.cap_w, key.cap_h)?;
+    let mut fill_pb = tiny_skia::PathBuilder::new();
+    trace_contour(&mut fill_pb);
+    fill_pb.line_to(w, h);
+    fill_pb.line_to(0.0, h);
+    fill_pb.close();
+    if let Some(fill_path) = fill_pb.finish() {
+        fill_pixmap.fill_path(
+            &fill_path,
+            &mask_paint,
+            tiny_skia::FillRule::Winding,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+
+    let mut stroke_pixmap = tiny_skia::Pixmap::new(key.cap_w, key.cap_h)?;
+    let mut stroke_pb = tiny_skia::PathBuilder::new();
+    trace_contour(&mut stroke_pb);
+    if let Some(stroke_path) = stroke_pb.finish() {
+        let stroke = tiny_skia::Stroke {
+            width: border,
+            ..Default::default()
+        };
+        stroke_pixmap.stroke_path(
+            &stroke_path,
+            &mask_paint,
+            &stroke,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+
+    apply_corner_edge_taper(
+        stroke_pixmap.data_mut(),
+        key.cap_w,
+        key.cap_h,
+        key.border_dev,
+        key.r_flare_dev,
+        key.r_top_dev,
+    );
+
+    let left_fill_bgra = alpha_mask_to_solid_bgra(fill_pixmap.data(), fill);
+    let right_fill_bgra = mirror_bgra_horizontal(key.cap_w, &left_fill_bgra);
+    let left_stroke_bgra = alpha_mask_to_solid_bgra(stroke_pixmap.data(), stroke_color);
+    let right_stroke_bgra = mirror_bgra_horizontal(key.cap_w, &left_stroke_bgra);
+
+    Some(ActiveTabCapSprites {
+        left_fill: make_render_image(key.cap_w, key.cap_h, left_fill_bgra)?,
+        right_fill: make_render_image(key.cap_w, key.cap_h, right_fill_bgra)?,
+        left_stroke: make_render_image(key.cap_w, key.cap_h, left_stroke_bgra)?,
+        right_stroke: make_render_image(key.cap_w, key.cap_h, right_stroke_bgra)?,
+    })
+}
+
+pub(super) fn get_or_build_active_tab_caps(
+    cap_w: u32,
+    cap_h: u32,
+    border_dev: u32,
+    r_flare_dev: u32,
+    r_top_dev: u32,
+    fill: gpui::Rgba,
+    stroke: gpui::Rgba,
+) -> Option<ActiveTabCapSprites> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Vec<(TabCapCacheKey, ActiveTabCapSprites)>>,
+    > = std::sync::OnceLock::new();
+
+    if cap_w == 0 || cap_h == 0 || border_dev == 0 {
+        return None;
+    }
+
+    let key = TabCapCacheKey {
+        cap_w,
+        cap_h,
+        border_dev,
+        r_flare_dev,
+        r_top_dev,
+        fill_rgba: rgba_to_u32(fill),
+        stroke_rgba: rgba_to_u32(stroke),
+    };
+
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    {
+        let guard = cache.lock().ok()?;
+        if let Some((_, sprites)) = guard.iter().find(|(k, _)| *k == key) {
+            return Some(sprites.clone());
+        }
+    }
+
+    let sprites = rasterize_tab_cap_sprites(key, fill, stroke)?;
+    if let Ok(mut guard) = cache.lock() {
+        if let Some((_, existing)) = guard.iter().find(|(k, _)| *k == key) {
+            return Some(existing.clone());
+        }
+        if guard.len() >= 24 {
+            guard.remove(0);
+        }
+        guard.push((key, sprites.clone()));
+    }
+    Some(sprites)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ActiveTabChromeLayout {
+    pub cap_w: u32,
+    pub cap_h: u32,
+    pub border_dev: u32,
+    pub r_flare_dev: u32,
+    pub r_top_dev: u32,
+    pub left_cap_x_dev: f32,
+    pub right_cap_x_dev: f32,
+    pub y_top_dev: f32,
+    pub left_inner_end_dev: f32,
+    pub right_inner_start_dev: f32,
+    pub scale: f32,
+}
+
+pub(super) fn compute_active_tab_chrome_layout(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    cap_top: f32,
+    border_h: f32,
+    scale: f32,
+) -> Option<ActiveTabChromeLayout> {
+    let w: f32 = bounds.size.width.into();
+    let h: f32 = bounds.size.height.into();
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let border_dev = (border_h * scale).round().max(1.0);
+    let x0_dev = (f32::from(bounds.origin.x) * scale).round();
+    let x1_dev = (f32::from(bounds.origin.x + bounds.size.width) * scale).round();
+    let y_top_dev = ((f32::from(bounds.origin.y) + cap_top) * scale).round();
+    let y_bottom_dev = (f32::from(bounds.origin.y + bounds.size.height) * scale).round();
+
+    let cap_h_f = y_bottom_dev - y_top_dev;
+    let inner_w_dev = (x1_dev - x0_dev).max(0.0);
+    if cap_h_f <= border_dev || inner_w_dev < 2.0 * border_dev {
+        return None;
+    }
+
+    let max_r_v = ((cap_h_f - border_dev) * 0.5).floor();
+    let max_r_h = ((inner_w_dev - 2.0 * border_dev) * 0.5).floor();
+    let r_flare_dev = (8.0 * scale).round().min(max_r_v).max(0.0);
+    let r_top_dev = (8.0 * scale).round().min(max_r_v).min(max_r_h).max(0.0);
+    let cap_w_f = r_flare_dev + border_dev + r_top_dev;
+
+    Some(ActiveTabChromeLayout {
+        cap_w: cap_w_f as u32,
+        cap_h: cap_h_f as u32,
+        border_dev: border_dev as u32,
+        r_flare_dev: r_flare_dev as u32,
+        r_top_dev: r_top_dev as u32,
+        left_cap_x_dev: x0_dev - r_flare_dev,
+        right_cap_x_dev: x1_dev + r_flare_dev - cap_w_f,
+        y_top_dev,
+        left_inner_end_dev: x0_dev + border_dev + r_top_dev,
+        right_inner_start_dev: x1_dev - border_dev - r_top_dev,
+        scale,
+    })
+}
+
+fn paint_active_tab_chrome(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    cap_top: f32,
+    border_h: f32,
+    fill: gpui::Rgba,
+    strip_bg: gpui::Rgba,
+    stroke: gpui::Rgba,
+    window: &mut Window,
+) {
+    let Some(layout) = compute_active_tab_chrome_layout(
+        bounds,
+        cap_top,
+        border_h,
+        window.scale_factor(),
+    ) else {
+        return;
+    };
+
+    let Some(caps) = get_or_build_active_tab_caps(
+        layout.cap_w,
+        layout.cap_h,
+        layout.border_dev,
+        layout.r_flare_dev,
+        layout.r_top_dev,
+        fill,
+        stroke,
+    ) else {
+        return;
+    };
+
+    let scale = layout.scale;
+    // Offset slightly so `floor` on origin and `ceil` on size inside `paint_image` land
+    // on exact 1:1 physical pixels without texel resampling.
+    let cap_size = gpui::size(
+        px((layout.cap_w as f32 - 0.001) / scale),
+        px((layout.cap_h as f32 - 0.001) / scale),
+    );
+    let y_origin = px((layout.y_top_dev + 0.001) / scale);
+    let left_bounds = gpui::Bounds::new(
+        gpui::point(px((layout.left_cap_x_dev + 0.001) / scale), y_origin),
+        cap_size,
+    );
+    let right_bounds = gpui::Bounds::new(
+        gpui::point(px((layout.right_cap_x_dev + 0.001) / scale), y_origin),
+        cap_size,
+    );
+
+    // Clear the strip bottom border under the outer flare regions so the corner-tapered
+    // upper edge of `left_stroke` / `right_stroke` blends cleanly over `strip_bg` without
+    // double-blending on top of the strip border below.
+    let border_log = layout.border_dev as f32 / scale;
+    let base_y = (layout.y_top_dev + layout.cap_h as f32 - layout.border_dev as f32) / scale;
+    let cap_w_log = layout.cap_w as f32 / scale;
+    if layout.border_dev >= 2 {
+        window.paint_quad(gpui::fill(
+            gpui::Bounds::new(
+                gpui::point(px(layout.left_cap_x_dev / scale), px(base_y)),
+                gpui::size(px(cap_w_log), px(border_log)),
+            ),
+            strip_bg,
+        ));
+        window.paint_quad(gpui::fill(
+            gpui::Bounds::new(
+                gpui::point(px(layout.right_cap_x_dev / scale), px(base_y)),
+                gpui::size(px(cap_w_log), px(border_log)),
+            ),
+            strip_bg,
+        ));
+
+        // Soften only the lower pixels of the strip's bottom border immediately adjacent to the
+        // left and right flare corners, keeping the rest of the base line at full thickness.
+        if layout.r_flare_dev > 0 {
+            let taper_n = CORNER_TAPER_PX as u32;
+            let feather_h = (layout.border_dev as f32 - 1.0) / scale;
+            let lower_y = base_y + 1.0 / scale;
+            let taper_log = taper_n as f32 / scale;
+            let left_taper_x = (layout.left_cap_x_dev - taper_n as f32) / scale;
+            let right_taper_x = (layout.right_cap_x_dev + layout.cap_w as f32) / scale;
+
+            window.paint_quad(gpui::fill(
+                gpui::Bounds::new(gpui::point(px(left_taper_x), px(lower_y)), gpui::size(px(taper_log), px(feather_h))),
+                strip_bg,
+            ));
+            window.paint_quad(gpui::fill(
+                gpui::Bounds::new(gpui::point(px(right_taper_x), px(lower_y)), gpui::size(px(taper_log), px(feather_h))),
+                strip_bg,
+            ));
+
+            let step_w = 1.0 / scale;
+            for i in 0..taper_n {
+                let alpha_l = corner_taper_alpha((taper_n - 1 - i) as f32 + 0.5);
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        gpui::point(px(left_taper_x + i as f32 / scale), px(lower_y)),
+                        gpui::size(px(step_w), px(feather_h)),
+                    ),
+                    gpui::Rgba { a: stroke.a * alpha_l, ..stroke },
+                ));
+                let alpha_r = corner_taper_alpha(i as f32 + 0.5);
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        gpui::point(px(right_taper_x + i as f32 / scale), px(lower_y)),
+                        gpui::size(px(step_w), px(feather_h)),
+                    ),
+                    gpui::Rgba { a: stroke.a * alpha_r, ..stroke },
+                ));
+            }
+        }
+    }
+
+    // Paint fill layer first, then stroke layer, so GPU linear-space blending matches
+    // the straight quad top border identically on both inner and outer edges of the curve.
+    let _ = window.paint_image(left_bounds, gpui::Corners::default(), caps.left_fill, 0, false);
+    let _ = window.paint_image(right_bounds, gpui::Corners::default(), caps.right_fill, 0, false);
+
+    let center_w_dev = layout.right_inner_start_dev - layout.left_inner_end_dev;
+    if center_w_dev > 0.0 {
+        let center_x = layout.left_inner_end_dev / scale;
+        let center_w = center_w_dev / scale;
+        let y_top = layout.y_top_dev / scale;
+        let center_h = layout.cap_h as f32 / scale;
+
+        if layout.border_dev >= 2 {
+            let solid_h = 1.0 / scale;
+            let feather_h = (layout.border_dev as f32 - 1.0) / scale;
+            let lower_y = y_top + feather_h;
+            // Start body fill below the tapered upper row so the top outer edge blends over `strip_bg`.
+            window.paint_quad(gpui::fill(
+                gpui::Bounds::new(
+                    gpui::point(px(center_x), px(lower_y)),
+                    gpui::size(px(center_w), px((center_h - feather_h).max(0.0))),
+                ),
+                fill,
+            ));
+            let _ = window.paint_image(left_bounds, gpui::Corners::default(), caps.left_stroke, 0, false);
+            let _ = window.paint_image(right_bounds, gpui::Corners::default(), caps.right_stroke, 0, false);
+
+            // Top lower (inner) row stays full thickness across the entire tab.
+            window.paint_quad(gpui::fill(
+                gpui::Bounds::new(gpui::point(px(center_x), px(lower_y)), gpui::size(px(center_w), px(solid_h))),
+                stroke,
+            ));
+
+            let taper_n = CORNER_TAPER_PX as u32;
+            let center_cols = center_w_dev.round() as u32;
+            let step_w = 1.0 / scale;
+            if center_cols > 2 * taper_n {
+                let mid_x = center_x + taper_n as f32 / scale;
+                let mid_w = (center_cols - 2 * taper_n) as f32 / scale;
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(gpui::point(px(mid_x), px(y_top)), gpui::size(px(mid_w), px(feather_h))),
+                    stroke,
+                ));
+                for i in 0..taper_n {
+                    let alpha = corner_taper_alpha(i as f32 + 0.5);
+                    let col = gpui::Rgba { a: stroke.a * alpha, ..stroke };
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(
+                            gpui::point(px(center_x + i as f32 / scale), px(y_top)),
+                            gpui::size(px(step_w), px(feather_h)),
+                        ),
+                        col,
+                    ));
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(
+                            gpui::point(px(center_x + (center_cols - 1 - i) as f32 / scale), px(y_top)),
+                            gpui::size(px(step_w), px(feather_h)),
+                        ),
+                        col,
+                    ));
+                }
+            } else {
+                for i in 0..center_cols {
+                    let d = (i as f32 + 0.5).min((center_cols - 1 - i) as f32 + 0.5);
+                    let alpha = corner_taper_alpha(d);
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(
+                            gpui::point(px(center_x + i as f32 / scale), px(y_top)),
+                            gpui::size(px(step_w), px(feather_h)),
+                        ),
+                        gpui::Rgba { a: stroke.a * alpha, ..stroke },
+                    ));
+                }
+            }
+        } else {
+            window.paint_quad(gpui::fill(
+                gpui::Bounds::new(gpui::point(px(center_x), px(y_top)), gpui::size(px(center_w), px(center_h))),
+                fill,
+            ));
+            let _ = window.paint_image(left_bounds, gpui::Corners::default(), caps.left_stroke, 0, false);
+            let _ = window.paint_image(right_bounds, gpui::Corners::default(), caps.right_stroke, 0, false);
+            window.paint_quad(gpui::fill(
+                gpui::Bounds::new(gpui::point(px(center_x), px(y_top)), gpui::size(px(center_w), px(border_log))),
+                stroke,
+            ));
+        }
+    } else {
+        let _ = window.paint_image(left_bounds, gpui::Corners::default(), caps.left_stroke, 0, false);
+        let _ = window.paint_image(right_bounds, gpui::Corners::default(), caps.right_stroke, 0, false);
     }
 }

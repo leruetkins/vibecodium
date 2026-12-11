@@ -27,6 +27,8 @@ pub use list::*;
 pub use quote::*;
 mod paint;
 pub use paint::*;
+mod frontmatter;
+pub use frontmatter::*;
 
 #[cfg(test)]
 mod tests;

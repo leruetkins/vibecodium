@@ -5,7 +5,7 @@ use gpui::{
 
 use crate::icons;
 use crate::sync::SyncStatus;
-use crate::theme::Theme;
+use crate::theme::{Theme, MENU_ITEM_FONT_SIZE, MENU_ITEM_HEIGHT};
 use crate::views::app_view::AppView;
 use crate::views::notification::NotificationType;
 use crate::views::settings_view::SettingsTab;
@@ -46,6 +46,7 @@ impl AppView {
             "ribbon-commands" => self.t("app.ribbon.command_palette"),
             "ribbon-drawing" => self.t("app.ribbon.new_drawing"),
             "ribbon-refresh" => self.t("app.ribbon.sync_reload"),
+            "ribbon-folder-hierarchy" => self.t("app.ribbon.folder_hierarchy"),
             "ribbon-trash" => self.t("app.ribbon.trash"),
             _ => id.to_string(),
         }
@@ -57,9 +58,9 @@ impl AppView {
         let mut items = Vec::new();
 
         // 1. Built-in actions matching Obsidian ribbon
-        let builtins: [(&str, &'static str); 10] = [
+        let builtins: [(&str, &'static str); 11] = [
             ("ribbon-quick-switcher", icons::ICON_SEARCH),
-            ("ribbon-graph", icons::ICON_LAYERS),
+            ("ribbon-graph", icons::ICON_GRAPH),
             ("ribbon-canvas", icons::ICON_CANVAS),
             ("ribbon-new-note", icons::ICON_NOTE_CREATE),
             ("ribbon-calendar", icons::ICON_CALENDAR),
@@ -67,10 +68,23 @@ impl AppView {
             ("ribbon-commands", icons::ICON_TERMINAL),
             ("ribbon-drawing", icons::ICON_DRAWING),
             ("ribbon-refresh", icons::ICON_REFRESH),
+            ("ribbon-folder-hierarchy", icons::ICON_FOLDER_INPUT),
             ("ribbon-trash", icons::ICON_TRASH_2),
         ];
 
+        let fh_enabled = self
+            .state
+            .vault
+            .as_ref()
+            .is_some_and(|v| v.is_core_plugin_enabled("folder-hierarchy"));
+
         for (id, icon) in builtins {
+            if id == "ribbon-calendar" && !self.config.daily_notes.enabled {
+                continue;
+            }
+            if id == "ribbon-folder-hierarchy" && !fh_enabled {
+                continue;
+            }
             let is_visible = !hidden.iter().any(|h| h == id);
             items.push(RibbonItem {
                 id: id.to_string(),
@@ -111,8 +125,7 @@ impl AppView {
                 self.open_search_dialog(window, cx);
             }
             "ribbon-graph" => {
-                self.state.status_text = self.t("app.ribbon.graph_status");
-                cx.notify();
+                self.open_graph_tab(window, cx);
             }
             "ribbon-canvas" => {
                 if let Some(ref root) = self.state.workspace_path {
@@ -133,8 +146,7 @@ impl AppView {
                 self.open_daily_note(window, cx);
             }
             "ribbon-template" => {
-                self.state.status_text = self.t("settings.tabs.templates");
-                cx.notify();
+                self.open_template_picker(window, cx);
             }
             "ribbon-commands" => {
                 self.open_command_palette(window, cx);
@@ -180,6 +192,13 @@ impl AppView {
                 }
                 cx.notify();
             }
+            "ribbon-folder-hierarchy" => {
+                self.open_folder_hierarchy_modal(
+                    None,
+                    crate::plugins::folder_hierarchy::BuilderMode::Build,
+                    cx,
+                );
+            }
             "ribbon-trash" => {
                 self.open_settings(Some(SettingsTab::Trash), cx);
             }
@@ -195,6 +214,27 @@ impl AppView {
                 }
             }
         }
+    }
+
+    /// Persists the left toolbar (ribbon) settings into the current vault.
+    fn save_ribbon_settings(&self) {
+        let root = self
+            .state
+            .vault
+            .as_ref()
+            .map(|vault| vault.root.clone())
+            .or_else(|| self.state.workspace_path.clone());
+        let Some(root) = root else {
+            return;
+        };
+        crate::ribbon::save_settings(
+            &root,
+            &crate::ribbon::RibbonSettings {
+                hidden: self.state.session.ribbon_hidden.clone(),
+                order: self.state.session.ribbon_order.clone(),
+                visible: self.state.session.ribbon_visible,
+            },
+        );
     }
 
     /// Reorders ribbon item `from_id` to the position of `to_id`.
@@ -213,6 +253,7 @@ impl AppView {
             let item_id = order.remove(f_idx);
             order.insert(t_idx, item_id);
             self.state.session.ribbon_order = order;
+            self.save_ribbon_settings();
             self.state.session.save(&crate::state::app_data_dir());
             cx.notify();
         }
@@ -226,6 +267,7 @@ impl AppView {
         } else {
             hidden.push(id.to_string());
         }
+        self.save_ribbon_settings();
         self.state.session.save(&crate::state::app_data_dir());
         cx.notify();
     }
@@ -233,6 +275,7 @@ impl AppView {
     /// Toggles the visibility of the entire vertical ribbon rail.
     pub fn toggle_ribbon_rail_visibility(&mut self, cx: &mut Context<Self>) {
         self.state.session.ribbon_visible = !self.state.session.ribbon_visible;
+        self.save_ribbon_settings();
         self.state.session.save(&crate::state::app_data_dir());
         cx.notify();
     }
@@ -261,7 +304,12 @@ impl AppView {
     }
 
     /// Renders the left 44px vertical Ribbon rail with draggable, customizable buttons.
-    pub fn render_ribbon_rail(&self, theme: &Theme, cx: &Context<Self>) -> Stateful<gpui::Div> {
+    pub fn render_ribbon_rail(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<gpui::Div> {
         let is_rail_visible = self.state.session.ribbon_visible;
         if !is_rail_visible {
             return div().id("ribbon-rail-hidden").w(px(0.0)).h_full().overflow_hidden();
@@ -289,6 +337,7 @@ impl AppView {
             _ => None,
         };
 
+        let line_px = crate::snap::frame_border_px(window.scale_factor());
         let mut rail = div()
             .id("ribbon-rail")
             .flex()
@@ -298,12 +347,34 @@ impl AppView {
             .w(px(44.0))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(theme.border)
+            .pr(px(line_px))
             .bg(theme.bg_sidebar)
             .pt(px(RIBBON_PAD_TOP))
             .pb(px(RIBBON_PAD_TOP))
             .gap(px(RIBBON_ITEM_GAP))
+            .child(
+                div()
+                    .id("ribbon-rail-border")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(line_px))
+                    .bg(theme.border),
+            )
+            .when_some(
+                self.sidebar_collapsed
+                    .then(|| self.active_leaf_frame_metrics(window))
+                    .flatten()
+                    .filter(|m| m.touches_left),
+                |d, m| {
+                    d.child(m.render_vertical_edge_stripe(
+                        "ribbon-rail-active-border",
+                        Some(line_px),
+                        theme.accent,
+                    ))
+                },
+            )
             // Right-click on ribbon rail background opens the ribbon context menu
             .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                 this.open_ribbon_context_menu(event.position.x.into(), event.position.y.into(), cx);
@@ -578,6 +649,14 @@ impl AppView {
             .absolute()
             .inset_0()
             .cursor(gpui::CursorStyle::Arrow)
+            // Block hit-testing (hover, cursor, scroll) for elements underneath the menu.
+            .occlude()
+            .on_mouse_move(|_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll_wheel(|_, _, cx| {
+                cx.stop_propagation();
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
@@ -621,6 +700,7 @@ impl AppView {
                     .children(items.into_iter().map(|item| {
                         let id = item.id.clone();
                         let is_visible = item.is_visible;
+                        let is_builtin = item.is_builtin;
                         let element_id = SharedString::from(format!("ribbon-menu-item-{}", id));
 
                         div()
@@ -630,7 +710,7 @@ impl AppView {
                             .items_center()
                             .justify_between()
                             .px_2p5()
-                            .py_1p5()
+                            .h(px(MENU_ITEM_HEIGHT))
                             .rounded_md()
                             .cursor_pointer()
                             .hover(|h| h.bg(theme.bg_hover))
@@ -643,7 +723,7 @@ impl AppView {
                                     .child(icons::icon(item.icon, 15.0, theme.text_secondary))
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(px(MENU_ITEM_FONT_SIZE))
                                             .text_color(theme.text_primary)
                                             .child(item.title),
                                     ),
@@ -651,13 +731,27 @@ impl AppView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_row()
                                     .items_center()
-                                    .justify_center()
-                                    .w(px(16.0))
-                                    .h(px(16.0))
-                                    .when(is_visible, |d| {
-                                        d.child(icons::icon(icons::ICON_CHECK, 14.0, theme.text_primary))
-                                    }),
+                                    .gap_1p5()
+                                    .when(!is_builtin, |d| {
+                                        d.child(icons::icon(
+                                            icons::ICON_PLUG,
+                                            12.0,
+                                            theme.text_secondary,
+                                        ))
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(16.0))
+                                            .h(px(16.0))
+                                            .when(is_visible, |d| {
+                                                d.child(icons::icon(icons::ICON_CHECK, 14.0, theme.text_primary))
+                                            }),
+                                    ),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.toggle_ribbon_item_visibility(&id, cx);
@@ -679,14 +773,14 @@ impl AppView {
                             .items_center()
                             .gap_2p5()
                             .px_2p5()
-                            .py_1p5()
+                            .h(px(MENU_ITEM_HEIGHT))
                             .rounded_md()
                             .cursor_pointer()
                             .hover(|h| h.bg(theme.bg_hover))
                             .child(icons::icon(icons::ICON_PANEL_LEFT, 15.0, theme.text_secondary))
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(MENU_ITEM_FONT_SIZE))
                                     .text_color(theme.text_primary)
                                     .child(hide_panel_label),
                             )

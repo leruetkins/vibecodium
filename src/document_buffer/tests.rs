@@ -399,3 +399,86 @@
             buf.content()
         );
     }
+
+    #[test]
+    fn multi_range_change_is_one_undo_step() {
+        let mut doc = DocumentBuffer::new(
+            DocumentId::new(),
+            PathBuf::from("t.md"),
+            "t".to_string(),
+            "abcdef\nxy\nabcdef".to_string(),
+            1,
+        );
+        // Columns 2..5 of the first and the last line: "cde" on each.
+        let changes = vec![
+            (2, "cde".to_string(), String::new()),
+            (12, "cde".to_string(), String::new()),
+        ];
+        let (_, note_edits, _) = doc.record_changes_with_selection(
+            changes,
+            Selection::cursor_only(2),
+            Selection::cursor_only(2),
+            None,
+        );
+        assert_eq!(doc.content(), "abf\nxy\nabf");
+        // Changes are translated into the text state at their turn, so undo can
+        // replay them right-to-left.
+        assert_eq!(note_edits.len(), 2);
+        assert_eq!(note_edits[0].at, 2);
+        assert_eq!(note_edits[1].at, 9);
+
+        assert!(doc.undo_step(None).is_some());
+        assert_eq!(doc.content(), "abcdef\nxy\nabcdef");
+        assert!(doc.undo_step(None).is_none());
+    }
+
+
+    #[test]
+    fn byte_to_char_rounds_a_stale_offset_down_to_a_char_boundary() {
+        let doc = DocumentBuffer::new(
+            DocumentId::new(),
+            PathBuf::from("test.md"),
+            "test".to_string(),
+            "первая строка\nвторая".to_string(),
+            1,
+        );
+        // Byte 1 is inside 'п' (bytes 0..2); byte 3 is inside 'е' (bytes 2..4).
+        assert_eq!(doc.byte_to_char(1), 0);
+        assert_eq!(doc.byte_to_char(3), 1);
+        assert_eq!(doc.byte_to_char(usize::MAX), doc.char_len());
+    }
+
+    #[test]
+    fn test_normalize_unicode_spaces_and_single_line_paste() {
+        use super::{normalize_unicode_spaces, sanitize_single_line_paste};
+
+        let ascii = "hello\tworld\nline2";
+        assert_eq!(normalize_unicode_spaces(ascii), std::borrow::Cow::Borrowed(ascii));
+
+        // U+2002 (EN SPACE), U+00A0 (NBSP), U+3000 (IDEOGRAPHIC SPACE), plus preserved \t, \n, U+200D (ZWJ).
+        let input = "@@@02q6jlKIJ \u{2002}\u{2002}\u{2002}\u{2002}\u{2002}test\u{00A0}nb\u{3000}id\t\n👨\u{200D}👩";
+        assert_eq!(
+            normalize_unicode_spaces(input),
+            "@@@02q6jlKIJ      test nb id\t\n👨\u{200D}👩"
+        );
+
+        let single_line = "foo\u{2002}\u{00A0}bar\r\nbaz\tqux";
+        assert_eq!(sanitize_single_line_paste(single_line), "foo  barbazqux");
+    }
+
+    /// A block header shows the block's size; the count must follow edits
+    /// instead of surviving them.
+    #[test]
+    fn code_block_body_lines_follow_edits() {
+        let mut buf = DocumentBuffer::new(
+            DocumentId::new(),
+            PathBuf::from("test.md"),
+            "test".to_string(),
+            "```\na\n```\n".to_string(),
+            1,
+        );
+        assert_eq!(buf.code_block_body_lines(0, 0), 1);
+
+        buf.reload("```\na\nb\n```\n".to_string());
+        assert_eq!(buf.code_block_body_lines(0, 0), 2, "an edit must invalidate the count");
+    }

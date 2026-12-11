@@ -9,6 +9,7 @@ use crate::toolbar::{
 };
 use crate::views::app_view::AppView;
 
+use super::drag::drag_owner_matches;
 use super::helpers::is_command_disabled;
 use super::ToolbarTooltipInfo;
 
@@ -20,6 +21,7 @@ impl AppView {
         origin_x: f32,
         origin_y: f32,
         available_w: f32,
+        leaf_id: Option<crate::workspace::LeafId>,
         theme: &Theme,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
@@ -48,6 +50,7 @@ impl AppView {
                 origin_x,
                 origin_y,
                 available_w,
+                leaf_id,
                 &fmt_state,
                 theme,
                 cx,
@@ -64,6 +67,7 @@ impl AppView {
         origin_x: f32,
         origin_y: f32,
         available_w: f32,
+        leaf_id: Option<crate::workspace::LeafId>,
         fmt: &ActiveFormatting,
         theme: &Theme,
         cx: &Context<Self>,
@@ -122,9 +126,8 @@ impl AppView {
         // Drag state for this strip: the source and the icon under the pointer. The
         // insertion line is drawn between icons and the order changes only on release.
         let drag = self
-            .toolbar_drag
-            .as_ref()
-            .filter(|drag| drag.is_dragging && drag.toolbar_id == toolbar_id && drag.can_drag);
+            .toolbar_drag_for(leaf_id, &toolbar_id)
+            .filter(|drag| drag.is_dragging && drag.can_drag);
         let from_index = drag.and_then(|drag| {
             visible_items
                 .iter()
@@ -186,6 +189,7 @@ impl AppView {
                 current_item_x,
                 item_start_y,
                 item_w,
+                leaf_id,
                 true,
                 fmt,
                 theme,
@@ -219,6 +223,7 @@ impl AppView {
                 current_item_x,
                 item_start_y,
                 overflow_btn_w,
+                leaf_id,
                 false,
                 fmt,
                 theme,
@@ -258,7 +263,7 @@ impl AppView {
                 let Some(drag) = this.toolbar_drag.as_mut() else {
                     return;
                 };
-                if drag.toolbar_id != toolbar_id {
+                if !drag_owner_matches(drag, leaf_id, &toolbar_id) {
                     return;
                 }
                 let x: f32 = event.position.x.into();
@@ -289,10 +294,13 @@ impl AppView {
         strip = strip.on_mouse_up(MouseButton::Left, cx.listener({
             let toolbar_id = toolbar_id.clone();
             move |this, _, _, cx| {
+                if !this.toolbar_drag_belongs_to(leaf_id, &toolbar_id) {
+                    return;
+                }
                 let Some(drag) = this.toolbar_drag.take() else {
                     return;
                 };
-                if drag.toolbar_id == toolbar_id && drag.is_dragging && drag.can_drag {
+                if drag.is_dragging && drag.can_drag {
                     if let Some(target) = drag.target_id {
                         this.reorder_toolbar_item(
                             &toolbar_id,
@@ -308,11 +316,7 @@ impl AppView {
         strip = strip.on_mouse_up_out(MouseButton::Left, cx.listener({
             let toolbar_id = toolbar_id.clone();
             move |this, _, _, cx| {
-                if this
-                    .toolbar_drag
-                    .as_ref()
-                    .is_some_and(|drag| drag.toolbar_id == toolbar_id)
-                {
+                if this.toolbar_drag_belongs_to(leaf_id, &toolbar_id) {
                     this.toolbar_drag = None;
                     cx.notify();
                 }
@@ -326,8 +330,11 @@ impl AppView {
                 if *hovered {
                     return;
                 }
+                if !this.toolbar_drag_belongs_to(leaf_id, &toolbar_id) {
+                    return;
+                }
                 if let Some(drag) = this.toolbar_drag.as_mut() {
-                    if drag.toolbar_id == toolbar_id && drag.target_id.take().is_some() {
+                    if drag.target_id.take().is_some() {
                         cx.notify();
                     }
                 }
@@ -363,22 +370,19 @@ impl AppView {
         item_x: f32,
         item_y: f32,
         item_w: f32,
+        leaf_id: Option<crate::workspace::LeafId>,
         draggable: bool,
         fmt: &ActiveFormatting,
         theme: &Theme,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let is_dragged = self.toolbar_drag.as_ref().is_some_and(|drag| {
-            drag.is_dragging
-                && drag.toolbar_id == toolbar_id
-                && drag.source_id == item.id
-        });
+        let drag = self
+            .toolbar_drag_for(leaf_id, toolbar_id)
+            .filter(|drag| drag.is_dragging);
+        let is_dragged = drag.is_some_and(|drag| drag.source_id == item.id);
         // While reordering, the insertion line is the only affordance: no hover/active
         // highlight on the icon under the pointer.
-        let drag_active = self
-            .toolbar_drag
-            .as_ref()
-            .is_some_and(|drag| drag.is_dragging);
+        let drag_active = drag.is_some();
 
         match &item.kind {
             ToolbarItemKind::Button { command_id, icon, .. } => {
@@ -426,11 +430,12 @@ impl AppView {
                         cx.listener(Self::arm_toolbar_drag_listener(
                             tb_id.clone(),
                             it_id.clone(),
+                            leaf_id,
                             draggable,
                         )),
                     );
                     btn = btn.on_mouse_up(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                        let Some(drag) = this.toolbar_drag.as_ref() else {
+                        let Some(drag) = this.toolbar_drag_for(leaf_id, &tb_id) else {
                             return;
                         };
                         // A drag that ended on another icon is committed as a reorder
@@ -502,7 +507,7 @@ impl AppView {
                     .toolbar_view
                     .open_dropdown
                     .as_ref()
-                    .map(|d| d.toolbar_id == tb_id && d.item_id == it_id)
+                    .map(|d| d.leaf_id == leaf_id && d.toolbar_id == tb_id && d.item_id == it_id)
                     .unwrap_or(false);
 
                 let icon_color = theme.text_primary;
@@ -549,13 +554,15 @@ impl AppView {
                             cx.listener(Self::arm_toolbar_drag_listener(
                                 tb_id.clone(),
                                 it_id.clone(),
+                                leaf_id,
                                 draggable,
                             )),
                         )
                         .on_mouse_up(MouseButton::Left, cx.listener({
                             let source_id = it_id.clone();
+                            let tb_id_main = tb_id.clone();
                             move |this, _, window, cx| {
-                                let Some(drag) = this.toolbar_drag.as_ref() else {
+                                let Some(drag) = this.toolbar_drag_for(leaf_id, &tb_id_main) else {
                                     return;
                                 };
                                 if drag.source_id != source_id {
@@ -593,13 +600,14 @@ impl AppView {
                             cx.listener(Self::arm_toolbar_drag_listener(
                                 tb_id.clone(),
                                 it_id.clone(),
+                                leaf_id,
                                 draggable,
                             )),
                         )
                         .on_mouse_up(MouseButton::Left, cx.listener({
                             let source_id = it_id.clone();
                             move |this, _, _, cx| {
-                                let Some(drag) = this.toolbar_drag.as_ref() else {
+                                let Some(drag) = this.toolbar_drag_for(leaf_id, &tb_id_arrow) else {
                                     return;
                                 };
                                 if drag.source_id != source_id {
@@ -609,6 +617,7 @@ impl AppView {
                                 this.toggle_toolbar_dropdown(
                                     &tb_id_arrow,
                                     &it_id_arrow,
+                                    leaf_id,
                                     item_x,
                                     item_y + 42.0,
                                     dd_items_arrow.clone(),
@@ -687,13 +696,14 @@ impl AppView {
                             cx.listener(Self::arm_toolbar_drag_listener(
                                 tb_id.clone(),
                                 it_id.clone(),
+                                leaf_id,
                                 draggable,
                             )),
                         )
                         .on_mouse_up(MouseButton::Left, cx.listener({
                             let source_id = it_id.clone();
                             move |this, _, _, cx| {
-                                let Some(drag) = this.toolbar_drag.as_ref() else {
+                                let Some(drag) = this.toolbar_drag_for(leaf_id, &tb_id_click) else {
                                     return;
                                 };
                                 if drag.source_id != source_id {
@@ -703,6 +713,7 @@ impl AppView {
                                 this.toggle_toolbar_dropdown(
                                     &tb_id_click,
                                     &it_id_click,
+                                    leaf_id,
                                     item_x,
                                     item_y + 42.0,
                                     dd_items_click.clone(),

@@ -87,6 +87,19 @@ impl RowShapedLayout {
         self.column_for_xy(x, 0.0)
     }
 
+    /// Columns the pointer has travelled past the last glyph of the row.
+    ///
+    /// `column_for_xy` clamps at the row end; a column selection needs VS Code's
+    /// `mouseColumn` instead, so that dragging past a short row keeps extending
+    /// the block rather than collapsing it to that row's length. Table rows are
+    /// excluded: their columns are cells, not a text run.
+    pub fn pointer_overshoot(&self, x: f32) -> usize {
+        if self.table_row.is_some() || x <= self.width() {
+            return 0;
+        }
+        ((x - self.width()) / self.cell_w.max(1.0)).floor() as usize
+    }
+
     pub fn line_char_for_column(&self, col: usize) -> usize {
         if let Some(tr) = &self.table_row {
             return tr.line_char_for_column(col);
@@ -248,6 +261,90 @@ pub(super) fn selection_chars_in_line(
     crate::markdown::selection_chars_in_line(line, line_start, selection)
 }
 
+/// Geometry a block anchor resolves against.
+///
+/// The caret parks in the anchor, so the anchor line is painted with its markup
+/// revealed. The anchor column must be measured in that layout, not in the one
+/// on screen before the click, or the block would start a few marker cells away
+/// from the clicked character.
+#[derive(Clone, Copy)]
+pub(crate) struct BlockAnchorLayout<'a> {
+    pub typography: &'a crate::settings::EditorTypography,
+    pub word_wrap: bool,
+    pub wrap_cols: usize,
+    /// The line will be painted revealed (editing, no preview selection).
+    pub reveal_markup: bool,
+    pub reveal_all: bool,
+}
+
+/// Visual row and painted column of `target_char` in the layout the anchor line
+/// will be painted with once the caret has moved onto it.
+pub(crate) fn block_anchor_point(
+    layout: BlockAnchorLayout<'_>,
+    line_idx: usize,
+    line: &str,
+    classified: &crate::markdown::LineKind<'_>,
+    target_char: usize,
+) -> crate::workspace::BlockPoint {
+    let reveal = if layout.reveal_all {
+        crate::markdown::InlineReveal::All
+    } else if layout.reveal_markup {
+        crate::markdown::inline_reveal(line, classified, Some(target_char), None, false)
+    } else {
+        crate::markdown::InlineReveal::None
+    };
+    let headings = &layout.typography.headings;
+    let metrics = crate::markdown::painted_line_metrics(
+        line,
+        classified,
+        layout.reveal_markup,
+        &reveal,
+        headings,
+    );
+    let char_count = line.chars().count();
+    let ranges = if layout.word_wrap
+        && layout.wrap_cols > 0
+        && !crate::markdown::line_never_wraps(classified)
+    {
+        crate::markdown::wrap_line_ranges_painted(
+            line,
+            &metrics,
+            crate::markdown::wrap_cols_for_line(classified, layout.typography, layout.wrap_cols),
+        )
+    } else {
+        vec![(0, char_count)]
+    };
+    let count = ranges.len();
+    let rows: Vec<crate::markdown::VisualRow> = ranges
+        .into_iter()
+        .enumerate()
+        .map(|(sub, (char_start, char_end))| crate::markdown::VisualRow {
+            line_idx,
+            sub_idx: sub,
+            is_last_sub: sub + 1 == count,
+            char_start,
+            char_end,
+        })
+        .collect();
+    let sub = crate::markdown::find_visual_row_for_cursor(&rows, line_idx, target_char)
+        .map_or(0, |(idx, _)| idx);
+    let row = &rows[sub];
+    let painted = crate::markdown::row_painted_text(
+        line,
+        classified,
+        row,
+        layout.reveal_markup,
+        &reveal,
+        headings,
+    );
+    let col = crate::markdown::painted_column_of_line_char(&painted, target_char);
+    crate::workspace::BlockPoint {
+        line: line_idx,
+        sub: row.sub_idx,
+        col,
+    }
+}
+
 pub(crate) fn shape_row(
     text_system: &gpui::WindowTextSystem,
     line: &str,
@@ -276,9 +373,7 @@ pub(crate) fn shape_row(
     let mut runs = Vec::new();
     let color = rgba(0x000000ff).into();
     for segment in &painted.segments {
-        let weight = if segment.code {
-            inline_code_weight(if segment.bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL })
-        } else if segment.bold {
+        let weight = if segment.bold {
             gpui::FontWeight::BOLD
         } else {
             gpui::FontWeight::NORMAL

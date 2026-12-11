@@ -463,6 +463,18 @@ impl LineLayoutCache {
         curr_frame.wrapped_lines.clear();
         curr_frame.used_lines.clear();
         curr_frame.used_wrapped_lines.clear();
+        if curr_frame.lines.capacity() > 4096 {
+            curr_frame.lines.shrink_to(1024);
+        }
+        if curr_frame.wrapped_lines.capacity() > 4096 {
+            curr_frame.wrapped_lines.shrink_to(1024);
+        }
+        if curr_frame.used_lines.capacity() > 4096 {
+            curr_frame.used_lines.shrink_to(1024);
+        }
+        if curr_frame.used_wrapped_lines.capacity() > 4096 {
+            curr_frame.used_wrapped_lines.shrink_to(1024);
+        }
     }
 
     pub fn layout_wrapped_line<Text>(

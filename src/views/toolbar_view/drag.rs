@@ -100,6 +100,7 @@ impl AppView {
         &mut self,
         toolbar_id: &str,
         item_id: &str,
+        leaf_id: Option<crate::workspace::LeafId>,
         x: f32,
         y: f32,
         can_drag: bool,
@@ -107,6 +108,7 @@ impl AppView {
     ) {
         self.toolbar_view.hovered_tooltip = None;
         self.toolbar_drag = Some(ToolbarDragState {
+            leaf_id,
             toolbar_id: toolbar_id.to_string(),
             source_id: item_id.to_string(),
             start_x: x,
@@ -119,16 +121,40 @@ impl AppView {
         cx.notify();
     }
 
+    /// The armed drag, when it belongs to this pane's strip. Every pane draws the
+    /// same toolbar ids, so ownership is `(leaf, toolbar)`, never the id alone.
+    pub(super) fn toolbar_drag_for(
+        &self,
+        leaf_id: Option<crate::workspace::LeafId>,
+        toolbar_id: &str,
+    ) -> Option<&ToolbarDragState> {
+        let drag = self.toolbar_drag.as_ref()?;
+        drag_owner_matches(drag, leaf_id, toolbar_id).then_some(drag)
+    }
+
+    /// True when the armed toolbar drag belongs to this pane's strip. Every pane
+    /// renders the same toolbar ids, so a drag must never be seen — or cleared — by
+    /// another pane's strip.
+    pub(super) fn toolbar_drag_belongs_to(
+        &self,
+        leaf_id: Option<crate::workspace::LeafId>,
+        toolbar_id: &str,
+    ) -> bool {
+        self.toolbar_drag_for(leaf_id, toolbar_id).is_some()
+    }
+
     /// Listener for an icon's left press: arms the drag for this exact item.
     pub(super) fn arm_toolbar_drag_listener(
         toolbar_id: String,
         item_id: String,
+        leaf_id: Option<crate::workspace::LeafId>,
         can_drag: bool,
     ) -> impl Fn(&mut Self, &gpui::MouseDownEvent, &mut Window, &mut Context<Self>) + 'static {
         move |this, event: &gpui::MouseDownEvent, _, cx| {
             this.arm_toolbar_drag(
                 &toolbar_id,
                 &item_id,
+                leaf_id,
                 event.position.x.into(),
                 event.position.y.into(),
                 can_drag,
@@ -136,4 +162,14 @@ impl AppView {
             );
         }
     }
+}
+
+/// Ownership test for the armed drag: the same toolbar id is drawn in every pane,
+/// so a drag belongs to a strip only when the pane and toolbar match.
+pub(super) fn drag_owner_matches(
+    drag: &ToolbarDragState,
+    leaf_id: Option<crate::workspace::LeafId>,
+    toolbar_id: &str,
+) -> bool {
+    drag.leaf_id == leaf_id && drag.toolbar_id == toolbar_id
 }

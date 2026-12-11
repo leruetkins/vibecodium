@@ -648,18 +648,6 @@
         assert!(same(active_delim, theme.text_muted), "an active delimiter is muted: {:?}", comps(gpui::Rgba::from(active_delim)));
     }
 
-    /// Inline code is painted one step heavier than the body text, and the row's shaped
-    /// layout has to ask for the same face — otherwise the chip and the caret would be
-    /// measured with the wrong advances.
-    #[test]
-    fn inline_code_is_heavier_than_its_body_but_never_lighter_than_a_bold_one() {
-        assert_eq!(inline_code_weight(gpui::FontWeight::NORMAL).0, INLINE_CODE_WEIGHT.0);
-        assert!(INLINE_CODE_WEIGHT.0 > gpui::FontWeight::NORMAL.0);
-        // A bold row keeps its bold: there is no heavier bundled face to move up to.
-        assert_eq!(inline_code_weight(gpui::FontWeight::BOLD).0, gpui::FontWeight::BOLD.0);
-        assert!(inline_code_weight(gpui::FontWeight::LIGHT).0 >= INLINE_CODE_WEIGHT.0);
-    }
-
     /// A saved restore is clamped against the document, never against gpui's
     /// `max_offset`: the list paints a slice, so the handle no longer describes
     /// the content and its max is meaningless.
@@ -1307,6 +1295,29 @@
             tag_ranges: Vec::new(),
         };
 
+        let columns_map = crate::table::TableRowColumns {
+            is_delimiter: false,
+            cells: vec![
+                crate::table::TableCellColumns {
+                    start_col: 0,
+                    columns: 3,
+                    content_start: c0.content.start,
+                    content_end: c0.content.end,
+                    outer_end: c0.outer.end,
+                    lines: vec![crate::table::TableLineColumns { columns: 3, raw_end: 5, line_chars: vec![2, 3, 4, 5] }],
+                },
+                crate::table::TableCellColumns {
+                    start_col: 4,
+                    columns: 3,
+                    content_start: c1.content.start,
+                    content_end: c1.content.end,
+                    outer_end: c1.outer.end,
+                    lines: vec![crate::table::TableLineColumns { columns: 3, raw_end: 11, line_chars: vec![8, 9, 10, 11] }],
+                },
+            ],
+            total_columns: 8,
+        };
+
         let row_layout = TableRowLayout {
             is_delimiter: false,
             cells: vec![cell0, cell1],
@@ -1316,6 +1327,7 @@
             code_ranges: Vec::new(),
             tag_ranges: Vec::new(),
             line_h: 20.0,
+            columns_map,
         };
 
         // Click past the end of cell 0 text (e.g. at x = 80.0):
@@ -1743,7 +1755,7 @@
                                         code_start = Some(text.len());
                                     }
                                     let (weight, style) = if delim {
-                                        (inline_code_weight(base_weight), base_style)
+                                        (base_weight, base_style)
                                     } else {
                                         (base_weight, base_style)
                                     };
@@ -1759,7 +1771,7 @@
                                 crate::markdown::SyntaxSpan::Bold(t) => push_run(&mut text, &mut runs, &font_family, t, gpui::FontWeight::BOLD, base_style),
                                 crate::markdown::SyntaxSpan::Italic(t) => push_run(&mut text, &mut runs, &font_family, t, base_weight, gpui::FontStyle::Italic),
                                 crate::markdown::SyntaxSpan::BoldItalic(t) => push_run(&mut text, &mut runs, &font_family, t, gpui::FontWeight::BOLD, gpui::FontStyle::Italic),
-                                crate::markdown::SyntaxSpan::InlineCode(t) => push_run(&mut text, &mut runs, &font_family, t, inline_code_weight(base_weight), base_style),
+                                crate::markdown::SyntaxSpan::InlineCode(t) => push_run(&mut text, &mut runs, &font_family, t, base_weight, base_style),
                                 _ => {}
                             }
                         }
@@ -1955,10 +1967,31 @@
         // Lines with CRLF / trailing \r: trailing spaces must still show dots
         assert_eq!(whitespace_dot_ranges("a \r"), vec![1..2]);
         assert_eq!(whitespace_dot_ranges("a  b \r"), vec![1..3, 4..5]);
+        // A space between a word and closing punctuation is a typo:
+        assert_eq!(whitespace_dot_ranges("Кот лежал на кресле ."), vec![19..20]);
+        assert_eq!(
+            whitespace_dot_ranges("Кот лежал на кресле , которое стояло на полу !"),
+            vec![19..20, 44..45]
+        );
+        assert_eq!(whitespace_dot_ranges("слово   ."), vec![5..8]);
+        assert_eq!(whitespace_dot_ranges("он сказал «привет» ."), vec![18..19]);
+        // Not a typo: an opening bracket on the left, or a dash after the word.
+        assert_eq!(whitespace_dot_ranges("a ( )"), Vec::<std::ops::Range<usize>>::new());
+        assert_eq!(whitespace_dot_ranges("слово —"), Vec::<std::ops::Range<usize>>::new());
         // With show_all = true (show invisibles mode), all spaces are marked:
         assert_eq!(whitespace_dot_ranges_with_mode("a b", true), vec![1..2]);
         assert_eq!(whitespace_dot_ranges_with_mode("   ", true), vec![0..1, 1..2, 2..3]);
         assert_eq!(whitespace_dot_ranges_with_mode("hello world \r", true), vec![5..6, 11..12]);
+        assert_eq!(whitespace_dot_ranges("a\u{2002}b"), vec![1..2]);
+        assert_eq!(whitespace_dot_ranges("a\u{00A0}b"), vec![1..2]);
+        assert_eq!(
+            whitespace_dot_ranges("@@@02q6jlKIJ \u{2002}\u{2002}\u{2002}\u{2002}\u{2002}test"),
+            vec![12..18]
+        );
+        assert_eq!(
+            whitespace_dot_ranges_with_mode("@@@02q6jlKIJ \u{2002}\u{2002}\u{2002}\u{2002}\u{2002}test", true),
+            vec![12..13, 13..14, 14..15, 15..16, 16..17, 17..18]
+        );
     }
 
     #[test]
@@ -2332,3 +2365,190 @@
             });
         });
     }
+
+#[test]
+fn link_targets_lose_parent_dir_segments() {
+    let path = std::path::Path::new("Работа/АСТРАЛИНУКС/../../Люди/Сергей Кот.md");
+    assert_eq!(
+        super::nav::lexical_normalize(path),
+        std::path::PathBuf::from("Люди/Сергей Кот.md")
+    );
+}
+
+
+#[test]
+fn unicode_spaces_produce_whitespace_dot_quads() {
+    gpui::Application::new().run(|cx: &mut gpui::App| {
+        crate::fonts::register_embedded_fonts(cx);
+        let _ = cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+            let line = "@@@02q6jlKIJ \u{2002}\u{2002}\u{2002}\u{2002}\u{2002}test";
+            let typography = crate::settings::EditorTypography::default();
+            let font = gpui::SharedString::from("Inter");
+            let classified = crate::markdown::classify_line(line, None);
+            let v = crate::markdown::VisualRow {
+                line_idx: 0,
+                sub_idx: 0,
+                is_last_sub: true,
+                char_start: 0,
+                char_end: line.chars().count(),
+            };
+            let row = shape_row(
+                window.text_system(),
+                line,
+                &classified,
+                &v,
+                true,
+                &crate::markdown::InlineReveal::None,
+                &typography,
+                &font,
+                7.7,
+            );
+            let quads = whitespace_dot_quads(line, &row, 24.0, 1.0, &[], None, false, 0.0);
+            assert_eq!(quads.len(), 6, "space + 5x U+2002 must each get a whitespace dot");
+
+            cx.quit();
+            struct DummyView;
+            impl gpui::Render for DummyView {
+                fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                    gpui::div()
+                }
+            }
+            cx.new(|_| DummyView)
+        });
+    });
+}
+
+#[test]
+fn sidebar_width_snaps_to_device_grid_within_bounds() {
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        let min_w = 160.0;
+        let max_w = 483.3;
+        for step in 0..80 {
+            let raw = 155.0 + step as f32 * 4.37;
+            let snapped = super::geometry::snap_clamped_sidebar_width(raw, min_w, max_w, scale);
+            assert!(
+                snapped >= min_w && snapped <= max_w,
+                "snapped width {snapped} out of [{min_w}, {max_w}] at scale {scale}"
+            );
+            let dev_px = snapped * scale;
+            assert!(
+                (dev_px - dev_px.round()).abs() < 1e-3,
+                "snapped width {snapped} ({dev_px} dev px) off grid at scale {scale}"
+            );
+        }
+    }
+}
+
+#[test]
+fn active_tab_caps_rasterize_cleanly_across_widths_and_dpi() {
+    assert!(super::tab_bar::compute_active_tab_chrome_layout(
+        gpui::Bounds::new(gpui::point(px(0.0), px(0.0)), gpui::size(px(0.0), px(38.0))),
+        4.0,
+        1.0,
+        1.0,
+    )
+    .is_none());
+
+    let fill = gpui::rgb(0x1e1e2e);
+    let stroke = gpui::rgb(0xf9e2af);
+
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        let border_h = crate::snap::frame_border_px(scale);
+        for w in [160.0_f32, 56.0, 24.0, 16.0, 8.0, 4.0] {
+            let bounds = gpui::Bounds::new(
+                gpui::point(px(120.0), px(0.0)),
+                gpui::size(px(w), px(38.0)),
+            );
+            let layout = super::tab_bar::compute_active_tab_chrome_layout(
+                bounds, 4.0, border_h, scale,
+            )
+            .expect("valid chrome layout");
+            assert!(
+                layout.left_inner_end_dev <= layout.right_inner_start_dev,
+                "caps must not overlap at width={w}, scale={scale}"
+            );
+            let caps = super::tab_bar::get_or_build_active_tab_caps(
+                layout.cap_w,
+                layout.cap_h,
+                layout.border_dev,
+                layout.r_flare_dev,
+                layout.r_top_dev,
+                fill,
+                stroke,
+            )
+            .expect("cap sprites must rasterize");
+            let expected_size = gpui::size(
+                gpui::DevicePixels(layout.cap_w as i32),
+                gpui::DevicePixels(layout.cap_h as i32),
+            );
+            assert_eq!(caps.left_fill.size(0), expected_size);
+            assert_eq!(caps.right_fill.size(0), expected_size);
+            assert_eq!(caps.left_stroke.size(0), expected_size);
+            assert_eq!(caps.right_stroke.size(0), expected_size);
+        }
+    }
+
+    // At 150% DPI (border_dev = 2), straight wall / top / base segments keep a crisp
+    // outer pixel (alpha = 255) and a slightly translucent inner edge matching the corners.
+    let scale = 1.5_f32;
+    let border_h = crate::workspace::snap_split_px(1.0, scale);
+    let bounds = gpui::Bounds::new(
+        gpui::point(px(120.0), px(0.0)),
+        gpui::size(px(160.0), px(38.0)),
+    );
+    let layout = super::tab_bar::compute_active_tab_chrome_layout(bounds, 4.0, border_h, scale)
+        .expect("1.5x chrome layout");
+    assert_eq!(layout.border_dev, 2);
+    let caps = super::tab_bar::get_or_build_active_tab_caps(
+        layout.cap_w,
+        layout.cap_h,
+        layout.border_dev,
+        layout.r_flare_dev,
+        layout.r_top_dev,
+        fill,
+        stroke,
+    )
+    .expect("1.5x cap sprites");
+    let bytes = caps.left_stroke.as_bytes(0).expect("left_stroke bytes");
+    let alpha_at = |x: u32, y: u32| -> u8 {
+        let idx = ((y * layout.cap_w + x) * 4 + 3) as usize;
+        bytes[idx]
+    };
+
+    let mid_y = layout.cap_h / 2;
+    assert_eq!(alpha_at(layout.r_flare_dev, mid_y), 255);
+    let wall_inner_a = alpha_at(layout.r_flare_dev + 1, mid_y);
+    assert!(
+        (215..=240).contains(&wall_inner_a),
+        "expected subtle uniform translucency on inner vertical wall, got {wall_inner_a}"
+    );
+
+    let top_x = layout.cap_w - 1;
+    let top_outer_a = alpha_at(top_x, 0);
+    assert!(
+        (170..=215).contains(&top_outer_a),
+        "expected subtle translucent upper pixel of top line at corner, got {top_outer_a}"
+    );
+    assert_eq!(alpha_at(top_x, 1), 255);
+
+    let base_upper_a = alpha_at(0, layout.cap_h - 2);
+    let base_lower_a = alpha_at(0, layout.cap_h - 1);
+    assert_eq!(base_upper_a, 255);
+    assert!(
+        (170..=215).contains(&base_lower_a),
+        "expected subtle translucent lower pixel of bottom line at corner, got {base_lower_a}"
+    );
+}
+
+#[test]
+fn frame_border_px_snaps_to_rounded_scale_pixels() {
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        let px_w = crate::snap::frame_border_px(scale);
+        let expected = scale.round().max(1.0);
+        assert!(
+            (px_w * scale - expected).abs() < 1e-4,
+            "expected {expected} device pixels at scale {scale}, got {}",
+            px_w * scale
+        );
+    }
+}

@@ -99,6 +99,22 @@ pub static PERF_LOG_ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::ne
 
 pub static LAST_LOG_INSTANT: std::sync::OnceLock<std::sync::Mutex<std::time::Instant>> = std::sync::OnceLock::new();
 
+/// Coalesces freed heap blocks and trims uncommitted pages from the Windows
+/// working set after heavy temporary structures (e.g. a large graph) are
+/// dropped, so Task Manager reflects the reclaimed RAM right away.
+pub(crate) fn trim_process_memory() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::System::Memory::{
+            GetProcessHeap, HeapCompact, SetProcessWorkingSetSizeEx,
+        };
+        const CURRENT_PROCESS: HANDLE = -1isize as HANDLE;
+        HeapCompact(GetProcessHeap(), 0);
+        SetProcessWorkingSetSizeEx(CURRENT_PROCESS, usize::MAX, usize::MAX, 0);
+    }
+}
+
 fn delta_time_str() -> String {
     let mutex = LAST_LOG_INSTANT.get_or_init(|| std::sync::Mutex::new(std::time::Instant::now()));
     let mut guard = mutex.lock().unwrap();

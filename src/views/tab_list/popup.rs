@@ -1,18 +1,34 @@
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use gpui::{
     canvas, div, point, prelude::*, px, uniform_list, AnyElement, Bounds, ClipboardItem, Context,
     DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, ScrollHandle, ScrollWheelEvent, SharedString,
+    MouseMoveEvent, Pixels, Point, ScrollHandle, ScrollWheelEvent, SharedString, Task,
     UniformListScrollHandle, Window,
 };
 use crate::blink_manager::BlinkManager;
 use crate::icons;
 use crate::snap::{snap_x, snapped_span};
-use crate::theme::Theme;
+use crate::theme::{Theme, MENU_ITEM_FONT_SIZE};
+use crate::views::scrollbar::{
+    overlay_scrollbar, ScrollbarDrag, ScrollbarGeometry, ScrollbarStyle,
+};
 use super::model::*;
+
+const POPUP_SCROLLBAR_STYLE: ScrollbarStyle = ScrollbarStyle {
+    track_w: 12.0,
+    thumb_w: 5.0,
+    thumb_w_active: 7.0,
+    thumb_inset: 2.0,
+    min_thumb_h: 24.0,
+    track_right_offset: 0.0,
+};
+
+/// Emitted when [`TabListPopup`]'s delayed row hover tooltip appears or hides.
+#[derive(Clone, Copy, Debug)]
+pub struct TabListTooltipEvent;
 
 /// Dropdown list of open tabs with cursor driven scrolling.
 pub struct TabListPopup {
@@ -42,11 +58,25 @@ pub struct TabListPopup {
     width_full: bool,
     show_icons: bool,
     subtitle_below: bool,
+    palette_modal: bool,
+    embedded: bool,
+    highlight_matches: bool,
+    hover_tooltip_delay: Option<Duration>,
+    hover_tooltip_seq: u64,
+    hover_tooltip_hovered_ix: Option<usize>,
+    hover_tooltip_cursor_pos: Point<Pixels>,
+    hover_tooltip_visible: Option<(usize, String, f32, f32)>,
+    hover_tooltip_task: Option<Task<()>>,
+    footer_hints: Option<(SharedString, SharedString, SharedString)>,
     custom_row_height: Option<f32>,
     search_enabled: bool,
+    external_filter: bool,
     search_placeholder: SharedString,
     search_query: String,
     no_matches_label: SharedString,
+    /// When set, the typed search text is offered as an extra row under this
+    /// label and selected like any other entry (id `tabs.len()`).
+    custom_entry_label: Option<SharedString>,
     filtered_indices: Vec<usize>,
     cursor_filtered_ix: Option<usize>,
     search_cursor_pos: usize,
@@ -55,6 +85,7 @@ pub struct TabListPopup {
     search_is_focused: bool,
     search_box_origin_x: Rc<Cell<f32>>,
     blink: BlinkManager,
+    scrollbar_drag: ScrollbarDrag,
 }
 
 /// Returns the normalized word range `(start, end)` around character index `pos`.
@@ -75,6 +106,30 @@ pub(crate) fn search_word_range_at(text: &str, pos: usize) -> (usize, usize) {
         end += 1;
     }
     (start, end)
+}
+
+pub(super) fn match_rank(tab: &TabEntry, q: &str, ix: usize) -> Option<(u8, u8, usize)> {
+    let title_lower = tab.title.to_lowercase();
+    let folder_rank = if tab.icon == icons::ICON_FOLDER { 1u8 } else { 0u8 };
+    let root_rank = if tab.subtitle.is_none() { 0u8 } else { 1u8 };
+
+    if title_lower == q {
+        return Some((folder_rank, root_rank, ix));
+    }
+    if title_lower.starts_with(q) {
+        return Some((2 + folder_rank, root_rank, ix));
+    }
+    if title_lower.contains(q) {
+        return Some((4 + folder_rank, root_rank, ix));
+    }
+    let sub_match = tab
+        .subtitle
+        .as_ref()
+        .is_some_and(|s| s.to_lowercase().contains(q));
+    if sub_match {
+        return Some((6 + folder_rank, root_rank, ix));
+    }
+    None
 }
 
 impl TabListPopup {
@@ -114,11 +169,23 @@ impl TabListPopup {
             width_full: false,
             show_icons: true,
             subtitle_below: false,
+            palette_modal: false,
+            embedded: false,
+            highlight_matches: false,
+            hover_tooltip_delay: None,
+            hover_tooltip_seq: 0,
+            hover_tooltip_hovered_ix: None,
+            hover_tooltip_cursor_pos: point(px(0.0), px(0.0)),
+            hover_tooltip_visible: None,
+            hover_tooltip_task: None,
+            footer_hints: None,
             custom_row_height: None,
             search_enabled: false,
+            external_filter: false,
             search_placeholder: SharedString::from("Поиск..."),
             search_query: String::new(),
             no_matches_label: SharedString::from("Ничего не найдено"),
+            custom_entry_label: None,
             filtered_indices,
             cursor_filtered_ix: None,
             search_cursor_pos: 0,
@@ -127,6 +194,7 @@ impl TabListPopup {
             search_is_focused: false,
             search_box_origin_x: Rc::new(Cell::new(0.0)),
             blink: BlinkManager::new(),
+            scrollbar_drag: ScrollbarDrag::default(),
         }
     }
 
@@ -180,7 +248,7 @@ impl TabListPopup {
         } else {
             let run = gpui::TextRun {
                 len: self.search_query.len(),
-                font: gpui::font("Segoe UI"),
+                font: gpui::font(crate::fonts::ui_font_family()),
                 color: Default::default(),
                 underline: Default::default(),
                 strikethrough: None,
@@ -188,7 +256,7 @@ impl TabListPopup {
             };
             let shaped = window.text_system().shape_line(
                 SharedString::from(self.search_query.clone()),
-                px(12.0),
+                px(self.search_font_size()),
                 &[run],
                 None,
             );
@@ -238,30 +306,113 @@ impl TabListPopup {
         self
     }
 
-    /// Updates filtered tab indices based on current search query.
+    /// Offers the typed search text as a selectable row. The row is appended
+    /// to the filtered list and emits `Activate(tabs.len())`; the parent reads
+    /// the text back through [`Self::search_query`].
+    pub fn with_custom_entry(mut self, label: impl Into<SharedString>) -> Self {
+        self.custom_entry_label = Some(label.into());
+        self
+    }
+
+    /// Overrides the "no matches" empty state text.
+    pub fn with_no_matches_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.no_matches_label = label.into();
+        self
+    }
+
+    /// Replaces the entry list and optionally resets the search query.
+    pub fn set_entries(
+        &mut self,
+        tabs: Vec<TabEntry>,
+        active_ix: Option<usize>,
+        clear_search: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_ix = match active_ix {
+            Some(ix) if !tabs.is_empty() && ix < tabs.len() => Some(ix),
+            _ => None,
+        };
+        self.tabs = tabs;
+        if clear_search {
+            self.search_query.clear();
+            self.search_cursor_pos = 0;
+            self.search_selection_anchor = None;
+        }
+        self.update_filter();
+        cx.notify();
+    }
+
+    /// Enables list filtering and custom-entry suggestions without rendering an
+    /// internal search bar (used when a parent input drives the query).
+    pub fn with_external_filter(mut self) -> Self {
+        self.external_filter = true;
+        self
+    }
+
+    /// Updates the filter text from an external input and refreshes matches.
+    pub fn set_filter_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.search_query = query.to_string();
+        self.update_filter();
+        cx.notify();
+    }
+
+    /// Steps keyboard selection up or down when driven by an external input.
+    pub fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.move_selection(delta, cx);
+    }
+
+    /// Returns the activation ID currently highlighted in the filtered list.
+    pub fn selected_activation_id(&self) -> Option<usize> {
+        let ix = self
+            .cursor_filtered_ix
+            .and_then(|c_ix| self.filtered_indices.get(c_ix))
+            .copied()?;
+        if ix >= self.tabs.len() && self.custom_entry_label.is_some() {
+            Some(ix)
+        } else {
+            self.tabs.get(ix).map(|tab| tab.id)
+        }
+    }
+
+    #[inline]
+    fn uses_filtered_list(&self) -> bool {
+        self.search_enabled || self.external_filter
+    }
+
+    /// Current text of the search bar.
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+
+    /// Updates filtered tab indices based on current search query, ranking
+    /// exact file matches above folders and subtitle-only matches.
     fn update_filter(&mut self) {
-        if !self.search_enabled || self.search_query.trim().is_empty() {
+        let query = self.search_query.trim();
+        if !self.uses_filtered_list() || query.is_empty() {
             self.filtered_indices = (0..self.tabs.len()).collect();
         } else {
-            let q = self.search_query.trim().to_lowercase();
-            self.filtered_indices = self
+            let q = query.to_lowercase();
+            let mut scored: Vec<((u8, u8, usize), usize)> = self
                 .tabs
                 .iter()
                 .enumerate()
-                .filter_map(|(ix, tab)| {
-                    let title_match = tab.title.to_lowercase().contains(&q);
-                    let sub_match = tab
+                .filter_map(|(ix, tab)| match_rank(tab, &q, ix).map(|rank| (rank, ix)))
+                .collect();
+            scored.sort_unstable_by_key(|(rank, _)| *rank);
+            self.filtered_indices = scored.into_iter().map(|(_, ix)| ix).collect();
+        }
+        if self.custom_entry_label.is_some() {
+            let q = query.to_lowercase();
+            let exact_match = self.tabs.iter().any(|tab| {
+                tab.title.to_lowercase() == q
+                    || tab
                         .subtitle
                         .as_ref()
-                        .map(|s| s.to_lowercase().contains(&q))
-                        .unwrap_or(false);
-                    if title_match || sub_match {
-                        Some(ix)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
+                        .is_some_and(|subtitle| subtitle.to_lowercase() == q)
+            });
+            if !query.is_empty() && !exact_match {
+                self.filtered_indices.push(self.tabs.len());
+            }
         }
         self.cursor_filtered_ix = if self.filtered_indices.is_empty() {
             None
@@ -306,6 +457,111 @@ impl TabListPopup {
         self
     }
 
+    /// Styles the popup like the centered Command Palette (`Ctrl+P`) with 14px
+    /// search/item typography, taller search bar, card background, and larger rounding.
+    pub fn as_palette_modal(mut self) -> Self {
+        self.palette_modal = true;
+        if self.custom_row_height.is_none() {
+            self.custom_row_height = Some(38.0);
+        }
+        self
+    }
+
+    /// Configures the popup for embedding inside an existing modal dialog:
+    /// omits the outer drop shadow and lets the parent modal handle outside-clicks.
+    pub fn as_embedded(mut self) -> Self {
+        self.embedded = true;
+        self
+    }
+
+    /// Highlights matched search query terms inside row titles.
+    pub fn with_highlight_matches(mut self) -> Self {
+        self.highlight_matches = true;
+        self
+    }
+
+    /// Shows a delayed tooltip with the full row title when the cursor lingers over a row.
+    pub fn with_hover_tooltip_delay(mut self, delay: Duration) -> Self {
+        self.hover_tooltip_delay = Some(delay);
+        self
+    }
+
+    /// Returns the currently visible delayed hover tooltip `(text, window_x, window_y)`.
+    pub fn hover_tooltip(&self) -> Option<(&str, f32, f32)> {
+        self.hover_tooltip_visible
+            .as_ref()
+            .map(|(_, text, x, y)| (text.as_str(), *x, *y))
+    }
+
+    fn clear_hover_tooltip(&mut self, cx: &mut Context<Self>) {
+        self.hover_tooltip_seq = self.hover_tooltip_seq.wrapping_add(1);
+        self.hover_tooltip_hovered_ix = None;
+        self.hover_tooltip_task = None;
+        if self.hover_tooltip_visible.take().is_some() {
+            cx.emit(TabListTooltipEvent);
+            cx.notify();
+        }
+    }
+
+    fn schedule_hover_tooltip(
+        &mut self,
+        tab_ix: Option<usize>,
+        pos: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(delay) = self.hover_tooltip_delay else {
+            return;
+        };
+        let Some(tab_ix) = tab_ix.filter(|&ix| ix < self.tabs.len()) else {
+            self.clear_hover_tooltip(cx);
+            return;
+        };
+        if self.hover_tooltip_hovered_ix == Some(tab_ix)
+            && (pos.x - self.hover_tooltip_cursor_pos.x).abs() <= px(3.0)
+            && (pos.y - self.hover_tooltip_cursor_pos.y).abs() <= px(3.0)
+        {
+            return;
+        }
+        self.clear_hover_tooltip(cx);
+        self.hover_tooltip_seq = self.hover_tooltip_seq.wrapping_add(1);
+        let seq = self.hover_tooltip_seq;
+        self.hover_tooltip_hovered_ix = Some(tab_ix);
+        self.hover_tooltip_cursor_pos = pos;
+        self.hover_tooltip_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.hover_tooltip_seq == seq && this.hover_tooltip_hovered_ix == Some(tab_ix) {
+                    if let Some(tab) = this.tabs.get(tab_ix) {
+                        this.hover_tooltip_visible = Some((
+                            tab_ix,
+                            tab.title.to_string(),
+                            f32::from(pos.x),
+                            f32::from(pos.y),
+                        ));
+                        cx.emit(TabListTooltipEvent);
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Shows Obsidian-style keyboard hint footer (`↑↓ nav`, `↵ use`, `esc cancel`).
+    pub fn with_footer_hints(
+        mut self,
+        navigate: impl Into<SharedString>,
+        use_item: impl Into<SharedString>,
+        cancel: impl Into<SharedString>,
+    ) -> Self {
+        self.footer_hints = Some((navigate.into(), use_item.into(), cancel.into()));
+        self
+    }
+
+    #[inline]
+    fn search_font_size(&self) -> f32 {
+        if self.palette_modal { 14.0 } else { 12.0 }
+    }
+
     /// Current height of each row in the list.
     pub fn row_h(&self) -> f32 {
         self.custom_row_height.unwrap_or(ROW_HEIGHT)
@@ -326,7 +582,22 @@ impl TabListPopup {
         self.scroll.0.borrow().base_handle.clone()
     }
 
-    /// Maps the absolute cursor position to a target offset.
+    fn scrollbar_geometry(&self, list_h: Pixels) -> Option<ScrollbarGeometry> {
+        let track_h = f32::from(list_h);
+        let row_h = self.row_h();
+        let content_h = self.filtered_indices.len() as f32 * row_h;
+        let max_offset = (content_h - track_h).max(0.0);
+        let base = self.base_handle();
+        ScrollbarGeometry::new(
+            f32::from(self.bounds.get().origin.y),
+            track_h,
+            max_offset,
+            -f32::from(base.offset().y),
+            &POPUP_SCROLLBAR_STYLE,
+        )
+    }
+
+    /// Maps the absolute cursor position to a target offset (or follows thumb drag).
     ///
     /// The repaint at the end is unconditional, and that is not an optimisation detail:
     /// the hover highlight is computed from the cursor position while a frame is built
@@ -334,32 +605,67 @@ impl TabListPopup {
     /// it. A cursor that lands on a row in a single jump produces exactly one event,
     /// so gating `notify` behind "the offset changed" would leave that row unlit.
     /// Everything above only decides the offset.
-    fn on_mouse_move(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        if self.search_enabled && self.cursor_filtered_ix.is_some() {
+    fn on_mouse_move(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        if self.scrollbar_drag.active {
+            self.clear_hover_tooltip(cx);
+            let bounds = self.bounds.get();
+            if let Some(geom) = self.scrollbar_geometry(bounds.size.height) {
+                self.target_y = None;
+                geom.apply_drag(&self.base_handle(), &self.scrollbar_drag, f32::from(pos.y));
+                cx.notify();
+            }
+            return;
+        }
+        if self.uses_filtered_list() && self.cursor_filtered_ix.is_some() {
             self.cursor_filtered_ix = None;
         }
-        match self.last_mouse_y {
-            // The first event only primes the reference point: the cursor still sits over the
-            // chevron that opened the panel, so acting on it would make the list jump.
-            None => self.last_mouse_y = Some(y),
-            // The distance is measured from the last *accepted* position, so a slow move
-            // accumulates instead of being dropped event by event.
-            Some(anchor) if (y - anchor).abs() >= px(MIN_MOVE) => {
-                self.last_mouse_y = Some(y);
+        let bounds = self.bounds.get();
+        let in_scrollbar_lane = bounds.size.height > px(0.0)
+            && self.scrollbar_geometry(bounds.size.height).is_some()
+            && f32::from(pos.x)
+                >= f32::from(bounds.origin.x + bounds.size.width) - POPUP_SCROLLBAR_STYLE.track_w;
+        let inside_list_rows = !in_scrollbar_lane
+            && bounds.size.height > px(0.0)
+            && pos.y >= bounds.origin.y
+            && pos.y <= bounds.origin.y + bounds.size.height;
 
-                let bounds = self.bounds.get();
-                let base = self.base_handle();
-                let max_scroll = base.max_offset().height;
-                if bounds.size.height > px(0.0) && max_scroll >= px(MIN_SCROLL_RANGE) {
-                    self.target_y = Some(cursor_target_offset(
-                        y,
-                        bounds.origin.y,
-                        bounds.size.height,
-                        max_scroll,
-                    ));
+        if inside_list_rows {
+            let y = pos.y;
+            match self.last_mouse_y {
+                // The first event only primes the reference point: the cursor still sits over the
+                // chevron that opened the panel, so acting on it would make the list jump.
+                None => self.last_mouse_y = Some(y),
+                // The distance is measured from the last *accepted* position, so a slow move
+                // accumulates instead of being dropped event by event.
+                Some(anchor) if (y - anchor).abs() >= px(MIN_MOVE) => {
+                    self.last_mouse_y = Some(y);
+
+                    let base = self.base_handle();
+                    let max_scroll = base.max_offset().height;
+                    if max_scroll >= px(MIN_SCROLL_RANGE) {
+                        self.target_y = Some(cursor_target_offset(
+                            y,
+                            bounds.origin.y,
+                            bounds.size.height,
+                            max_scroll,
+                        ));
+                    }
                 }
+                Some(_) => {}
             }
-            Some(_) => {}
+            let hovered_tab_ix = hover_row_at(
+                f32::from(pos.y),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.height),
+                f32::from(self.base_handle().offset().y),
+                self.row_h(),
+                self.filtered_indices.len(),
+            )
+            .and_then(|fp| self.filtered_indices.get(fp).copied());
+            self.schedule_hover_tooltip(hovered_tab_ix, pos, cx);
+        } else {
+            self.last_mouse_y = None;
+            self.clear_hover_tooltip(cx);
         }
 
         // Unconditional repaint: the hover highlight needs it (see the note on this function).
@@ -368,11 +674,12 @@ impl TabListPopup {
 
     /// Moves the highlight and keeps it visible.
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.clear_hover_tooltip(cx);
         let count = self.filtered_indices.len();
         if count == 0 {
             return;
         }
-        let cur = if self.search_enabled {
+        let cur = if self.uses_filtered_list() {
             self.cursor_filtered_ix
         } else {
             self.active_ix
@@ -387,7 +694,7 @@ impl TabListPopup {
                 }
             }
         };
-        if self.search_enabled {
+        if self.uses_filtered_list() {
             self.cursor_filtered_ix = Some(next);
         } else {
             self.active_ix = Some(next);
@@ -401,7 +708,7 @@ impl TabListPopup {
     /// Picks the offset that shows the highlighted row with the least movement.
     /// Applied directly on the next frame (see [`animate`]).
     fn scroll_selection_into_view(&mut self) {
-        let target_pos = if self.search_enabled {
+        let target_pos = if self.uses_filtered_list() {
             self.cursor_filtered_ix
         } else {
             self.active_ix
@@ -513,7 +820,23 @@ impl TabListPopup {
     /// Renders a single row: icon, title, optional subtitle, and a check mark
     /// for the active row only.
     fn render_row(&self, ix: usize, hovered: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = &self.tabs[ix];
+        let custom_entry = if ix >= self.tabs.len() {
+            Some(TabEntry {
+                id: ix,
+                title: SharedString::from(self.search_query.trim().to_owned()),
+                subtitle: self.custom_entry_label.clone(),
+                icon: icons::ICON_PLUS,
+                font_family: None,
+                dot_color: None,
+                trailing_icon: None,
+            })
+        } else {
+            None
+        };
+        let tab = match &custom_entry {
+            Some(entry) => entry,
+            None => &self.tabs[ix],
+        };
         let id = tab.id;
         let title = tab.title.clone();
         let subtitle = tab.subtitle.clone();
@@ -521,7 +844,7 @@ impl TabListPopup {
         let font_family = tab
             .font_family
             .clone()
-            .unwrap_or_else(|| SharedString::from("Segoe UI"));
+            .unwrap_or_else(|| SharedString::from(crate::fonts::ui_font_family()));
         let trailing_icon = tab.trailing_icon;
         let is_active = self.active_ix == Some(ix);
 
@@ -564,6 +887,33 @@ impl TabListPopup {
             // hitbox sharing the cursor point, i.e. both rows on a seam.
             .when(hovered, move |row| row.bg(bg_hover));
 
+        let title_font_size = if self.palette_modal { 14.0 } else { MENU_ITEM_FONT_SIZE };
+        let subtitle_font_size = if self.palette_modal {
+            12.0
+        } else if self.subtitle_below {
+            11.0
+        } else {
+            12.0
+        };
+
+        let title_el: AnyElement = if self.highlight_matches
+            && self.uses_filtered_list()
+            && ix < self.tabs.len()
+            && !self.search_query.trim().is_empty()
+        {
+            let terms = crate::views::goto_search::highlight_query_terms(&self.search_query);
+            crate::views::goto_search::highlight_terms(
+                &title,
+                &terms,
+                text_primary,
+                hovered,
+                &self.theme,
+            )
+            .into_any_element()
+        } else {
+            title.into_any_element()
+        };
+
         let row = if self.subtitle_below {
             let has_leading = leading.is_some();
             row.child(
@@ -584,17 +934,17 @@ impl TabListPopup {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(title_font_size))
                                     .font_family(font_family)
                                     .text_color(text_primary)
-                                    .child(title),
+                                    .child(title_el),
                             ),
                     )
                     .when_some(subtitle, |col, subtitle| {
                         col.child(
                             div()
                                 .truncate()
-                                .text_size(px(11.0))
+                                .text_size(px(subtitle_font_size))
                                 .text_color(text_muted)
                                 .when(has_leading, |d| d.pl(px(22.0)))
                                 .child(subtitle),
@@ -608,17 +958,17 @@ impl TabListPopup {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
+                        .text_size(px(title_font_size))
                         .font_family(font_family)
                         .text_color(text_primary)
-                        .child(title),
+                        .child(title_el),
                 )
                 .when_some(subtitle, |row, subtitle| {
                     row.child(
                         div()
                             .flex_shrink_0()
                             .ml_1p5()
-                            .text_xs()
+                            .text_size(px(subtitle_font_size))
                             .text_color(text_muted)
                             .child(subtitle),
                     )
@@ -671,7 +1021,7 @@ impl TabListPopup {
             .child(icons::icon(icon, ICON_SIZE, self.theme.text_secondary))
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(MENU_ITEM_FONT_SIZE))
                     .text_color(self.theme.text_primary)
                     .child(label),
             )
@@ -741,15 +1091,23 @@ impl TabListPopup {
 
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
             background_color: None,
         };
+        let search_font_size = self.search_font_size();
+        let (bar_h, box_h, caret_top, caret_h, search_icon_sz, clear_icon_sz) =
+            if self.palette_modal {
+                (48.0, 22.0, 2.0, 18.0, 15.0, 12.0)
+            } else {
+                (32.0, 16.0, 0.0, 16.0, 13.0, 10.0)
+            };
+
         let shaped = window.text_system().shape_line(
             SharedString::from(query.clone()),
-            px(12.0),
+            px(search_font_size),
             &[run],
             None,
         );
@@ -785,7 +1143,7 @@ impl TabListPopup {
             .flex_row()
             .items_center()
             .gap_2()
-            .h(px(32.0))
+            .h(px(bar_h))
             .px_3()
             .cursor(gpui::CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -803,7 +1161,7 @@ impl TabListPopup {
                 } else {
                     let run = gpui::TextRun {
                         len: this.search_query.len(),
-                        font: gpui::font("Segoe UI"),
+                        font: gpui::font(crate::fonts::ui_font_family()),
                         color: Default::default(),
                         underline: Default::default(),
                         strikethrough: None,
@@ -811,7 +1169,7 @@ impl TabListPopup {
                     };
                     let shaped = window.text_system().shape_line(
                         SharedString::from(this.search_query.clone()),
-                        px(12.0),
+                        px(this.search_font_size()),
                         &[run],
                         None,
                     );
@@ -842,13 +1200,13 @@ impl TabListPopup {
                 }
                 cx.notify();
             }))
-            .child(icons::icon(icons::ICON_SEARCH, 13.0, theme.text_muted))
+            .child(icons::icon(icons::ICON_SEARCH, search_icon_sz, theme.text_muted))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_w_0()
-                    .h(px(16.0))
+                    .h(px(box_h))
                     .child(
                         gpui::canvas(
                             move |bounds, _, _| {
@@ -865,9 +1223,9 @@ impl TabListPopup {
                             div()
                                 .absolute()
                                 .left(px(sel_x1))
-                                .top(px(0.0))
+                                .top(px(caret_top))
                                 .w(px(sel_w))
-                                .h(px(16.0))
+                                .h(px(caret_h))
                                 .bg(theme.selection_bg)
                                 .rounded_xs(),
                         )
@@ -876,17 +1234,17 @@ impl TabListPopup {
                     .child(
                         if query.is_empty() {
                             div()
-                                .font_family("Segoe UI")
-                                .text_xs()
-                                .line_height(px(16.0))
+                                .font_family(crate::fonts::ui_font_family())
+                                .text_size(px(search_font_size))
+                                .line_height(px(box_h))
                                 .text_color(theme.text_muted)
                                 .whitespace_nowrap()
                                 .child(self.search_placeholder.clone())
                         } else {
                             div()
-                                .font_family("Segoe UI")
-                                .text_xs()
-                                .line_height(px(16.0))
+                                .font_family(crate::fonts::ui_font_family())
+                                .text_size(px(search_font_size))
+                                .line_height(px(box_h))
                                 .text_color(theme.text_primary)
                                 .whitespace_nowrap()
                                 .child(query.clone())
@@ -898,9 +1256,9 @@ impl TabListPopup {
                             div()
                                 .absolute()
                                 .left(px(cursor_x))
-                                .top(px(0.0))
+                                .top(px(caret_top))
                                 .w(px(1.5))
-                                .h(px(16.0))
+                                .h(px(caret_h))
                                 .bg(theme.accent)
                                 .rounded_xs(),
                         )
@@ -910,15 +1268,15 @@ impl TabListPopup {
                 bar.child(
                     div()
                         .id("tab-list-search-clear")
-                        .w(px(16.0))
-                        .h(px(16.0))
+                        .w(px(20.0))
+                        .h(px(20.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
                         .rounded_xs()
                         .hover(|h| h.bg(theme.bg_hover))
-                        .child(icons::icon(icons::ICON_CLOSE, 10.0, theme.text_muted))
+                        .child(icons::icon(icons::ICON_CLOSE, clear_icon_sz, theme.text_muted))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
@@ -927,6 +1285,7 @@ impl TabListPopup {
                             this.search_selection_anchor = None;
                             this.search_is_mouse_selecting = false;
                             this.reset_cursor_blink(cx);
+                            this.clear_hover_tooltip(cx);
                             this.update_filter();
                             window.focus(&this.focus_handle);
                             cx.notify();
@@ -948,9 +1307,17 @@ impl TabListPopup {
 
 impl Render for TabListPopup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let prev_offset_y = self.base_handle().offset().y;
         // Keep the animation alive until the offset reaches its target.
         if self.animate(window.scale_factor()) {
             window.request_animation_frame();
+        }
+        if self.hover_tooltip_delay.is_some() && self.base_handle().offset().y != prev_offset_y {
+            let new_ix = self
+                .last_mouse_y
+                .and_then(|_| self.hover_tab_ix())
+                .and_then(|fp| self.filtered_indices.get(fp).copied());
+            self.schedule_hover_tooltip(new_ix, self.hover_tooltip_cursor_pos, cx);
         }
 
         let pixel_scale = window.scale_factor();
@@ -973,39 +1340,50 @@ impl Render for TabListPopup {
         // The anchor top is not zero (the panel opens below the titlebar plus a gap), so
         // the free space below the anchor is what bounds the height, otherwise the panel
         // would run out of the window at the bottom.
-        let free_height = window.viewport_size().height
-            - px(WINDOW_ANCHOR_TOP + POPUP_GAP)
-            - px(WINDOW_MARGIN);
-        // The panel height is header + search + list viewport + its padding and border.
+        let free_height = if self.palette_modal {
+            (window.viewport_size().height - px(100.0)).max(px(200.0))
+        } else {
+            window.viewport_size().height - px(WINDOW_ANCHOR_TOP + POPUP_GAP) - px(WINDOW_MARGIN)
+        };
+        // The panel height is header + search + list viewport + footer + its padding and border.
         let header_h = if self.header.is_some() {
             px(HEADER_H)
         } else {
             px(0.0)
         };
         let search_h = if self.search_enabled {
-            px(37.0)
+            px(if self.palette_modal { 53.0 } else { 37.0 })
+        } else {
+            px(0.0)
+        };
+        let footer_h = if self.footer_hints.is_some() {
+            px(33.0)
         } else {
             px(0.0)
         };
         let chrome = px(PANEL_CHROME);
         let row_h = self.row_h();
-        let has_no_matches = self.search_enabled && self.filtered_indices.is_empty();
+        let has_no_matches = self.uses_filtered_list() && self.filtered_indices.is_empty();
         let list_h = if has_no_matches {
             px(44.0)
         } else {
             let lh = (px(row_h) * self.filtered_indices.len() as f32)
-                .min((free_height - header_h - search_h - chrome).max(px(0.0)));
+                .min((free_height - header_h - search_h - footer_h - chrome).max(px(0.0)));
             match self.max_list_h {
                 Some(cap) => lh.min(cap),
                 None => lh,
             }
         };
-        let height = header_h + search_h + list_h + chrome;
+        let height = header_h + search_h + list_h + footer_h + chrome;
 
         let bounds = self.bounds.clone();
         let count = self.filtered_indices.len();
 
-        let bg_panel = self.theme.bg_sidebar;
+        let bg_panel = if self.palette_modal {
+            self.theme.bg_card
+        } else {
+            self.theme.bg_sidebar
+        };
         let border = self.theme.border;
 
         let mut popup = div()
@@ -1021,7 +1399,7 @@ impl Render for TabListPopup {
         } else {
             popup = popup.w(self.custom_width.unwrap_or(px(LIST_WIDTH)));
         }
-        popup
+        popup = popup
             .h(height)
             .py(px(PANEL_PAD_Y))
             // Horizontal panel padding: every row (header and tabs) sits
@@ -1029,22 +1407,45 @@ impl Render for TabListPopup {
             .px_1p5()
             .bg(bg_panel)
             .border_1()
-            .border_color(border)
-            .rounded_md()
-            .shadow_lg()
+            .border_color(border);
+        if self.palette_modal {
+            popup = popup.rounded_xl().shadow_xl();
+        } else if self.embedded {
+            popup = popup.rounded_md();
+        } else {
+            popup = popup.rounded_md().shadow_lg();
+        }
+        popup
             .overflow_hidden()
             .track_focus(&self.focus_handle)
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                this.clear_hover_tooltip(cx);
+                if this.max_list_h.is_some() {
+                    this.target_y = None;
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if this.search_enabled && this.search_is_mouse_selecting {
                     this.handle_search_mouse_move(event, window, cx);
                 } else {
-                    this.on_mouse_move(event.position.y, cx);
+                    this.on_mouse_move(event.position, cx);
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.scrollbar_drag.active {
+                    this.scrollbar_drag.end();
+                    cx.notify();
+                }
                 if this.search_enabled && this.search_is_mouse_selecting {
                     this.handle_search_mouse_up(cx);
+                }
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.scrollbar_drag.active {
+                    this.scrollbar_drag.end();
+                    cx.notify();
                 }
             }))
             // Leaving the panel clears the manual highlight (see `hover_tab_ix`):
@@ -1052,15 +1453,18 @@ impl Render for TabListPopup {
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !hovered {
                     this.last_mouse_y = None;
+                    this.clear_hover_tooltip(cx);
                     if this.search_is_mouse_selecting {
                         this.search_is_mouse_selecting = false;
                     }
                     cx.notify();
                 }
             }))
-            .on_mouse_down_out(cx.listener(|_this, _event, _window, cx| {
-                cx.emit(TabListEvent::Dismiss);
-            }))
+            .when(!self.embedded, |d| {
+                d.on_mouse_down_out(cx.listener(|_this, _event, _window, cx| {
+                    cx.emit(TabListEvent::Dismiss);
+                }))
+            })
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 let key = event.keystroke.key.as_str();
                 let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
@@ -1085,15 +1489,19 @@ impl Render for TabListPopup {
                     }
                     "enter" => {
                         cx.stop_propagation();
-                        let target_tab = if this.search_enabled {
+                        let target_ix = if this.uses_filtered_list() {
                             this.cursor_filtered_ix
                                 .and_then(|c_ix| this.filtered_indices.get(c_ix))
-                                .and_then(|&tab_ix| this.tabs.get(tab_ix))
+                                .copied()
                         } else {
-                            this.active_ix.and_then(|ix| this.tabs.get(ix))
+                            this.active_ix
                         };
-                        if let Some(tab) = target_tab {
-                            cx.emit(TabListEvent::Activate(tab.id));
+                        if let Some(ix) = target_ix {
+                            if ix >= this.tabs.len() && this.custom_entry_label.is_some() {
+                                cx.emit(TabListEvent::Activate(ix));
+                            } else if let Some(tab) = this.tabs.get(ix) {
+                                cx.emit(TabListEvent::Activate(tab.id));
+                            }
                         }
                         return;
                     }
@@ -1105,6 +1513,7 @@ impl Render for TabListPopup {
                 }
 
                 this.reset_cursor_blink(cx);
+                this.clear_hover_tooltip(cx);
 
                 // Ctrl + A (Select All)
                 if ctrl && (key.eq_ignore_ascii_case("a") || key == "ф" || key == "Ф") {
@@ -1147,10 +1556,7 @@ impl Render for TabListPopup {
                     cx.stop_propagation();
                     if let Some(item) = cx.read_from_clipboard() {
                         if let Some(text) = item.text() {
-                            let filtered: String = text
-                                .chars()
-                                .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                                .collect();
+                            let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                             if !filtered.is_empty() {
                                 let mut chars: Vec<char> = this.search_query.chars().collect();
                                 let pos = if let Some((s_start, s_end)) = this.search_selection_range() {
@@ -1373,6 +1779,7 @@ impl Render for TabListPopup {
                     .min_h_0()
                     .w_full()
                     .when(has_no_matches, |parent| {
+                        let empty_font = if self.palette_modal { 14.0 } else { 12.0 };
                         parent.child(
                             div()
                                 .w_full()
@@ -1380,30 +1787,38 @@ impl Render for TabListPopup {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_xs()
+                                .text_size(px(empty_font))
                                 .text_color(self.theme.text_muted)
                                 .child(self.no_matches_label.clone()),
                         )
                     })
                     .when(!has_no_matches, |parent| {
+                        let scrollbar_geom = self.scrollbar_geometry(list_h);
+                        let has_scrollbar = scrollbar_geom.is_some();
+                        let suppress_wheel = self.max_list_h.is_none();
+                        let popup_entity = cx.entity().downgrade();
+                        let dragging = self.scrollbar_drag.active;
+                        let theme = self.theme.clone();
                         parent
                             .child(
                                 canvas(
                                     move |viewport, _window, _cx| bounds.set(viewport),
-                                    |viewport, _state, window, _cx| {
-                                        // Suppress the wheel and trackpad in the capture phase: before the event
-                                        // reaches the uniform_list listener (it fires earlier than any
-                                        // ancestor listener, so a regular on_scroll_wheel on top cannot
-                                        // intercept it). Scrolling is controlled only by the cursor position.
-                                        // The listener lives for one frame and is registered again in every
-                                        // paint — this is intentional in gpui, there is no leak. contains() is needed
-                                        // so the wheel is not swallowed outside the list: the listener is attached to the whole window.
+                                    move |viewport, _state, window, _cx| {
+                                        let entity = popup_entity.clone();
                                         window.on_mouse_event(
                                             move |event: &ScrollWheelEvent, phase, _window, cx| {
                                                 if phase == DispatchPhase::Capture
                                                     && viewport.contains(&event.position)
                                                 {
-                                                    cx.stop_propagation();
+                                                    if suppress_wheel {
+                                                        cx.stop_propagation();
+                                                    } else {
+                                                        let _ = entity.update(cx, |this, cx| {
+                                                            this.clear_hover_tooltip(cx);
+                                                            this.target_y = None;
+                                                            cx.notify();
+                                                        });
+                                                    }
                                                 }
                                             },
                                         );
@@ -1413,26 +1828,81 @@ impl Render for TabListPopup {
                                 .size_full(),
                             )
                             .child(
-                                uniform_list(
-                                    "tab-list-popup-rows",
-                                    count,
-                                    cx.processor(|this, range: Range<usize>, _window, cx| {
-                                        let hover = this.hover_tab_ix();
-                                        range
-                                            .map(|filtered_pos| {
-                                                let tab_ix = this.filtered_indices[filtered_pos];
-                                                let is_hovered = hover == Some(filtered_pos)
-                                                    || this.cursor_filtered_ix == Some(filtered_pos);
-                                                this.render_row(tab_ix, is_hovered, cx)
-                                            })
-                                            .collect::<Vec<_>>()
-                                    }),
-                                )
-                                .track_scroll(self.scroll.clone())
-                                .size_full(),
+                                div()
+                                    .size_full()
+                                    .when(has_scrollbar, |d| d.pr(px(12.0)))
+                                    .child(
+                                        uniform_list(
+                                            "tab-list-popup-rows",
+                                            count,
+                                            cx.processor(|this, range: Range<usize>, _window, cx| {
+                                                let hover = this.hover_tab_ix();
+                                                range
+                                                    .map(|filtered_pos| {
+                                                        let tab_ix =
+                                                            this.filtered_indices[filtered_pos];
+                                                        let is_hovered = hover
+                                                            == Some(filtered_pos)
+                                                            || this.cursor_filtered_ix
+                                                                == Some(filtered_pos);
+                                                        this.render_row(tab_ix, is_hovered, cx)
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                            }),
+                                        )
+                                        .track_scroll(self.scroll.clone())
+                                        .size_full(),
+                                    ),
                             )
+                            .when_some(scrollbar_geom, |d, geom| {
+                                d.child(overlay_scrollbar(
+                                    "tab-list-popup-scrollbar",
+                                    &geom,
+                                    &POPUP_SCROLLBAR_STYLE,
+                                    &theme,
+                                    dragging,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        let pointer_y: f32 = event.position.y.into();
+                                        let target_y = geom.offset_for_track_click(pointer_y);
+                                        this.target_y = None;
+                                        this.base_handle()
+                                            .set_offset(point(px(0.0), px(-target_y)));
+                                        this.scrollbar_drag.begin(pointer_y, target_y);
+                                        cx.notify();
+                                    }),
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.target_y = None;
+                                        this.scrollbar_drag
+                                            .begin(f32::from(event.position.y), geom.scroll_y);
+                                        cx.notify();
+                                    }),
+                                ))
+                            })
                     }),
             )
+            .when_some(self.footer_hints.clone(), |d, (nav_hint, use_hint, cancel_hint)| {
+                d.child(
+                    div()
+                        .id("tab-list-palette-footer")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .gap_4()
+                        .h(px(32.0))
+                        .flex_shrink_0()
+                        .border_t_1()
+                        .border_color(self.theme.border)
+                        .text_xs()
+                        .text_color(self.theme.text_muted)
+                        .child(format!("↑↓ {}", nav_hint))
+                        .child(format!("↵ {}", use_hint))
+                        .child(format!("esc {}", cancel_hint)),
+                )
+            })
     }
 }
 impl EventEmitter<TabListEvent> for TabListPopup {}
+impl EventEmitter<TabListTooltipEvent> for TabListPopup {}

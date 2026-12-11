@@ -218,6 +218,8 @@ impl AppState {
             }
             crate::workspace::TabContent::Empty => None,
             crate::workspace::TabContent::Plugin { .. } => None,
+            crate::workspace::TabContent::Graph => None,
+            crate::workspace::TabContent::FolderHierarchy => None,
         };
 
         if leaf_is_empty {

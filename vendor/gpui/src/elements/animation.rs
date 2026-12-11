@@ -173,7 +173,14 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
             let mut element = (self.animator)(element, animation_ix, delta).into_any_element();
 
             if !done {
-                window.request_animation_frame();
+                // LOCAL PATCH: a repeating animation (a spinner) is capped to the
+                // animation frame budget; otherwise it forces a full window redraw on
+                // every vsync tick, which costs ~20-25% GPU for a 12px icon.
+                if self.animations[animation_ix].oneshot {
+                    window.request_animation_frame();
+                } else {
+                    window.request_looping_animation_frame();
+                }
             }
 
             ((element.request_layout(window, cx), element), state)

@@ -18,6 +18,47 @@ impl SettingsView {
             .unwrap_or(1700)
     }
 
+    /// Renders document title font size and color rows shared between Interface and Editor tabs.
+    fn render_title_style_rows(&self, cx: &Context<Self>) -> Vec<gpui::Div> {
+        let config = &self.config;
+        vec![
+            self.render_setting_row_with_id(
+                Some("editor.titleFontSize"),
+                &self.t("settings.editor.title_font_size"),
+                Some(&self.t("settings.editor.title_font_size_desc")),
+                self.render_stepper(
+                    "editor-title-font-size",
+                    &self.t_fmt("settings.units.px", &[&config.editor.title_font_size.to_string()]),
+                    |this: &mut SettingsView, cx| {
+                        if this.config.editor.title_font_size > 14 {
+                            this.config.editor.title_font_size -= 1;
+                            this.save_settings(cx);
+                        }
+                    },
+                    |this: &mut SettingsView, cx| {
+                        if this.config.editor.title_font_size < 48 {
+                            this.config.editor.title_font_size += 1;
+                            this.save_settings(cx);
+                        }
+                    },
+                    cx,
+                ),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("editor.titleColor"),
+                &self.t("settings.editor.title_color"),
+                Some(&self.t("settings.editor.title_color_desc")),
+                self.render_color_picker_button(
+                    "title-color",
+                    &config.editor.title_color,
+                    cx,
+                ),
+                cx,
+            ),
+        ]
+    }
+
     // =========================================================================
     // 1. Interface (Ui) Tab
     // =========================================================================
@@ -72,7 +113,7 @@ impl SettingsView {
                 })
         };
 
-        let display_rows = vec![
+        let mut display_rows = vec![
             self.render_setting_row_with_id(
                 Some("ui.theme"),
                 &self.t("settings.ui.theme"),
@@ -154,6 +195,32 @@ impl SettingsView {
                 cx,
             ),
             self.render_setting_row_with_id(
+                None,
+                &self.t("settings.ui.manage_themes"),
+                Some(&self.t("settings.ui.manage_themes_desc")),
+                div()
+                    .id("btn-open-theme-catalog")
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .bg(theme.accent)
+                    .text_color(theme.text_on_accent)
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(|h| h.bg(theme.accent_hover))
+                    .child(self.t("settings.ui.manage_themes_btn"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let slot = if this.theme.is_dark {
+                            ThemeSlot::Dark
+                        } else {
+                            ThemeSlot::Light
+                        };
+                        this.open_theme_catalog(slot, window, cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
                 Some("ui.language"),
                 &self.t("settings.ui.language"),
                 Some(&self.t("settings.ui.language_desc")),
@@ -201,19 +268,11 @@ impl SettingsView {
                 Some("ui.primaryColor"),
                 &self.t("settings.ui.accent_color"),
                 Some(&self.t("settings.ui.accent_color_desc")),
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_2p5()
-                    .py_1()
-                    .bg(theme.bg_sidebar)
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded_md()
-                    .child(div().w(px(14.0)).h(px(14.0)).rounded_xs().bg(theme.accent))
-                    .child(div().text_xs().text_color(theme.text_primary).child(config.ui.primary_color.clone())),
+                self.render_color_picker_button(
+                    "ui-primary-color",
+                    &config.ui.primary_color,
+                    cx,
+                ),
                 cx,
             ),
             self.render_setting_row_with_id(
@@ -246,6 +305,101 @@ impl SettingsView {
                     .child(self.render_toggle_switch(config.ui.swap_tab_bar_buttons))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.config.ui.swap_tab_bar_buttons = !this.config.ui.swap_tab_bar_buttons;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("ui.windowBorder"),
+                &self.t("settings.ui.window_border"),
+                Some(&self.t("settings.ui.window_border_desc")),
+                div()
+                    .id("row-window-border")
+                    .child(self.render_toggle_switch(config.ui.window_border))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.window_border = !this.config.ui.window_border;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("ui.windowShadow"),
+                &self.t("settings.ui.window_shadow"),
+                Some(&self.t("settings.ui.window_shadow_desc")),
+                div()
+                    .id("row-window-shadow")
+                    .child(self.render_toggle_switch(config.ui.window_shadow))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.window_shadow = !this.config.ui.window_shadow;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("ui.combineRightSidebarLinks"),
+                &self.t("settings.ui.combine_right_sidebar_links"),
+                Some(&self.t("settings.ui.combine_right_sidebar_links_desc")),
+                div()
+                    .id("row-combine-right-sidebar-links")
+                    .child(self.render_toggle_switch(config.ui.combine_right_sidebar_links))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.combine_right_sidebar_links =
+                            !this.config.ui.combine_right_sidebar_links;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("ui.hideEmptyLinkSections"),
+                &self.t("settings.ui.hide_empty_link_sections"),
+                Some(&self.t("settings.ui.hide_empty_link_sections_desc")),
+                div()
+                    .id("row-hide-empty-link-sections")
+                    .child(self.render_toggle_switch(config.ui.hide_empty_link_sections))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.hide_empty_link_sections =
+                            !this.config.ui.hide_empty_link_sections;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("ui.graphAnimateCommonLinks"),
+                &self.t("settings.ui.graph_animate_common_links"),
+                Some(&self.t("settings.ui.graph_animate_common_links_desc")),
+                div()
+                    .id("row-graph-animate-common-links")
+                    .child(self.render_toggle_switch(config.ui.graph_animate_common_links))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.graph_animate_common_links =
+                            !this.config.ui.graph_animate_common_links;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("ui.graphLinkDirectionMarkers"),
+                &self.t("settings.ui.graph_link_direction_markers"),
+                Some(&self.t("settings.ui.graph_link_direction_markers_desc")),
+                div()
+                    .id("row-graph-link-direction-markers")
+                    .child(self.render_toggle_switch(config.ui.graph_link_direction_markers))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.graph_link_direction_markers =
+                            !this.config.ui.graph_link_direction_markers;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("ui.graph3dMode"),
+                &self.t("settings.ui.graph_3d_mode"),
+                Some(&self.t("settings.ui.graph_3d_mode_desc")),
+                div()
+                    .id("row-graph-3d-mode")
+                    .child(self.render_toggle_switch(config.ui.graph_3d_mode))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.graph_3d_mode = !this.config.ui.graph_3d_mode;
                         this.save_settings(cx);
                     })),
                 cx,
@@ -421,15 +575,46 @@ impl SettingsView {
                 cx,
             ),
         ];
+        display_rows.extend(self.render_title_style_rows(cx));
 
         let font_rows = vec![
-            self.render_setting_row_with_id(
-                Some("ui.fontFamily"),
-                &self.t("settings.ui.font_family"),
-                Some(&self.t("settings.ui.font_family_desc")),
-                self.render_select_pill(&config.ui.font.font_family),
-                cx,
-            ),
+            {
+                let current_font = config.ui.font.font_family.clone();
+                self.render_setting_row_with_id(
+                    Some("ui.fontFamily"),
+                    &self.t("settings.ui.font_family"),
+                    Some(&self.t("settings.ui.font_family_desc")),
+                    div()
+                        .relative()
+                        .child(
+                            div()
+                                .id("select-ui-font-btn")
+                                .cursor_pointer()
+                                .child(self.render_select_pill(&current_font))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.ui_font_popup_is_open() {
+                                        this.close_ui_font_popup(cx);
+                                    } else {
+                                        this.open_ui_font_popup(window, cx);
+                                    }
+                                })),
+                        )
+                        .when_some(self.ui_font_popup.clone(), |parent, popup| {
+                            parent.child(
+                                gpui::deferred(
+                                    div()
+                                        .id("ui-font-dropdown-menu")
+                                        .absolute()
+                                        .top_full()
+                                        .right_0()
+                                        .mt_1()
+                                        .child(popup),
+                                )
+                            )
+                        }),
+                    cx,
+                )
+            },
             self.render_setting_row_with_id(
                 Some("ui.fontWeight"),
                 &self.t("settings.ui.font_weight"),
@@ -466,12 +651,26 @@ impl SettingsView {
             ),
         ];
 
-        div()
+        let warnings = crate::theme::community_theme_warnings(&config.ui);
+        let mut root = div()
             .flex()
             .flex_col()
             .gap_5()
             .child(self.render_settings_card(&self.t("settings.ui.display_card"), display_rows))
-            .child(self.render_settings_card(&self.t("settings.ui.font_card"), font_rows))
+            .child(self.render_settings_card(&self.t("settings.ui.font_card"), font_rows));
+
+        if !warnings.is_empty() {
+            let notes_text = warnings.join("\n");
+            let notes_rows = vec![self.render_setting_row_with_id(
+                None,
+                &self.t("settings.ui.theme_notes"),
+                Some(&notes_text),
+                div(),
+                cx,
+            )];
+            root = root.child(self.render_settings_card(&self.t("settings.ui.theme_compat_card"), notes_rows));
+        }
+        root
     }
 
     // =========================================================================
@@ -858,7 +1057,7 @@ impl SettingsView {
         ];
 
         let tabs_display = self.t_fmt("settings.editor.live_tabs_unit", &[&config.editor.live_tabs.to_string()]);
-        let layout_rows = vec![
+        let mut layout_rows = vec![
             self.render_setting_row_with_id(
                 Some("editor.noteWidth"),
                 &self.t("settings.editor.note_width"),
@@ -939,6 +1138,55 @@ impl SettingsView {
                             .child(self.t("settings.editor.align_center"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.config.editor.note_align = crate::settings::NoteAlignment::Center;
+                                this.save_settings(cx);
+                            })),
+                    ),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("editor.propertiesPosition"),
+                &self.t("settings.editor.properties_position"),
+                Some(&self.t("settings.editor.properties_position_desc")),
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .bg(theme.bg_sidebar)
+                    .p_0p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .id("btn-properties-in-note")
+                            .px_2p5()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .when(config.editor.properties_position == crate::settings::PropertiesPosition::Inline, |s| s.bg(theme.accent).text_color(theme.text_on_accent))
+                            .when(config.editor.properties_position != crate::settings::PropertiesPosition::Inline, |s| s.text_color(theme.text_muted).hover(|h| h.bg(theme.bg_hover)))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(self.t("settings.editor.properties_in_note"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.config.editor.properties_position = crate::settings::PropertiesPosition::Inline;
+                                this.save_settings(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("btn-properties-in-sidebar")
+                            .px_2p5()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .when(config.editor.properties_position == crate::settings::PropertiesPosition::Sidebar, |s| s.bg(theme.accent).text_color(theme.text_on_accent))
+                            .when(config.editor.properties_position != crate::settings::PropertiesPosition::Sidebar, |s| s.text_color(theme.text_muted).hover(|h| h.bg(theme.bg_hover)))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(self.t("settings.editor.properties_in_sidebar"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.config.editor.properties_position = crate::settings::PropertiesPosition::Sidebar;
                                 this.save_settings(cx);
                             })),
                     ),
@@ -1042,6 +1290,9 @@ impl SettingsView {
                     ),
                 cx,
             ),
+        ];
+        layout_rows.extend(self.render_title_style_rows(cx));
+        layout_rows.extend(vec![
             self.render_setting_row_with_id(
                 Some("editor.maxWidth"),
                 &self.t("settings.editor.max_width"),
@@ -1152,7 +1403,7 @@ impl SettingsView {
                     })),
                 cx,
             ),
-        ];
+        ]);
 
         let debounce_display = self.t_fmt("settings.editor.debounce_unit", &[&config.editor.save_debounce_ms.to_string()]);
         let input_rows = vec![
@@ -1381,9 +1632,59 @@ impl SettingsView {
     // 5. Templates Tab
     // =========================================================================
 
+    fn render_folder_picker_control(
+        &self,
+        target: FolderPickerTarget,
+        btn_id: &'static str,
+        menu_id: &'static str,
+        current_value: &str,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let folder_label = if current_value.is_empty() {
+            match target {
+                FolderPickerTarget::DailyTemplate => {
+                    self.t("settings.templates.daily_template_none")
+                }
+                FolderPickerTarget::Templates | FolderPickerTarget::DailyNotes => {
+                    self.t("settings.templates.daily_folder_root")
+                }
+            }
+        } else {
+            current_value.to_string()
+        };
+        div()
+            .relative()
+            .child(
+                div()
+                    .id(btn_id)
+                    .cursor_pointer()
+                    .child(self.render_select_pill(&folder_label))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.folder_popup_is_open(target) {
+                            this.close_folder_popup(cx);
+                        } else {
+                            this.open_folder_popup(target, window, cx);
+                        }
+                    })),
+            )
+            .when_some(self.folder_popup_for(target), |parent, popup| {
+                parent.child(
+                    gpui::deferred(
+                        div()
+                            .id(menu_id)
+                            .absolute()
+                            .top_full()
+                            .right_0()
+                            .mt_1()
+                            .child(popup),
+                    )
+                    .with_priority(999),
+                )
+            })
+    }
+
     /// Renders note template configuration and generator tab.
     pub(super) fn render_templates_tab(&self, window: &Window, cx: &Context<Self>) -> gpui::Div {
-        let theme = &self.theme;
         let config = &self.config;
 
         let template_rows = vec![
@@ -1391,21 +1692,95 @@ impl SettingsView {
                 Some("templates.folder"),
                 &self.t("settings.templates.folder"),
                 Some(&self.t("settings.templates.folder_desc")),
-                div()
-                    .px_3()
-                    .py_1()
-                    .bg(theme.bg_sidebar)
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(theme.text_primary)
-                    .child(config.templates.folder.clone()),
+                self.render_folder_picker_control(
+                    FolderPickerTarget::Templates,
+                    "select-templates-folder-btn",
+                    "templates-folder-dropdown-menu",
+                    &config.templates.folder,
+                    cx,
+                ),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("templates.dateFormat"),
+                &self.t("settings.templates.date_format"),
+                Some(&self.t("settings.templates.date_format_desc")),
+                self.render_template_format_input(
+                    crate::views::settings_view::TemplateFormatField::Date,
+                    window,
+                    cx,
+                ),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("templates.timeFormat"),
+                &self.t("settings.templates.time_format"),
+                Some(&self.t("settings.templates.time_format_desc")),
+                self.render_template_format_input(
+                    crate::views::settings_view::TemplateFormatField::Time,
+                    window,
+                    cx,
+                ),
                 cx,
             ),
         ];
 
+        let now = time::OffsetDateTime::now_local()
+            .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
         let daily_rows = vec![
+            self.render_setting_row_with_id(
+                Some("dailyNotes.enabled"),
+                &self.t("settings.templates.daily_enabled"),
+                Some(&self.t("settings.templates.daily_enabled_desc")),
+                div()
+                    .id("row-daily-notes-enabled")
+                    .cursor_pointer()
+                    .child(self.render_toggle_switch(config.daily_notes.enabled))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.daily_notes.enabled = !this.config.daily_notes.enabled;
+                        this.save_settings(cx);
+                        cx.notify();
+                    })),
+                cx,
+            ),
+            self.render_setting_row(
+                &self.t("settings.templates.daily_presets"),
+                Some(&self.t("settings.templates.daily_presets_desc")),
+                div()
+                    .relative()
+                    .child(
+                        div()
+                            .id("select-daily-format-btn")
+                            .cursor_pointer()
+                            .child(self.render_select_pill(
+                                &crate::settings::daily_note_file_stem(
+                                    &config.daily_notes.format,
+                                    now,
+                                ),
+                            ))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.daily_format_popup_is_open() {
+                                    this.close_daily_format_popup(cx);
+                                } else {
+                                    this.open_daily_format_popup(window, cx);
+                                }
+                            })),
+                    )
+                    .when_some(self.daily_format_popup.clone(), |parent, popup| {
+                        parent.child(
+                            gpui::deferred(
+                                div()
+                                    .id("daily-format-dropdown-menu")
+                                    .absolute()
+                                    .top_full()
+                                    .right_0()
+                                    .mt_1()
+                                    .child(popup),
+                            )
+                            .with_priority(999),
+                        )
+                    }),
+            ),
             self.render_setting_row_with_id(
                 Some("dailyNotes.format"),
                 &self.t("settings.templates.daily_format"),
@@ -1415,9 +1790,28 @@ impl SettingsView {
             ),
             self.render_setting_row_with_id(
                 Some("dailyNotes.folder"),
-                &self.t("settings.templates.daily_folder"),
-                Some(&self.t("settings.templates.daily_folder_desc")),
-                self.render_daily_folder_input(window, cx),
+                &self.t("settings.templates.daily_folder_pick"),
+                Some(&self.t("settings.templates.daily_folder_pick_desc")),
+                self.render_folder_picker_control(
+                    FolderPickerTarget::DailyNotes,
+                    "select-daily-folder-btn",
+                    "daily-folder-dropdown-menu",
+                    &config.daily_notes.folder,
+                    cx,
+                ),
+                cx,
+            ),
+            self.render_setting_row_with_id(
+                Some("dailyNotes.template"),
+                &self.t("settings.templates.daily_template"),
+                Some(&self.t("settings.templates.daily_template_desc")),
+                self.render_folder_picker_control(
+                    FolderPickerTarget::DailyTemplate,
+                    "select-daily-template-btn",
+                    "daily-template-dropdown-menu",
+                    &config.daily_notes.template,
+                    cx,
+                ),
                 cx,
             ),
         ];
@@ -1942,6 +2336,12 @@ impl SettingsView {
                 self.t("settings.plugins.core.file_recovery.desc"),
                 false,
             ),
+            (
+                "folder-hierarchy",
+                self.t("settings.plugins.core.folder_hierarchy.name"),
+                self.t("settings.plugins.core.folder_hierarchy.desc"),
+                true,
+            ),
         ];
 
         let rows: Vec<gpui::Div> = plugins
@@ -1991,16 +2391,18 @@ impl SettingsView {
                         }
                     }));
 
-                let action_container = if id == "editor-toolbar" {
+                let action_container = if id == "editor-toolbar" || id == "folder-hierarchy" {
+                    let target_tab = id.to_string();
+                    let btn_id: gpui::SharedString = format!("core-settings-{}", id).into();
                     let gear_btn = div()
-                        .id("core-settings-editor-toolbar")
+                        .id(btn_id)
                         .p_1()
                         .rounded_md()
                         .cursor_pointer()
                         .hover(|h| h.bg(self.theme.bg_hover))
                         .child(icons::icon(icons::ICON_SETTINGS, 16.0, self.theme.text_secondary))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.settings_tab = SettingsTab::PluginSettings("editor-toolbar".to_string());
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settings_tab = SettingsTab::PluginSettings(target_tab.clone());
                             cx.notify();
                         }));
                     div().flex().flex_row().items_center().gap_3().child(gear_btn).child(toggle)
@@ -2013,6 +2415,7 @@ impl SettingsView {
                     "word-counter" => Some("corePlugins.wordCounter"),
                     "editor-toolbar" => Some("corePlugins.editorToolbar"),
                     "file-recovery" => Some("corePlugins.fileRecovery"),
+                    "folder-hierarchy" => Some("corePlugins.folderHierarchy"),
                     _ => None,
                 };
                 self.render_setting_row_with_id(setting_id, &name, Some(&desc), action_container, cx)
@@ -2295,10 +2698,10 @@ impl SettingsView {
         let mut ranges = Vec::new();
         let mut urls = Vec::new();
 
-        let reg_font = gpui::font("Segoe UI");
-        let bold_font = gpui::font("Segoe UI").bold();
-        let italic_font = gpui::font("Segoe UI").italic();
-        let bold_italic_font = gpui::font("Segoe UI").bold().italic();
+        let reg_font = gpui::font(crate::fonts::ui_font_family());
+        let bold_font = gpui::font(crate::fonts::ui_font_family()).bold();
+        let italic_font = gpui::font(crate::fonts::ui_font_family()).italic();
+        let bold_italic_font = gpui::font(crate::fonts::ui_font_family()).bold().italic();
         let code_font = gpui::font(self.editor_font_family());
 
         for span in spans {
@@ -2359,7 +2762,7 @@ impl SettingsView {
                         len,
                         font: code_font.clone(),
                         color: theme.accent.into(),
-                        background_color: Some(theme.code_bg.into()),
+                        background_color: Some(theme.inline_code_bg().into()),
                         underline: None,
                         strikethrough: None,
                     });
@@ -2730,6 +3133,9 @@ impl SettingsView {
     pub(super) fn render_plugin_settings_tab(&self, plugin_id: &str, window: &Window, cx: &Context<Self>) -> gpui::Div {
         if plugin_id == "editor-toolbar" {
             return self.render_editor_toolbar_settings(window, cx);
+        }
+        if plugin_id == "folder-hierarchy" {
+            return self.render_folder_hierarchy_settings(window, cx);
         }
 
         let theme = &self.theme;
@@ -3380,7 +3786,7 @@ impl SettingsView {
             .child(div().flex_none().child(control))
     }
 
-    fn sync_button(&self, id: impl Into<gpui::ElementId>, label: String, primary: bool) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn sync_button(&self, id: impl Into<gpui::ElementId>, label: String, primary: bool) -> gpui::Stateful<gpui::Div> {
         let theme = &self.theme;
         let base = div()
             .id(id)
@@ -3472,7 +3878,7 @@ impl SettingsView {
         format!("{count} {noun}")
     }
 
-    fn sync_bytes(&self, bytes: u64) -> String {
+    pub(super) fn sync_bytes(&self, bytes: u64) -> String {
         let units = [
             self.t("settings.sync.unit_b"),
             self.t("settings.sync.unit_kb"),
@@ -3519,7 +3925,7 @@ impl SettingsView {
             window,
             window.scale_factor(),
             12.0,
-            "Segoe UI",
+            crate::fonts::ui_font_family(),
         );
         let text = self.sync_custom_input.text();
         let text_width = if text.is_empty() {
@@ -3527,7 +3933,7 @@ impl SettingsView {
         } else {
             let run = gpui::TextRun {
                 len: text.len(),
-                font: gpui::font("Segoe UI"),
+                font: gpui::font(crate::fonts::ui_font_family()),
                 color: Default::default(),
                 underline: Default::default(),
                 strikethrough: None,
@@ -3558,7 +3964,7 @@ impl SettingsView {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     window.focus(&this.sync_custom_focus_handle);
-                    this.sync_custom_input.handle_mouse_down(event, window, 12.0, "Segoe UI");
+                    this.sync_custom_input.handle_mouse_down(event, window, 12.0, crate::fonts::ui_font_family());
                     this.sync_custom_input.enable_blink(
                         |s: &mut SettingsView| &mut s.sync_custom_input.blink,
                         cx,
@@ -3573,7 +3979,7 @@ impl SettingsView {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if this.sync_custom_input.is_mouse_selecting {
                     let before = this.sync_custom_input.cursor_pos;
-                    this.sync_custom_input.handle_mouse_move(event, window, 12.0, "Segoe UI");
+                    this.sync_custom_input.handle_mouse_move(event, window, 12.0, crate::fonts::ui_font_family());
                     if this.sync_custom_input.cursor_pos != before {
                         this.sync_custom_input.pause_and_show(
                             |s: &mut SettingsView| &mut s.sync_custom_input.blink,

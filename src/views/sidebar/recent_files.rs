@@ -773,7 +773,9 @@ impl AppView {
                     }
                     cx.stop_propagation();
                     let pointer_y: f32 = event.position.y.into();
-                    this.set_recent_files_scroll_top(geometry.offset_for_track_click(pointer_y));
+                    let target_y = geometry.offset_for_track_click(pointer_y);
+                    this.set_recent_files_scroll_top(target_y);
+                    this.recent_files_scrollbar_drag.begin(pointer_y, target_y);
                     cx.notify();
                 }),
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

@@ -44,7 +44,7 @@ fn drop_all_tooltips(items: &mut [ToolbarItem]) {
 }
 
 /// Generates the default set of toolbar items matching the user specification:
-/// undo, redo, eraser | H1, H2, H3, Hn▾ | B, I, S, U, highlight | attachment, table, task, code block, inline code | callout▾, text formatting▾, lists▾, alignment▾ | fullscreen.
+/// undo, redo, eraser | H1, H2, H3, Hn▾ | B, I, S, U, highlight | parsing▾ | attachment, table, task, code block, inline code | callout▾, text formatting▾, lists▾, alignment▾ | fullscreen.
 ///
 /// Tooltips are not stored: `toolbar_i18n` resolves the label from the command
 /// or item id at render time, so the toolbar follows the interface language.
@@ -81,6 +81,25 @@ pub fn default_toolbar_items() -> Vec<ToolbarItem> {
         ToolbarItem::button("tb-strike", "editor:strikethrough", "strikethrough", None),
         ToolbarItem::button("tb-underline", "editor:underline", "underline", None),
         ToolbarItem::button("tb-highlight", "editor:highlight", "highlighter", None),
+
+        ToolbarItem::separator_with_id("tb-sep-grammar"),
+
+        // 3.1. School parsing
+        ToolbarItem::dropdown(
+            "tb-grammar-dropdown",
+            "book-open",
+            None,
+            None,
+            vec![
+                ToolbarItem::button("tb-grammar-subject", "editor:grammar-subject", "grammar-subject", None),
+                ToolbarItem::button("tb-grammar-predicate", "editor:grammar-predicate", "grammar-predicate", None),
+                ToolbarItem::button("tb-grammar-definition", "editor:grammar-definition", "grammar-definition", None),
+                ToolbarItem::button("tb-grammar-object", "editor:grammar-object", "grammar-object", None),
+                ToolbarItem::button("tb-grammar-adverbial", "editor:grammar-adverbial", "grammar-adverbial", None),
+                ToolbarItem::button("tb-grammar-address", "editor:grammar-address", "grammar-address", None),
+                ToolbarItem::button("tb-grammar-introductory", "editor:grammar-introductory", "grammar-introductory", None),
+            ],
+        ),
 
         ToolbarItem::separator_with_id("tb-sep-3"),
 

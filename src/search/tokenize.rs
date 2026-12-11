@@ -70,6 +70,30 @@ pub fn tokenize_document(title: &str, rel: &str, body: &str) -> HashMap<String, 
     counts
 }
 
+/// Splits a user query term into the token units the index stores: runs of
+/// alphanumeric chars, lowercased (same rule as [`tokenize_document`]).
+///
+/// The index has no `set-hostname` token — only `set` and `hostname` — so a
+/// raw query term must be expanded this way before the postings lookup or
+/// every hyphenated word comes back empty.
+pub fn query_terms(term: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut buf = String::new();
+    for c in term.chars() {
+        if c.is_alphanumeric() {
+            for fc in c.to_lowercase() {
+                buf.push(fc);
+            }
+        } else if !buf.is_empty() {
+            out.push(std::mem::take(&mut buf));
+        }
+    }
+    if !buf.is_empty() {
+        out.push(buf);
+    }
+    out
+}
+
 /// Cuts a leading `---` … `---` YAML frontmatter block, if present.
 fn strip_frontmatter(body: &str) -> &str {
     let mut lines = body.lines();
@@ -156,6 +180,14 @@ mod tests {
         let t = tokenize_document("", "", "# rust");
         assert_eq!(counts(&t, "#rust"), [0, 0, 0]);
         assert_eq!(counts(&t, "rust"), [0, 0, 1]);
+    }
+
+    #[test]
+    fn query_terms_split_like_the_index() {
+        assert_eq!(query_terms("set-hostname"), ["set", "hostname"]);
+        assert_eq!(query_terms("Имя-Файла"), ["имя", "файла"]);
+        assert_eq!(query_terms("#tag"), ["tag"]);
+        assert!(query_terms("--").is_empty());
     }
 
     #[test]

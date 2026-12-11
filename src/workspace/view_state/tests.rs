@@ -113,6 +113,8 @@
             height_index: std::sync::Arc::new(height_index),
             word_wrap: false,
             wrap_cols: 80,
+            frontmatter_end_line: None,
+            collapsed_blocks: std::sync::Arc::new(std::collections::HashSet::new()),
         };
 
         view.above_lines = start_line;
@@ -197,6 +199,8 @@
             height_index: std::sync::Arc::new(height_index),
             word_wrap: true,
             wrap_cols: 80,
+            frontmatter_end_line: None,
+            collapsed_blocks: std::sync::Arc::new(std::collections::HashSet::new()),
         };
         view.above_lines = 0;
         view.above_h = 0.0;
@@ -237,6 +241,8 @@
             height_index: std::sync::Arc::new(new_height_index),
             word_wrap: true,
             wrap_cols: new_wrap_cols,
+            frontmatter_end_line: None,
+            collapsed_blocks: std::sync::Arc::new(std::collections::HashSet::new()),
         };
 
         // Anchor recalculation
@@ -794,4 +800,214 @@ Middle";
         // Tables must not be shaped into visual grid rows
         let tables = doc.ensure_table_index_for_window(0, 10);
         assert!(view.grid_table_at(&doc, &tables, 1, 0, false).is_none(), "table must not be grid table in source mode");
+    }
+
+    fn block_doc() -> (DocumentBuffer, EditorViewState) {
+        let doc = DocumentBuffer::new(
+            DocumentId::new(),
+            std::path::PathBuf::from("block.md"),
+            "block".to_string(),
+            "abcdef\nxy\nabcdef".to_string(),
+            1,
+        );
+        let view = EditorViewState::new(TabId::new(), doc.id);
+        (doc, view)
+    }
+
+    fn set_block(view: &mut EditorViewState, from: (usize, usize), to: (usize, usize)) {
+        view.block_selection = Some(BlockSelection {
+            anchor: BlockPoint { line: from.0, sub: 0, col: from.1 },
+            head: BlockPoint { line: to.0, sub: 0, col: to.1 },
+            caret: view.cursor_offset,
+        });
+    }
+
+    #[test]
+    fn block_text_takes_the_column_window_and_skips_short_lines() {
+        let (doc, mut view) = block_doc();
+        set_block(&mut view, (0, 2), (2, 5));
+        // The middle line is too short to reach the block: it contributes
+        // nothing, as in VS Code's column selection.
+        assert_eq!(view.block_text(&doc).as_deref(), Some("cde\ncde"));
+    }
+
+    #[test]
+    fn block_delete_removes_every_line_slice_in_one_undo_step() {
+        let (mut doc, mut view) = block_doc();
+        set_block(&mut view, (0, 2), (2, 5));
+        assert!(view.block_replace(&mut doc, "").is_some());
+        assert_eq!(doc.content(), "abf\nxy\nabf");
+        assert!(view.active_block().is_none());
+
+        assert!(doc.undo_step(None).is_some());
+        assert_eq!(doc.content(), "abcdef\nxy\nabcdef");
+        assert!(doc.undo_step(None).is_none(), "the block edit must be a single undo step");
+    }
+
+    #[test]
+    fn block_typing_replaces_each_line_slice() {
+        let (mut doc, mut view) = block_doc();
+        set_block(&mut view, (0, 1), (2, 3));
+        assert!(view.block_replace(&mut doc, "X").is_some());
+        assert_eq!(doc.content(), "aXdef\nxX\naXdef");
+    }
+
+    #[test]
+    fn block_selection_drops_when_the_caret_moves() {
+        let (mut doc, mut view) = block_doc();
+        set_block(&mut view, (0, 2), (2, 5));
+        assert!(view.active_block().is_some());
+        view.cursor_offset += 1;
+        assert!(view.active_block().is_none());
+        assert_eq!(view.block_text(&doc), None);
+        assert!(view.block_replace(&mut doc, "X").is_none());
+    }
+
+    #[test]
+    fn block_repeats_the_column_window_on_every_wrapped_row() {
+        let mut doc = DocumentBuffer::new(
+            DocumentId::new(),
+            std::path::PathBuf::from("wrap.md"),
+            "wrap".to_string(),
+            "abcdefghijkl".to_string(),
+            1,
+        );
+        let mut view = EditorViewState::new(TabId::new(), doc.id);
+        let typography = crate::settings::EditorTypography::reference();
+        // 12 characters at 10 columns wrap into rows 0..10 and 10..12.
+        view.rebuild_visual_cache_with_headings(&mut doc, true, 10, Some(&typography), 0, false);
+        view.block_selection = Some(BlockSelection {
+            anchor: BlockPoint { line: 0, sub: 0, col: 0 },
+            head: BlockPoint { line: 0, sub: 1, col: 2 },
+            caret: view.cursor_offset,
+        });
+
+        // The same columns apply to each row, so the block yields two lines.
+        assert_eq!(view.block_text(&doc).as_deref(), Some("ab\nkl"));
+        assert!(view.block_replace(&mut doc, "").is_some());
+        assert_eq!(doc.content(), "cdefghij");
+    }
+
+    #[test]
+    fn block_on_a_wrapped_list_item_aligns_with_the_continuation_indent() {
+        let mut doc = DocumentBuffer::new(
+            DocumentId::new(),
+            std::path::PathBuf::from("wrap-list.md"),
+            "wrap-list".to_string(),
+            "- abcdefghijklmno".to_string(),
+            1,
+        );
+        let mut view = EditorViewState::new(TabId::new(), doc.id);
+        let typography = crate::settings::EditorTypography::reference();
+        // At 10 columns the line wraps into "- abcdefgh" and "ijklmno", the
+        // second row opening with a two-column indent for the bullet.
+        view.rebuild_visual_cache_with_headings(&mut doc, true, 10, Some(&typography), 0, false);
+        view.block_selection = Some(BlockSelection {
+            anchor: BlockPoint { line: 0, sub: 0, col: 2 },
+            head: BlockPoint { line: 0, sub: 1, col: 4 },
+            caret: view.cursor_offset,
+        });
+
+        // Painted columns 2..4 hold "ab" on the first row and "ij" right after
+        // the continuation indent — the same visual columns, not the same
+        // character offsets into the line.
+        assert_eq!(view.block_text(&doc).as_deref(), Some("ab\nij"));
+        assert!(view.block_replace(&mut doc, "").is_some());
+        assert_eq!(doc.content(), "- cdefghklmno");
+    }
+
+    #[test]
+    fn block_on_a_grid_table_maps_columns_through_the_cell_layout() {
+        let mut doc = DocumentBuffer::new(
+            DocumentId::new(),
+            std::path::PathBuf::from("table.md"),
+            "table".to_string(),
+            "| ab | cde |\n| -- | --- |\n".to_string(),
+            1,
+        );
+        let mut view = EditorViewState::new(TabId::new(), doc.id);
+        // The renderer publishes the measured column budgets; ten columns per
+        // cell means neither cell wraps.
+        view.set_table_cell_cols(std::collections::HashMap::from([(0usize, vec![10usize, 10usize])]));
+        view.block_selection = Some(BlockSelection {
+            anchor: BlockPoint { line: 0, sub: 0, col: 3 },
+            head: BlockPoint { line: 0, sub: 0, col: 5 },
+            caret: view.cursor_offset,
+        });
+
+        // Flat columns 3..5 are the first two characters of the second cell.
+        assert_eq!(view.block_text(&doc).as_deref(), Some("cd"));
+        assert!(view.block_replace(&mut doc, "").is_some());
+        assert_eq!(doc.content(), "| ab | e |\n| -- | --- |\n");
+    }
+
+    #[test]
+    fn dictation_preview_splices_into_the_visual_window_only() {
+        let original = "hello world".to_string();
+        let mut doc = DocumentBuffer::new(
+            DocumentId::new(),
+            std::path::PathBuf::from("dictation.md"),
+            "dictation".to_string(),
+            original.clone(),
+            1,
+        );
+        let mut view = EditorViewState::new(TabId::new(), doc.id);
+        view.cursor_offset = 5;
+        let typography = crate::settings::EditorTypography::reference();
+        view.rebuild_visual_cache_with_headings(&mut doc, true, 10, Some(&typography), 0, false);
+        assert_eq!(view.window.line(0), Some("hello world"));
+
+        // The draft is spliced after the caret, so the line wraps around it as
+        // real text. It never reaches the document or its history.
+        view.dictation_preview = Some((0, 5, " brave new".to_string()));
+        view.visual_cache_dirty = true;
+        view.rebuild_visual_cache_with_headings(&mut doc, true, 10, Some(&typography), 0, false);
+
+        assert_eq!(view.window.line(0), Some("hello brave new world"));
+        assert_eq!(doc.content(), original, "the draft must stay visual-only");
+        // The draft occupies columns 5..15, which the wrap splits across two
+        // rows; the underline is derived from the same span.
+        let draft = 5..15;
+        let covered: Vec<(usize, usize)> = view
+            .window
+            .visual_rows
+            .iter()
+            .map(|row| (row.char_start, row.char_end))
+            .filter(|&(start, end)| start < draft.end && end > draft.start)
+            .collect();
+        assert_eq!(covered, vec![(0, 6), (6, 16)], "the draft must reflow across rows");
+
+        view.dictation_preview = None;
+        view.visual_cache_dirty = true;
+        view.rebuild_visual_cache_with_headings(&mut doc, true, 10, Some(&typography), 0, false);
+        assert_eq!(view.window.line(0), Some("hello world"));
+    }
+
+    #[test]
+    fn folding_a_code_block_hides_its_body_until_the_caret_enters_it() {
+        let mut doc = scratch_doc();
+        let mut view = EditorViewState::new(TabId::new(), doc.id);
+        view.insert_text(&mut doc, "intro\n```rust\nfn main() {}\n```\noutro");
+        view.ensure_visual_cache_with_headings(&mut doc, true, 80, None, 0, false);
+
+        view.toggle_code_block_collapsed(0);
+        view.ensure_visual_cache_with_headings(&mut doc, true, 80, None, 0, false);
+
+        assert!(view.is_code_block_collapsed(0));
+        assert!(!view.window.line_hidden(1), "the opening fence is the header");
+        assert!(view.window.line_hidden(2), "the body is folded away");
+        assert!(view.window.line_hidden(3), "the closing fence folds with it");
+        let body_row = view.window.first_row_of_line(2).unwrap();
+        assert_eq!(view.window.height_index.height_of(body_row), 0.0);
+
+        // A folded body has no row the caret could be painted on, so putting
+        // the caret inside it unfolds the block.
+        view.cursor_offset = view.offset_for_line_col(&doc, 2, 0);
+        view.selection_anchor = None;
+        view.ensure_visual_cache_with_headings(&mut doc, true, 80, None, 0, false);
+
+        assert!(!view.is_code_block_collapsed(0));
+        assert!(!view.window.line_hidden(2));
+        let body_row = view.window.first_row_of_line(2).unwrap();
+        assert!(view.window.height_index.height_of(body_row) > 0.0);
     }

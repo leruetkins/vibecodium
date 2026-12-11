@@ -260,7 +260,11 @@ impl AppView {
         let vault_name = self.state.vault.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| "Vault".to_string());
         let vault_root = self.state.vault.as_ref().map(|v| v.root.clone());
         let theme = self.theme.clone();
+        let editor_typography = self.editor_typography();
+        let editor_font = self.editor_font_family();
         let language = self.config.ui.language.clone();
+        let window_border = self.config.ui.window_border;
+        let window_shadow = self.config.ui.window_shadow;
         let app_data_dir = crate::state::app_data_dir();
         let weak_self = cx.weak_entity();
 
@@ -272,7 +276,11 @@ impl AppView {
                     vault_name,
                     vault_root,
                     theme,
+                    editor_typography,
+                    editor_font,
                     language,
+                    window_border,
+                    window_shadow,
                     &app_data_dir,
                     cx,
                 );
@@ -550,7 +558,7 @@ impl AppView {
         let rel_x = (click_x - box_x).max(0.0);
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -730,10 +738,7 @@ impl AppView {
         if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                        .collect();
+                    let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                     if !filtered.is_empty() {
                         self.insert_catalog_search_text(&filtered);
                         self.on_catalog_search_query_changed();
@@ -1070,7 +1075,7 @@ impl AppView {
         let selection_range = self.plugin_catalog.selection_range();
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -1315,7 +1320,7 @@ impl AppView {
                                     })
                                     .child(if query.is_empty() {
                                         div()
-                                            .font_family("Segoe UI")
+                                            .font_family(crate::fonts::ui_font_family())
                                             .text_size(px(14.0))
                                             .line_height(px(22.0))
                                             .text_color(theme.text_muted)
@@ -1326,7 +1331,7 @@ impl AppView {
                                             })
                                     } else {
                                         div()
-                                            .font_family("Segoe UI")
+                                            .font_family(crate::fonts::ui_font_family())
                                             .text_size(px(14.0))
                                             .line_height(px(22.0))
                                             .text_color(theme.text_primary)
@@ -1760,7 +1765,9 @@ impl AppView {
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     let pointer_y: f32 = event.position.y.into();
-                    this.set_catalog_scroll_top(geometry.offset_for_track_click(pointer_y));
+                    let target_y = geometry.offset_for_track_click(pointer_y);
+                    this.set_catalog_scroll_top(target_y);
+                    this.catalog_scrollbar_drag.begin(pointer_y, target_y);
                     cx.notify();
                 }),
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -2401,7 +2408,9 @@ impl AppView {
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     let pointer_y: f32 = event.position.y.into();
-                    this.set_catalog_details_scroll_top(geometry.offset_for_track_click(pointer_y));
+                    let target_y = geometry.offset_for_track_click(pointer_y);
+                    this.set_catalog_details_scroll_top(target_y);
+                    this.catalog_details_scrollbar_drag.begin(pointer_y, target_y);
                     cx.notify();
                 }),
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

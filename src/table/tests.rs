@@ -377,3 +377,37 @@
         assert_eq!(idx.blocks.len(), 1);
         assert!(idx.at(5001).is_some());
     }
+
+#[test]
+fn row_columns_map_cell_columns_to_characters() {
+    let headings = crate::settings::EditorTypography::reference().headings.clone();
+    // "| ab | cde |": cell 0 is chars 2..4, cell 1 is chars 7..10.
+    let map = TableRowColumns::build("| ab | cde |", false, &[10, 10], &headings, None);
+
+    // Two columns for "ab", a separator, three for "cde", and the closing
+    // separator column.
+    assert_eq!(map.columns(), 7);
+    assert_eq!(map.line_char_for_column(0), 2);
+    assert_eq!(map.line_char_for_column(1), 3);
+    assert_eq!(map.line_char_for_column(2), 4);
+    assert_eq!(map.line_char_for_column(3), 7);
+    assert_eq!(map.line_char_for_column(5), 9);
+    assert_eq!(map.line_char_for_column(map.columns()), 10);
+
+    assert_eq!(map.column_for_line_char(2), 0);
+    assert_eq!(map.column_for_line_char(7), 3);
+    assert_eq!(map.column_for_line_char(10), 6);
+}
+
+#[test]
+fn row_columns_skip_a_splitter_and_empty_cells() {
+    let headings = crate::settings::EditorTypography::reference().headings.clone();
+    let map = TableRowColumns::build("| -- | --- |", true, &[10, 10], &headings, None);
+    assert_eq!(map.columns(), 0);
+    assert_eq!(map.line_char_for_column(0), 0);
+    assert_eq!(map.column_for_line_char(2), 0);
+
+    // A row with fewer cells than columns still owns the missing ones.
+    let map = TableRowColumns::build("| ab |", false, &[10, 10], &headings, None);
+    assert_eq!(map.line_char_for_column(3), map.line_char_for_column(map.columns()));
+}

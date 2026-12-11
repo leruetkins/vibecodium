@@ -107,6 +107,12 @@ impl Arena {
             self.chunks[chunk_index].reset();
         }
         self.current_chunk_index = 0;
+        if self.chunks.len() > 2 {
+            self.chunks.truncate(2);
+        }
+        if self.elements.capacity() > 8192 {
+            self.elements.shrink_to(2048);
+        }
     }
 
     #[inline(always)]

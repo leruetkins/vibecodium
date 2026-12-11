@@ -176,6 +176,7 @@
             10,
             None,
             false,
+            &std::collections::HashSet::new(),
             crate::markdown::CodeScanState::default(),
             table_kind,
             |_, _| None,
@@ -384,4 +385,73 @@
         // Safe query via get() returns None without panic
         assert_eq!(w.lines.get(sel_start_line), None);
         assert_eq!(w.code_states.get(sel_start_line), None);
+    }
+
+    #[test]
+    fn folded_code_body_keeps_its_rows_but_loses_its_height() {
+        let text = "intro\n```rust\nfn main() {}\nlet x = 1;\n```\noutro";
+        let collapsed: std::collections::HashSet<usize> = [0].into_iter().collect();
+        let w = EditorWindow::build_from_slice_with_tables(
+            text,
+            0,
+            6,
+            0,
+            text.len(),
+            true,
+            80,
+            None,
+            false,
+            &collapsed,
+            crate::markdown::CodeScanState::default(),
+            |_, _| None,
+            |_, _| None,
+        );
+
+        // The opening fence is the fold's header; the body and the closing
+        // fence belong to the fold.
+        assert!(!w.line_hidden(0));
+        assert!(!w.line_hidden(1));
+        assert!(w.line_hidden(2));
+        assert!(w.line_hidden(3));
+        assert!(w.line_hidden(4));
+        assert!(!w.line_hidden(5));
+
+        for line in [2usize, 3, 4] {
+            let row = w.first_row_of_line(line).expect("a hidden line keeps its rows");
+            assert_eq!(w.height_index.height_of(row), 0.0);
+        }
+        let fence_row = w.first_row_of_line(1).unwrap();
+        assert!(w.height_index.height_of(fence_row) > 0.0);
+        let outro_row = w.first_row_of_line(5).unwrap();
+
+        // Vertical motion steps over the fold instead of parking the caret on
+        // a row nothing paints.
+        assert_eq!(w.next_visible_row(fence_row, 1), Some(outro_row));
+        assert_eq!(w.next_visible_row(outro_row, -1), Some(fence_row));
+        assert_eq!(w.next_visible_row(outro_row, 1), None);
+    }
+
+    #[test]
+    fn unfolded_code_block_keeps_every_row_visible() {
+        let text = "intro\n```rust\nfn main() {}\n```\noutro";
+        let w = EditorWindow::build_from_slice_with_tables(
+            text,
+            0,
+            5,
+            0,
+            text.len(),
+            true,
+            80,
+            None,
+            false,
+            &std::collections::HashSet::new(),
+            crate::markdown::CodeScanState::default(),
+            |_, _| None,
+            |_, _| None,
+        );
+        for line in 0..5 {
+            assert!(!w.line_hidden(line));
+            let row = w.first_row_of_line(line).unwrap();
+            assert!(w.height_index.height_of(row) > 0.0);
+        }
     }

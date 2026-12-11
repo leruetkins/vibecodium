@@ -39,7 +39,8 @@
       "core_plugins": "Core plugins",
       "community_plugins": "Community plugins",
       "plugin_settings": "Plugin settings",
-      "editor_toolbar": "Editor Toolbar"
+      "editor_toolbar": "Editor Toolbar",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "sync": {
       "provider_desc": "Sync this workspace through your Dropbox account.",
@@ -96,11 +97,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -159,8 +160,40 @@
       "sidebar_smart_scroll_desc": "Hold Ctrl so the cursor position drives the file list, like the open tabs popup. Wheel is disabled while held.",
       "swap_tab_bar_buttons": "Swap tab bar creation buttons",
       "swap_tab_bar_buttons_desc": "New tab button '+' on the left (opens tab at far left), and new note button on the right (opens tab at far right).",
+      "window_border": "Window border",
+      "window_border_desc": "Draw a thin border around the window while it is not maximized, so its edge is visible against the desktop.",
+      "window_shadow": "Window shadow",
+      "window_shadow_desc": "Draw the system drop shadow around the window on Windows. Turn off for a flat border without a shadow.",
+      "combine_right_sidebar_links": "Combine links and backlinks",
+      "combine_right_sidebar_links_desc": "Show backlinks and outgoing links together in one right-sidebar panel with collapsible sections.",
+      "hide_empty_link_sections": "Hide empty link sections",
+      "hide_empty_link_sections_desc": "Hide the backlinks, outgoing links and image links sections when they have no entries in the combined links panel.",
+      "graph_animate_common_links": "Animate shared node links",
+      "graph_animate_common_links_desc": "In the graph view, edges going through nodes shared by both endpoints (e.g. while drawing a link with Shift) are drawn as animated dashed lines.",
+      "graph_link_direction_markers": "Link direction on graph",
+      "graph_link_direction_markers_desc": "Show link directions for the highlighted note as a small arrow beside the edge: outgoing links point away from it, incoming links point at it. A mutual link gets heads on both ends of the arrow.",
       "font_weight_semibold": "Semibold",
-      "font_weight_regular": "Regular"
+      "font_weight_regular": "Regular",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D graph mode",
+      "graph_3d_mode_desc": "Display the note graph in 3D perspective. Drag empty space to orbit, right-drag or middle-drag to pan, or switch 2D/3D at any time in the bottom-right corner."
     },
     "editor": {
       "title": "Markdown Editor",
@@ -228,6 +261,10 @@
       "show_width_limit_zones_desc": "Pale bands on both sides of the note column. When off, the current-line highlight spans the full editor width",
       "note_align": "Note Alignment",
       "note_align_desc": "Horizontal alignment of the note column: centered or left-aligned",
+      "properties_position": "Where to Show Properties",
+      "properties_position_desc": "Properties can sit inline in the note or in the right sidebar",
+      "properties_in_note": "In note",
+      "properties_in_sidebar": "In right sidebar",
       "align_center": "Center",
       "align_left": "Left",
       "title_align": "Title Alignment",
@@ -235,7 +272,11 @@
       "title_align_window": "Title Position (Window Width)",
       "title_align_window_desc": "Align document title relative to the window: left or centered",
       "title_align_editor": "Title Position (Editor Width)",
-      "title_align_editor_desc": "Align document title relative to the note column: left edge or centered"
+      "title_align_editor_desc": "Align document title relative to the note column: left edge or centered",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note"
     },
     "reader": {
       "title": "Reader Mode",
@@ -267,7 +308,25 @@
       "daily_format": "File name format",
       "daily_format_desc": "Placeholders: {{YYYY}} year, {{YY}} short year, {{MM}}/{{M}} month, {{DD}}/{{D}} day, {{HH}}/{{H}} hour, {{mm}}/{{m}} minute, {{ss}}/{{s}} second. Other text is used as is.",
       "daily_folder": "Daily notes folder",
-      "daily_folder_desc": "Relative to the vault root; leave empty to use the root"
+      "daily_folder_desc": "Relative to the vault root; leave empty to use the root",
+      "daily_enabled": "Enable daily notes",
+      "daily_enabled_desc": "Show the daily-note button in the ribbon",
+      "daily_template": "Daily note template",
+      "daily_template_desc": "Vault-relative Markdown note copied into a new daily note",
+      "daily_presets": "Date format",
+      "daily_presets_desc": "Preset examples; the file name field below stays editable",
+      "daily_folder_pick": "Folder",
+      "daily_folder_pick_desc": "Pick a folder from the vault or type a new path in the filter",
+      "daily_folder_root": "Vault root",
+      "daily_folder_search": "Search or type a folder path",
+      "daily_folder_use": "Use typed path",
+      "daily_template_none": "No template",
+      "daily_template_search": "Search or type a template path",
+      "daily_template_use": "Use typed path",
+      "date_format": "Date format",
+      "date_format_desc": "Format for {{date}} in templates (Moment tokens like YYYY-MM-DD). Supports {{date:...}}, {{yesterday}}, {{tomorrow}}, {{date+1d}}.",
+      "time_format": "Time format",
+      "time_format_desc": "Format for {{time}} in templates (Moment tokens like HH:mm or hh:mm A). Supports {{time:...}}."
     },
     "files": {
       "title": "Files & Media",
@@ -375,6 +434,10 @@
         "file_recovery": {
           "name": "File recovery",
           "desc": "Automatic local snapshotting to protect against data loss"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -453,6 +516,7 @@
       "step_icon": "2. Icon:",
       "save_button": "Save Button",
       "add_formatting_button": "Add Formatting Button",
+      "edit_item": "Edit Item",
       "create_group_title": "Create Dropdown Group",
       "select_group_icon": "Select group icon:",
       "create_group": "Create Group",
@@ -490,9 +554,25 @@
         "title": "Sidebar Smart Scroll",
         "desc": "Automatically center the active file in the sidebar tree when switching notes"
       },
+      "ui.windowBorder": {
+        "title": "Window Border",
+        "desc": "Draw a thin border around a non-maximized window"
+      },
+      "ui.windowShadow": {
+        "title": "Window Shadow",
+        "desc": "System drop shadow around the window on Windows"
+      },
       "ui.swapTabBarButtons": {
         "title": "Swap Tab Bar Creation Buttons",
         "desc": "New tab button '+' on the left (opens tab at far left), new note button on the right (opens tab at far right)"
+      },
+      "ui.combineRightSidebarLinks": {
+        "title": "Combine Links and Backlinks",
+        "desc": "Show backlinks and outgoing links together in one right-sidebar panel"
+      },
+      "ui.hideEmptyLinkSections": {
+        "title": "Hide Empty Link Sections",
+        "desc": "Hide link sections without entries in the combined right-sidebar panel"
       },
       "editor.fontSizeBase": {
         "title": "Editor Font Size",
@@ -546,6 +626,14 @@
         "title": "Note Title Alignment (Editor)",
         "desc": "Position of the file title relative to the note column: left edge or centered"
       },
+      "editor.titleFontSize": {
+        "title": "Note Title Font Size",
+        "desc": "Font size of the file title above the note in pixels"
+      },
+      "editor.titleColor": {
+        "title": "Note Title Color",
+        "desc": "Text color of the file title above the note"
+      },
       "reader.lineHeight": {
         "title": "Reader Line Height",
         "desc": "Line height multiplier for comfortable reading mode"
@@ -570,6 +658,27 @@
         "title": "Auto-Trash Attachments",
         "desc": "Automatically move attachments to trash when references are removed from notes"
       }
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -680,7 +789,9 @@
     "find_orphaned": "Find orphaned files",
     "create_folder_note": "Create Folder Note",
     "move_attachments": "Move attachment to proper folder",
-    "no_matches": "No matches"
+    "no_matches": "No matches",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Fold Tabs",
@@ -858,6 +969,9 @@
     "replace_all": "Replace all",
     "mark_all": "Mark all",
     "delete_marked_lines": "Delete marked lines",
+    "code_lines_one": "{} line",
+    "code_lines_few": "{} lines",
+    "code_lines_many": "{} lines",
     "prev_match": "Previous match",
     "next_match": "Next match",
     "close_search": "Close search",
@@ -879,8 +993,13 @@
     "note_width": "Note width: {} px",
     "note_width_reset": "Reset note width (100%)",
     "context": {
+      "fold_this_block": "Collapse this block",
+      "fold_all_blocks": "Collapse all blocks in note",
+      "unfold_all_blocks": "Expand all blocks in note",
       "insert_link": "Insert link",
       "insert_external_link": "Insert external link",
+      "insert_uri": "Insert URI",
+      "choose_link_target": "Choose file or folder...",
       "search_for": "Search for \"{}\"",
       "search": "Search...",
       "extract_selection": "Extract current selection...",
@@ -933,7 +1052,14 @@
       "table_align_right": "Align right",
       "table_delete_row": "Delete row",
       "table_delete_column": "Delete column",
-      "table_delete_table": "Delete table"
+      "table_delete_table": "Delete table",
+      "grammar_subject": "Subject",
+      "grammar_predicate": "Predicate",
+      "grammar_definition": "Definition",
+      "grammar_object": "Object",
+      "grammar_adverbial": "Adverbial",
+      "grammar_address": "Address",
+      "grammar_introductory": "Introductory word"
     },
     "toolbar": {
       "undo": "Undo",
@@ -949,7 +1075,14 @@
       "lists": "Lists",
       "alignment": "Alignment",
       "more_actions": "More actions",
-      "submenu": "Submenu"
+      "submenu": "Submenu",
+      "grammar": "School parsing"
+    },
+    "link_picker": {
+      "search": "Filter files and folders...",
+      "all_folders": "All folders",
+      "folder": "Folder",
+      "no_matches": "No matches found"
     }
   },
   "search": {
@@ -980,7 +1113,59 @@
     "index_copied": "Index path copied: {}"
   },
   "app": {
+    "outline": {
+      "title": "Outline",
+      "empty": "No headings"
+    },
+    "right_sidebar": {
+      "links": "Links",
+      "no_links": "No links",
+      "no_backlinks": "No backlinks",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "Other documents link to this file",
+      "subtitle": "The file \"{old}\" is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "selected_count": "Selected: {checked} of {total}",
+      "select_all": "Select all",
+      "deselect_all": "Deselect all",
+      "yes": "Yes",
+      "no": "No",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Delete image file?",
+      "subtitle": "You are removing the link to \"{name}\" from this note. Do you also want to delete the image file from the folder?",
+      "referenced_warning": "Warning: other notes in this vault still reference this image.",
+      "keep_file": "Remove link only",
+      "delete_file": "Delete file",
+      "delete_error": "Failed to delete image file: {error}"
+    },
+    "properties": {
+      "title": "Properties",
+      "no_note": "No active note",
+      "property_type": "Property type",
+      "add_property": "Add property",
+      "name_placeholder": "Property name",
+      "empty_value": "Empty",
+      "add_item_placeholder": "Add value...",
+      "add_tag_placeholder": "Add tag...",
+      "delete_property": "Remove",
+      "type_text": "Text",
+      "type_list": "List",
+      "type_tags": "Tags",
+      "type_number": "Number",
+      "type_checkbox": "Checkbox",
+      "type_date": "Date",
+      "type_datetime": "Date & time",
+      "add_tag_entry": "Create tag",
+      "add_value_entry": "Add value"
+    },
     "search_placeholder": "Quick vault search...",
+    "middle_scroll_hint": "⇅ Middle-button scroll — move the mouse, release the button",
+    "middle_scroll_hint_short": "⇅ Middle-button scroll",
     "more_options": {
       "property_added": "Property added to note",
       "show_backlinks": "Show backlinks",
@@ -1035,8 +1220,11 @@
       "new_drawing": "New Drawing",
       "sync_reload": "Sync / Reload",
       "trash": "Trash",
-      "hide_panel": "Hide vertical panel"
-    }
+      "hide_panel": "Hide vertical panel",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Enter template name...",
+    "template_picker_empty": "No templates found"
   },
   "command": {
     "close_tab": "Close tab",
@@ -1047,6 +1235,224 @@
     "split_down": "Split down",
     "export_pdf": "Export to PDF",
     "unused_attachments": "Find unused attachments",
-    "export_markdown_zip": "Export note to Markdown zip"
+    "export_markdown_zip": "Export note to Markdown zip",
+    "open_graph": "Open graph view",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Graph",
+    "unresolved": "Unresolved",
+    "link_added": "Link added to properties",
+    "link_exists": "Link already in properties",
+    "link_hint": "Release on a note to link",
+    "link_created": "Link created",
+    "undo": "Undo",
+    "link_removed": "Link removed",
+    "menu_new_link": "Create new link",
+    "menu_delete_outgoing": "Delete outgoing links",
+    "menu_delete_incoming": "Delete incoming links",
+    "menu_delete_link": "Delete link",
+    "links_removed": "Links removed: {}",
+    "links_restored": "Links restored",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Display & Forces",
+    "settings_display": "Display",
+    "settings_forces": "Forces",
+    "settings_node_scale": "Node size",
+    "settings_label_scale": "Label size",
+    "settings_depth_contrast": "3D depth contrast",
+    "settings_fade_overlapping_labels": "Fade overlapping labels",
+    "settings_repulsion": "Repulsion",
+    "settings_link_distance": "Link distance",
+    "settings_center_force": "Center force",
+    "menu_focus_node": "Focus on note",
+    "search_title": "Search",
+    "search_placeholder": "Search notes...",
+    "handshake_title": "Handshakes",
+    "handshake_routes": "Routes",
+    "handshake_max_handshakes": "Max handshakes",
+    "handshake_max_routes": "Routes shown",
+    "handshake_exclude_title": "Excluded notes",
+    "handshake_exclude_placeholder": "Exclude note...",
+    "handshake_empty": "No indirect connections",
+    "handshake_count_one": "{} handshake",
+    "handshake_count_few": "{} handshakes",
+    "handshake_count_many": "{} handshakes",
+    "menu_filter": "Filter",
+    "menu_handshake": "Handshake",
+    "menu_handshake_from": "Add to field A",
+    "menu_handshake_to": "Add to field B",
+    "menu_add": "Add",
+    "menu_exclude": "Exclude",
+    "filters_title": "Filters",
+    "filters_include_title": "Filter",
+    "filters_exclude_title": "Inverse filter",
+    "filters_placeholder": "Filter: path:, tag:, -...",
+    "filter_tags": "Tags",
+    "filter_attachments": "Attachments",
+    "filter_existing_only": "Existing files only",
+    "filter_orphans": "Orphans",
+    "filter_neighbors": "Linked neighbors",
+    "filters_exclude_placeholder": "Exclude: note, path:, #tag..."
+  },
+  "notifications": {
+    "title": "Notifications",
+    "clear_all": "Clear all",
+    "empty": "No notifications yet"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "playback": "Output device",
+      "playbackHint": "Where computer audio is taken from. “All devices” is safest: a call may play through headphones, not the speakers. If the chosen one is unplugged, all are heard until it is back.",
+      "allOutputs": "All devices",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined at the caret and is replaced by the final recognized phrase."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "writingTo": "Writing to “{}”",
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "Selected microphone is disconnected — using “{}”.",
+      "playbackFallback": "Selected output device is disconnected — listening to all."
+    }
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

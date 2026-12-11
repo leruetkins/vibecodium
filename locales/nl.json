@@ -39,7 +39,8 @@
       "community_plugins": "Community-plug-ins",
       "plugin_settings": "Plugin-instellingen",
       "editor_toolbar": "Editor-werkbalk",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "Interface-instellingen",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Houd Ctrl ingedrukt zodat de cursorpositie de bestandenlijst aandrijft, zoals de pop-up met geopende tabbladen. Het wiel is uitgeschakeld terwijl het wordt vastgehouden.",
       "swap_tab_bar_buttons": "Wissel knoppen voor het maken van tabbladen om",
       "swap_tab_bar_buttons_desc": "Knop '+' voor nieuw tabblad aan de linkerkant (opent tabblad uiterst links) en knop voor nieuwe notities aan de rechterkant (opent tabblad uiterst rechts).",
+      "window_border": "Vensterrand",
+      "window_border_desc": "Tekent een dunne rand rond het venster zolang het niet gemaximaliseerd is, zodat de rand zichtbaar blijft op het bureaublad.",
+      "window_shadow": "Vensterschaduw",
+      "window_shadow_desc": "Teken de systeemschaduw rond het venster in Windows. Schakel uit voor een vlakke rand zonder schaduw.",
+      "combine_right_sidebar_links": "Links en backlinks combineren",
+      "combine_right_sidebar_links_desc": "Toon backlinks en uitgaande links samen in één paneel in de rechterzijbalk met inklapbare lijsten.",
+      "hide_empty_link_sections": "Lege linksecties verbergen",
+      "hide_empty_link_sections_desc": "Verbergt de secties backlinks, uitgaande links en afbeeldingslinks zonder items in het gecombineerde links-paneel.",
+      "graph_animate_common_links": "Gedeelde koppelingen in de graaf animeren",
+      "graph_animate_common_links_desc": "In de graafweergave worden koppelingen die via knopen lopen die beide eindpunten gemeen hebben (bijv. bij het trekken van een koppeling met Shift) als geanimeerde stippellijnen getekend.",
+      "graph_link_direction_markers": "Koppelingsrichting in de graaf",
+      "graph_link_direction_markers_desc": "Toont de richting van koppelingen van de gemarkeerde notitie als een kleine pijl naast de lijn: uitgaande wijzen naar buiten, inkomende naar de notitie. Een wederzijdse koppeling heeft pijlpunten aan beide uiteinden.",
       "font_weight_semibold": "Halfvet",
-      "font_weight_regular": "Normaal"
+      "font_weight_regular": "Normaal",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D-grafiekmodus",
+      "graph_3d_mode_desc": "Toon de notitiegrafiek in 3D-perspectief. Sleep de achtergrond om te draaien, rechts- of middenslepen om te pannen."
     },
     "editor": {
       "title": "Markdown-editor",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "Lichte banden aan weerszijden van de notitiekolom. Uit: markering van de huidige regel loopt over de volledige editorbreedte",
       "note_align": "Notitie-uitlijning",
       "note_align_desc": "Horizontale uitlijning van de notitiekolom: gecentreerd of links",
+      "properties_position": "Waar eigenschappen tonen",
+      "properties_position_desc": "Toon eigenschappen in de notitie of in de rechterzijbalk",
+      "properties_in_note": "In de notitie",
+      "properties_in_sidebar": "In de rechterzijbalk",
       "align_center": "Gecentreerd",
       "align_left": "Links",
       "title_align": "Titeluitlijning",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "Documenttitel uitlijnen ten opzichte van het venster: links of gecentreerd",
       "title_align_editor": "Titelpositie (editorbreedte)",
       "title_align_editor_desc": "Documenttitel uitlijnen ten opzichte van de notitiekolom: links of gecentreerd",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "Exacte cursorpositie bij onthullen",
       "exact_reveal_cursor_desc": "Houd de cursor op de aangeklikte kolom wanneer u samengevouwen tags en koppen uitvouwt"
     },
@@ -177,7 +218,25 @@
       "daily_format": "Bestandsnaamformaat",
       "daily_format_desc": "Plaatsaanduidingen: {{YYYY}} jaar, {{YY}} kort jaar, {{MM}}/{{M}} maand, {{DD}}/{{D}} dag, {{HH}}/{{H}} uur, {{mm}}/{{m}} minuut, {{ss}}/{{s}} seconde. Overige tekst wordt ongewijzigd gebruikt.",
       "daily_folder": "Map voor dagelijkse notities",
-      "daily_folder_desc": "Relatief aan de kluisroot; leeg gebruikt de root"
+      "daily_folder_desc": "Relatief aan de kluisroot; leeg gebruikt de root",
+      "daily_enabled": "Dagelijkse notities inschakelen",
+      "daily_enabled_desc": "Toon de knop voor dagelijkse notities in de zijbalk",
+      "daily_template": "Sjabloon voor dagelijkse notities",
+      "daily_template_desc": "Markdown-notitie in de kluis die naar een nieuwe dagelijkse notitie wordt gekopieerd",
+      "daily_presets": "Datumnotatie",
+      "daily_presets_desc": "Voorbeeldpresets; het bestandsnaamveld hieronder blijft bewerkbaar",
+      "daily_folder_pick": "Map",
+      "daily_folder_pick_desc": "Kies een map uit de kluis of typ een nieuw pad in het filter",
+      "daily_folder_root": "Kluisroot",
+      "daily_folder_search": "Zoeken of een mappad typen",
+      "daily_folder_use": "Getikt pad gebruiken",
+      "daily_template_none": "Geen sjabloon",
+      "daily_template_search": "Zoek of typ een sjabloonpad",
+      "daily_template_use": "Getypt pad gebruiken",
+      "date_format": "Datumnotatie",
+      "date_format_desc": "Notatie voor {{date}} in sjablonen (bijv. YYYY-MM-DD). Ondersteunt {{date:...}}, {{yesterday}}, {{tomorrow}}.",
+      "time_format": "Tijdnotatie",
+      "time_format_desc": "Notatie voor {{time}} in sjablonen (bijv. HH:mm of HH:mm:ss). Ondersteunt {{time:...}}."
     },
     "files": {
       "title": "Bestanden en media",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "Bestandsherstel",
           "desc": "Automatische lokale momentopnamen ter bescherming tegen gegevensverlies"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. Icoon:",
       "save_button": "Knop Opslaan",
       "add_formatting_button": "Opmaakknop toevoegen",
+      "edit_item": "Item bewerken",
       "create_group_title": "Maak een vervolgkeuzegroep",
       "select_group_icon": "Groepspictogram selecteren:",
       "create_group": "Groep aanmaken",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "Licht thema",
-        "desc": "Themapreset dat wordt gebruikt als het lichte uiterlijk actief is"
-      },
-      "ui.darkTheme": {
-        "title": "Donker thema",
-        "desc": "Themapreset dat wordt gebruikt als het donkere uiterlijk actief is"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "Licht thema",
+          "desc": "Themapreset dat wordt gebruikt als het lichte uiterlijk actief is"
+        },
+        "darkTheme": {
+          "title": "Donker thema",
+          "desc": "Themapreset dat wordt gebruikt als het donkere uiterlijk actief is"
+        },
         "theme": {
           "title": "Uiterlijk Thema",
           "desc": "Kleurthema voor de gebruikersinterface: systeem, donker of licht"
@@ -401,9 +465,25 @@
           "title": "Zijbalk Slim scrollen",
           "desc": "Centreer het actieve bestand automatisch in de zijbalkboom wanneer u van notitie wisselt"
         },
+        "windowBorder": {
+          "title": "Vensterrand",
+          "desc": "Dunne rand rond een niet-gemaximaliseerd venster tekenen"
+        },
+        "windowShadow": {
+          "title": "Vensterschaduw",
+          "desc": "Systeemschaduw rond het venster in Windows"
+        },
         "swapTabBarButtons": {
           "title": "Knoppen voor het maken van tabbladen wisselen",
           "desc": "Knop voor nieuw tabblad '+' aan de linkerkant (opent tabblad uiterst links), knop voor nieuwe notities aan de rechterkant (opent tabblad uiterst rechts)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "Links en backlinks combineren",
+          "desc": "Toon backlinks en uitgaande links samen in één paneel in de rechterzijbalk"
+        },
+        "hideEmptyLinkSections": {
+          "title": "Lege linksecties verbergen",
+          "desc": "Verbergt linksecties zonder items in het gecombineerde paneel van de rechterzijbalk"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "Opmerking Titeluitlijning (Editor)",
           "desc": "Positie van de bestandstitel ten opzichte van de notitiekolom: linkerrand of gecentreerd"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "Zoek verweesde bestanden",
     "create_folder_note": "Mapnotitie maken",
     "move_attachments": "Verplaats de bijlage naar de juiste map",
-    "no_matches": "Geen overeenkomsten"
+    "no_matches": "Geen overeenkomsten",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Vouw tabbladen",
@@ -872,6 +983,9 @@
     "replace_all": "Alles vervangen",
     "mark_all": "Markeer alles",
     "delete_marked_lines": "Gemarkeerde regels verwijderen",
+    "code_lines_one": "{} regel",
+    "code_lines_few": "{} regels",
+    "code_lines_many": "{} regels",
     "prev_match": "Vorige overeenkomst",
     "next_match": "Volgende overeenkomst",
     "close_search": "Zoeken sluiten",
@@ -893,8 +1007,13 @@
     "note_width": "Notitiebreedte: {} px",
     "note_width_reset": "Notitiebreedte resetten (100%)",
     "context": {
+      "fold_this_block": "Dit blok samenvouwen",
+      "fold_all_blocks": "Alle blokken in de notitie samenvouwen",
+      "unfold_all_blocks": "Alle blokken in de notitie uitvouwen",
       "insert_link": "Link invoegen",
       "insert_external_link": "Externe link invoegen",
+      "insert_uri": "URI invoegen",
+      "choose_link_target": "Bestand of map kiezen...",
       "search_for": "Zoeken naar \"{}\"",
       "search": "Zoekopdracht...",
       "extract_selection": "Huidige selectie extraheren...",
@@ -947,7 +1066,14 @@
       "table_align_right": "Rechts uitlijnen",
       "table_delete_row": "Rij verwijderen",
       "table_delete_column": "Kolom verwijderen",
-      "table_delete_table": "Tabel verwijderen"
+      "table_delete_table": "Tabel verwijderen",
+      "grammar_subject": "Onderwerp",
+      "grammar_predicate": "Gezegde",
+      "grammar_definition": "Bijvoeglijke bepaling",
+      "grammar_object": "Lijdend voorwerp",
+      "grammar_adverbial": "Bijwoordelijke bepaling",
+      "grammar_address": "Aanspreking",
+      "grammar_introductory": "Inleidend woord"
     },
     "toolbar": {
       "undo": "Ongedaan maken",
@@ -963,7 +1089,14 @@
       "lists": "Lijsten",
       "alignment": "Uitlijning",
       "more_actions": "Meer acties",
-      "submenu": "Submenu"
+      "submenu": "Submenu",
+      "grammar": "Zinsdelen"
+    },
+    "link_picker": {
+      "search": "Bestanden en mappen filteren...",
+      "all_folders": "Alle mappen",
+      "folder": "Map",
+      "no_matches": "Geen resultaten"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "Indexpad gekopieerd: {}"
   },
   "app": {
+    "outline": {
+      "title": "Overzicht",
+      "empty": "Geen koppen"
+    },
+    "right_sidebar": {
+      "links": "Links",
+      "no_links": "Geen links",
+      "no_backlinks": "Geen backlinks",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "Andere documenten verwijzen naar dit bestand",
+      "subtitle": "Het bestand \"{old}\" wordt gelinkt door {count} document(en). Links naar \"{new}\" bijwerken in de geselecteerde bestanden?",
+      "selected_count": "Geselecteerd: {checked} van {total}",
+      "select_all": "Alles selecteren",
+      "deselect_all": "Alles deselecteren",
+      "yes": "Ja",
+      "no": "Nee",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Afbeeldingsbestand verwijderen?",
+      "subtitle": "U verwijdert de link naar \"{name}\" uit deze notitie. Wilt u het afbeeldingsbestand ook uit de map verwijderen?",
+      "referenced_warning": "Waarschuwing: andere notities in deze kluis verwijzen nog steeds naar deze afbeelding.",
+      "keep_file": "Alleen link verwijderen",
+      "delete_file": "Bestand verwijderen",
+      "delete_error": "Kan afbeeldingsbestand niet verwijderen: {error}"
+    },
+    "properties": {
+      "title": "Eigenschappen",
+      "no_note": "Geen actieve notitie",
+      "property_type": "Eigenschapstype",
+      "add_property": "Eigenschap toevoegen",
+      "name_placeholder": "Naam eigenschap",
+      "empty_value": "Leeg",
+      "add_item_placeholder": "Toevoegen...",
+      "add_tag_placeholder": "Tag toevoegen...",
+      "delete_property": "Verwijderen",
+      "type_text": "Tekst",
+      "type_list": "Lijst",
+      "type_tags": "Tags",
+      "type_number": "Getal",
+      "type_checkbox": "Selectievakje",
+      "type_date": "Datum",
+      "type_datetime": "Datum & tijd",
+      "add_tag_entry": "Tag maken",
+      "add_value_entry": "Waarde toevoegen"
+    },
     "search_placeholder": "Snel kluis zoeken...",
+    "middle_scroll_hint": "⇅ Scrollen met middelste muisknop — muis bewegen, knop loslaten",
+    "middle_scroll_hint_short": "⇅ Scrollen met middelste muisknop",
     "more_options": {
       "property_added": "Eigendom toegevoegd aan notitie",
       "show_backlinks": "Toon backlinks",
@@ -1049,8 +1234,11 @@
       "new_drawing": "Nieuwe tekening",
       "sync_reload": "Synchroniseren / Herladen",
       "trash": "Afval",
-      "hide_panel": "Verticaal paneel verbergen"
-    }
+      "hide_panel": "Verticaal paneel verbergen",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Voer sjabloonnaam in...",
+    "template_picker_empty": "Geen sjablonen gevonden"
   },
   "command": {
     "close_tab": "Tabblad sluiten",
@@ -1061,6 +1249,224 @@
     "split_down": "Onder splitsen",
     "export_pdf": "Exporteren naar PDF",
     "unused_attachments": "Ongebruikte bijlagen zoeken",
-    "export_markdown_zip": "Notitie exporteren naar Markdown (zip)"
+    "export_markdown_zip": "Notitie exporteren naar Markdown (zip)",
+    "open_graph": "Grafiekweergave openen",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Grafiek",
+    "unresolved": "Niet aangemaakt",
+    "link_added": "Link toegevoegd aan eigenschappen",
+    "link_exists": "Link staat al in eigenschappen",
+    "link_hint": "Laat los op een notitie om te koppelen",
+    "link_created": "Koppeling gemaakt",
+    "undo": "Ongedaan maken",
+    "link_removed": "Koppeling verwijderd",
+    "menu_new_link": "Nieuwe koppeling maken",
+    "menu_delete_outgoing": "Uitgaande koppelingen verwijderen",
+    "menu_delete_incoming": "Inkomende koppelingen verwijderen",
+    "menu_delete_link": "Koppeling verwijderen",
+    "links_removed": "Koppelingen verwijderd: {}",
+    "links_restored": "Koppelingen hersteld",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Weergave & krachten",
+    "settings_display": "Weergave",
+    "settings_forces": "Krachten",
+    "settings_node_scale": "Knoopgrootte",
+    "settings_label_scale": "Labelgrootte",
+    "settings_depth_contrast": "3D-dieptecontrast",
+    "settings_fade_overlapping_labels": "Overlappende labels vervagen",
+    "settings_repulsion": "Afstoting",
+    "settings_link_distance": "Linkafstand",
+    "settings_center_force": "Middelpuntkracht",
+    "menu_focus_node": "Inzoomen op notitie",
+    "search_title": "Zoeken",
+    "search_placeholder": "Notities zoeken...",
+    "handshake_title": "Handdrukken",
+    "handshake_routes": "Routes",
+    "handshake_max_handshakes": "Max. handdrukken",
+    "handshake_max_routes": "Getoonde routes",
+    "handshake_exclude_title": "Uitgesloten notities",
+    "handshake_exclude_placeholder": "Notitie uitsluiten...",
+    "handshake_empty": "Geen indirecte verbindingen",
+    "handshake_count_one": "{} handdruk",
+    "handshake_count_few": "{} handdrukken",
+    "handshake_count_many": "{} handdrukken",
+    "menu_filter": "Filter",
+    "menu_handshake": "Handdruk",
+    "menu_handshake_from": "Toevoegen aan veld A",
+    "menu_handshake_to": "Toevoegen aan veld B",
+    "menu_add": "Toevoegen",
+    "menu_exclude": "Uitsluiten",
+    "filters_title": "Filters",
+    "filters_include_title": "Filter",
+    "filters_exclude_title": "Omgekeerd filter",
+    "filters_placeholder": "Filter: path:, tag:, -...",
+    "filter_tags": "Tags",
+    "filter_attachments": "Bijlagen",
+    "filter_existing_only": "Alleen bestaande bestanden",
+    "filter_orphans": "Wezen",
+    "filter_neighbors": "Gekoppelde notities",
+    "filters_exclude_placeholder": "Uitsluiten: notitie, path:, #tag..."
+  },
+  "notifications": {
+    "title": "Meldingen",
+    "clear_all": "Alles wissen",
+    "empty": "Nog geen meldingen"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "Alle apparaten",
+      "playback": "Uitvoerapparaat",
+      "playbackHint": "Waar computeraudio vandaan wordt gehaald. “Alle apparaten” is het veiligst: een gesprek kan via een hoofdtelefoon worden afgespeeld, niet via de luidsprekers. Als de uitverkorene wordt losgekoppeld, worden ze allemaal gehoord totdat deze terug is."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "De geselecteerde microfoon is losgekoppeld — met behulp van “{}”.",
+      "playbackFallback": "Het geselecteerde uitvoerapparaat is ontkoppeld - luistert naar alles."
+    },
+    "writingTo": "Schrijven naar “{}”"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

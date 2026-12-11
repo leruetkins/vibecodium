@@ -1,5 +1,9 @@
 use super::*;
 
+// The caret cell's content range is shared with the block selection's map, so
+// it lives in the table model and is re-exported here for the view callers.
+pub(crate) use crate::table::cell_content_range_with_caret;
+
 /// Shaped geometry of one painted visual row.
 ///
 /// The editor paints rows from `SyntaxSpan` slices, so nothing downstream knew where
@@ -121,42 +125,6 @@ impl TableCellLayout {
     fn line_offset(&self, line: usize) -> usize {
         self.lines.iter().take(line).map(|l| l.columns).sum()
     }
-
-    /// Raw document char a flat column of this cell maps to.
-    fn line_char_for_flat(&self, flat: usize) -> usize {
-        if flat >= self.cell_columns {
-            return self.content_range.end;
-        }
-        let (line_idx, col) = self.line_col(flat);
-        self.lines
-            .get(line_idx)
-            .and_then(|l| l.line_chars.get(col))
-            .copied()
-            .unwrap_or(self.content_range.end)
-    }
-
-    /// Flat column of a raw document char, clamped to the cell.
-    fn flat_for_line_char(&self, lc: usize) -> usize {
-        if lc <= self.content_range.start {
-            return 0;
-        }
-        if lc >= self.content_range.end {
-            return self.cell_columns;
-        }
-        let mut offset = 0usize;
-        for (i, line) in self.lines.iter().enumerate() {
-            let is_last = i + 1 == self.lines.len();
-            if line.raw_end >= lc || is_last {
-                let col = line
-                    .line_chars
-                    .partition_point(|&ch| ch < lc)
-                    .min(line.columns);
-                return offset + col;
-            }
-            offset += line.columns;
-        }
-        self.cell_columns
-    }
 }
 
 #[allow(dead_code)]
@@ -171,6 +139,9 @@ pub(crate) struct TableRowLayout {
     pub tag_ranges: Vec<(usize, usize, String)>,
     /// Height of one painted line inside a cell.
     pub line_h: f32,
+    /// Painted column -> raw char mapping. Shared with the column selection,
+    /// which rebuilds the same map without a text system.
+    pub columns_map: crate::table::TableRowColumns,
 }
 
 impl TableRowLayout {
@@ -276,33 +247,11 @@ impl TableRowLayout {
     }
 
     pub fn line_char_for_column(&self, col: usize) -> usize {
-        if self.is_delimiter || self.cells.is_empty() {
-            return 0;
-        }
-        if let Some(cell) = self.cell_for_col(col) {
-            return cell.line_char_for_flat(col - cell.cell_start_col);
-        }
-        if let Some(last) = self.cells.last() {
-            last.content_range.end
-        } else {
-            0
-        }
+        self.columns_map.line_char_for_column(col)
     }
 
     pub fn column_for_line_char(&self, lc: usize) -> usize {
-        if self.is_delimiter || self.cells.is_empty() {
-            return 0;
-        }
-        for cell in &self.cells {
-            if lc <= cell.outer_range.end {
-                return cell.cell_start_col + cell.flat_for_line_char(lc);
-            }
-        }
-        if let Some(last) = self.cells.last() {
-            last.cell_start_col + last.cell_columns
-        } else {
-            self.total_columns
-        }
+        self.columns_map.column_for_line_char(lc)
     }
 
     /// One rectangle per painted sub-line that the column range covers, as
@@ -361,24 +310,6 @@ pub(crate) fn fit_table_columns(natural: &[f32], room: f32) -> Vec<f32> {
         widths.iter().map(|&w| w * room / total).collect()
     } else {
         widths
-    }
-}
-
-/// Content range of a table cell for painting while the caret is inside it.
-///
-/// `split_row` trims whitespace around a cell, which is right for parsing but
-/// wrong while editing: spaces typed after the last character are treated as
-/// padding, so they stay invisible and the caret refuses to move until a
-/// non-space character makes them interior. The caret's cell keeps everything up
-/// to the caret, so the spaces are painted and the caret steps through them.
-pub(crate) fn cell_content_range_with_caret(
-    content: std::ops::Range<usize>,
-    outer: std::ops::Range<usize>,
-    cursor_col: Option<usize>,
-) -> std::ops::Range<usize> {
-    match cursor_col {
-        Some(col) if col > content.end => content.start..col.min(outer.end),
-        _ => content,
     }
 }
 
@@ -550,6 +481,7 @@ pub(crate) fn shape_table_row(
             code_ranges: Vec::new(),
             tag_ranges: Vec::new(),
             line_h: table_layout.line_h,
+            columns_map: crate::table::TableRowColumns::delimiter(),
         });
         return RowShapedLayout {
             layout: dummy_layout,
@@ -570,6 +502,7 @@ pub(crate) fn shape_table_row(
     let active_cell_idx = cursor_col.map(|cc| crate::table::cell_index_at(&raw_cells, cc));
 
     let mut cells = Vec::with_capacity(n_cols);
+    let mut columns_map = crate::table::TableRowColumns::default();
     let mut flat_line_chars = Vec::new();
     let mut flat_code_ranges = Vec::new();
     let mut flat_tag_ranges = Vec::new();
@@ -653,13 +586,7 @@ pub(crate) fn shape_table_row(
                         .take(e - s)
                         .collect();
                     if !part.is_empty() {
-                        let weight = if seg.code {
-                            inline_code_weight(if seg.bold || is_header {
-                                gpui::FontWeight::BOLD
-                            } else {
-                                gpui::FontWeight::NORMAL
-                            })
-                        } else if seg.bold || is_header {
+                        let weight = if seg.bold || is_header {
                             gpui::FontWeight::BOLD
                         } else {
                             gpui::FontWeight::NORMAL
@@ -757,6 +684,7 @@ pub(crate) fn shape_table_row(
         }
         flat_line_chars.push(content_range.end);
 
+        columns_map.push_cell(&painted, &wrap, content_range.clone(), outer_range.clone(), cur_col_offset);
         cells.push(TableCellLayout {
             col_idx: c,
             cell_x,
@@ -783,6 +711,7 @@ pub(crate) fn shape_table_row(
         code_ranges: flat_code_ranges.clone(),
         tag_ranges: flat_tag_ranges.clone(),
         line_h: table_layout.line_h,
+        columns_map,
     });
 
     RowShapedLayout {

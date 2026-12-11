@@ -14,9 +14,13 @@ impl AppView {
                 let _ = entity.update(&mut async_cx, |this, cx| {
                     this.unload_all_plugins();
                     this.selected_sidebar_folder = None;
+                    this.save_graph_panels();
                     this.state.open_workspace(folder);
+                    this.reset_graph_views();
+                    this.reset_folder_hierarchy_views(cx);
                     this.load_installed_plugins_for_vault();
-                    if this.state.active_document().is_none() {
+                    // Keep a graph/plugin tab as-is; only fill a blank tab.
+                    if this.state.active_tab_is_empty() {
                         if let Some(first_file) = AppState::first_file_in_tree(&this.state.file_tree) {
                             this.state.open_note(first_file);
                         }
@@ -159,21 +163,14 @@ impl AppView {
     pub(crate) fn open_daily_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.state.workspace_path.clone() else { return };
         let settings = self.config.daily_notes.clone();
+        if !settings.enabled {
+            return;
+        }
         let now = time::OffsetDateTime::now_local()
             .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
         let stem = crate::settings::daily_note_file_stem(&settings.format, now);
 
-        // Skip `.`, `..` and empty segments so the note can never land
-        // outside the vault.
-        let mut dir = root.clone();
-        for part in settings.folder.split(['/', '\\']) {
-            let part = part.trim();
-            if part.is_empty() || part == "." || part == ".." {
-                continue;
-            }
-            dir.push(part);
-        }
-
+        let dir = crate::settings::vault_relative_path(&root, &settings.folder);
         if let Err(error) = std::fs::create_dir_all(&dir) {
             eprintln!("[daily-note] не удалось создать папку {}: {error}", dir.display());
             return;
@@ -181,10 +178,39 @@ impl AppView {
 
         let path = dir.join(format!("{stem}.md"));
         if !path.exists() {
-            if let Err(error) = std::fs::write(&path, "") {
+            let template = settings.template.trim();
+            let content = if template.is_empty() {
+                String::new()
+            } else {
+                let template_path = crate::settings::vault_relative_path(&root, template);
+                match std::fs::read_to_string(&template_path) {
+                    Ok(text) => {
+                        let note_folder = crate::settings::normalize_vault_relative(&settings.folder);
+                        crate::settings::expand_template_content(
+                            &text,
+                            &crate::settings::TemplateContext {
+                                title: &stem,
+                                folder: &note_folder,
+                                now,
+                                date_format: &self.config.templates.date_format,
+                                time_format: &self.config.templates.time_format,
+                            },
+                        )
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "[daily-note] не удалось прочитать шаблон {}: {error}",
+                            template_path.display()
+                        );
+                        String::new()
+                    }
+                }
+            };
+            if let Err(error) = std::fs::write(&path, content) {
                 eprintln!("[daily-note] не удалось создать {}: {error}", path.display());
                 return;
             }
+            self.state.apply_folder_hierarchy_on_note_created(&path);
             self.state.reload_file_tree();
         }
         self.select_note(path, true, window, cx);
@@ -233,7 +259,18 @@ impl AppView {
     }
 
     pub(crate) fn select_note(&mut self, path: PathBuf, center_in_sidebar: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_note_in(path, center_in_sidebar, false, window, cx);
+    }
+
+    /// Same as [`select_note`], but the note is duplicated into a fresh tab even
+    /// when it is already shown in the active leaf ("Open in new tab").
+    pub(crate) fn select_note_in_new_tab(&mut self, path: PathBuf, center_in_sidebar: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_note_in(path, center_in_sidebar, true, window, cx);
+    }
+
+    fn select_note_in(&mut self, path: PathBuf, center_in_sidebar: bool, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_sidebar_folder = None;
+        self.selected_bookmark_item = None;
         // A match list belongs to the note it was scanned from.
         if self.find_bar.is_open {
             self.close_find_bar(window, cx);
@@ -249,7 +286,11 @@ impl AppView {
         self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         let sidebar_offset_y: f32 = self.sidebar_scroll_handle.offset().y.into();
         self.state.session.sidebar_scroll_top = sidebar_offset_y;
-        self.state.open_note(path.clone());
+        if new_tab {
+            self.state.open_note_in_new_tab(path.clone());
+        } else {
+            self.state.open_note(path.clone());
+        }
         self.save_recent_files();
         self.active_center_leaf = None;
         let rel_str = if let Some(ref vault) = self.state.vault {

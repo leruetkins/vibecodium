@@ -224,6 +224,127 @@ impl BookmarksData {
             *title = Some(new_title);
         }
     }
+
+    /// Updates bookmark paths (and matching default titles) when a file or folder
+    /// is renamed or moved. Recurses into bookmark groups. Returns true if changed.
+    pub fn rename_path_or_prefix(
+        &mut self,
+        old_path: &Path,
+        new_path: &Path,
+        workspace: Option<&Path>,
+    ) -> bool {
+        let norm_old = Self::normalize_path(&old_path.to_string_lossy());
+        let norm_new = Self::normalize_path(&new_path.to_string_lossy());
+        Self::rename_items_path_or_prefix(
+            &mut self.items,
+            old_path,
+            new_path,
+            &norm_old,
+            &norm_new,
+            workspace,
+        )
+    }
+
+    fn resolve_renamed_target(
+        path: &str,
+        old_path: &Path,
+        new_path: &Path,
+        norm_old: &str,
+        norm_new: &str,
+        workspace: Option<&Path>,
+    ) -> Option<PathBuf> {
+        let abs_item = bookmark_str_to_path(workspace, path);
+        let norm_abs = Self::normalize_path(&abs_item.to_string_lossy());
+        let norm_item = Self::normalize_path(path);
+
+        if abs_item == old_path || norm_abs == norm_old || norm_item == norm_old {
+            Some(new_path.to_path_buf())
+        } else if let Ok(suffix) = abs_item.strip_prefix(old_path) {
+            Some(new_path.join(suffix))
+        } else if let Some(rest) = norm_abs.strip_prefix(norm_old) {
+            rest.strip_prefix('/')
+                .map(|suffix| PathBuf::from(format!("{}/{}", norm_new, suffix)))
+        } else {
+            None
+        }
+    }
+
+    fn rename_items_path_or_prefix(
+        items: &mut [BookmarkItem],
+        old_path: &Path,
+        new_path: &Path,
+        norm_old: &str,
+        norm_new: &str,
+        workspace: Option<&Path>,
+    ) -> bool {
+        let mut changed = false;
+
+        for item in items {
+            match item {
+                BookmarkItem::File { path, title, .. } => {
+                    if let Some(target_abs) = Self::resolve_renamed_target(
+                        path, old_path, new_path, norm_old, norm_new, workspace,
+                    ) {
+                        let old_stem = Path::new(path.as_str())
+                            .file_stem()
+                            .and_then(|s| s.to_str());
+                        let new_stem = target_abs
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_string());
+                        if let (Some(cur_title), Some(old_s), Some(new_s)) =
+                            (title.as_deref(), old_stem, new_stem)
+                        {
+                            if cur_title == old_s {
+                                *title = Some(new_s);
+                            }
+                        }
+                        *path = path_to_bookmark_str(workspace, &target_abs);
+                        changed = true;
+                    }
+                }
+                BookmarkItem::Folder { path, title } => {
+                    if let Some(target_abs) = Self::resolve_renamed_target(
+                        path, old_path, new_path, norm_old, norm_new, workspace,
+                    ) {
+                        let old_name = Path::new(path.as_str())
+                            .file_name()
+                            .and_then(|s| s.to_str());
+                        let new_name = target_abs
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_string());
+                        if let (Some(cur_title), Some(old_n), Some(new_n)) =
+                            (title.as_deref(), old_name, new_name)
+                        {
+                            if cur_title == old_n {
+                                *title = Some(new_n);
+                            }
+                        }
+                        *path = path_to_bookmark_str(workspace, &target_abs);
+                        changed = true;
+                    }
+                }
+                BookmarkItem::Group { items: sub_items, .. } => {
+                    if Self::rename_items_path_or_prefix(
+                        sub_items, old_path, new_path, norm_old, norm_new, workspace,
+                    ) {
+                        changed = true;
+                    }
+                }
+                BookmarkItem::Other => {}
+            }
+        }
+
+        changed
+    }
+}
+
+/// Selected non-file row in the bookmarks sidebar (group header or folder).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelectedBookmarkItem {
+    Group(String),
+    Folder(String),
 }
 
 /// Identifies the drag source of a favorite note.

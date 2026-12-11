@@ -39,7 +39,8 @@
       "community_plugins": "Plugin cộng đồng",
       "plugin_settings": "Cài đặt plugin",
       "editor_toolbar": "Thanh công cụ soạn thảo",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "Cài đặt giao diện",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Giữ Ctrl để vị trí con trỏ điều khiển danh sách tệp, giống như cửa sổ bật lên của các tab đang mở. Bánh xe bị vô hiệu hóa khi được giữ.",
       "swap_tab_bar_buttons": "Hoán đổi nút tạo thanh tab",
       "swap_tab_bar_buttons_desc": "Nút tab mới '+' ở bên trái (tab mở ở ngoài cùng bên trái) và nút ghi chú mới ở bên phải (tab mở ở ngoài cùng bên phải).",
+      "window_border": "Viền cửa sổ",
+      "window_border_desc": "Vẽ một viền mỏng quanh cửa sổ khi cửa sổ chưa được phóng to, để ranh giới của nó hiện rõ trên màn hình nền.",
+      "window_shadow": "Bóng cửa sổ",
+      "window_shadow_desc": "Vẽ bóng đổ hệ thống quanh cửa sổ trên Windows. Tắt để có viền phẳng không đổ bóng.",
+      "combine_right_sidebar_links": "Gộp liên kết và liên kết ngược",
+      "combine_right_sidebar_links_desc": "Hiển thị liên kết ngược và liên kết đi cùng nhau trong một bảng ở thanh bên phải với các danh sách có thể thu gọn.",
+      "hide_empty_link_sections": "Ẩn các mục liên kết trống",
+      "hide_empty_link_sections_desc": "Ẩn các mục liên kết ngược, liên kết đi và liên kết hình ảnh không có bản ghi trong bảng liên kết hợp nhất.",
+      "graph_animate_common_links": "Hoạt ảnh các liên kết chung trên đồ thị",
+      "graph_animate_common_links_desc": "Trong chế độ xem đồ thị, các liên kết đi qua nút chung cho cả hai điểm cuối (ví dụ: khi kéo liên kết bằng Shift) được vẽ dưới dạng đường nét đứt có hoạt ảnh.",
+      "graph_link_direction_markers": "Hướng liên kết trên đồ thị",
+      "graph_link_direction_markers_desc": "Hiển thị hướng liên kết của ghi chú được chọn bằng một mũi tên nhỏ bên cạnh đường nối: liên kết đi ra hướng ra ngoài, liên kết đến hướng về ghi chú. Liên kết hai chiều có đầu mũi tên ở cả hai đầu.",
       "font_weight_semibold": "nửa đậm",
-      "font_weight_regular": "Thường xuyên"
+      "font_weight_regular": "Thường xuyên",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "Chế độ đồ thị 3D",
+      "graph_3d_mode_desc": "Hiển thị đồ thị ghi chú ở góc nhìn 3D. Kéo vùng trống để xoay, kéo chuột phải hoặc giữa để di chuyển."
     },
     "editor": {
       "title": "Trình chỉnh sửa đánh dấu",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "Dải nhạt ở hai bên cột ghi chú. Khi tắt, vùng sáng dòng hiện tại trải rộng toàn bộ chiều rộng trình soạn thảo",
       "note_align": "Căn chỉnh ghi chú",
       "note_align_desc": "Căn chỉnh ngang của cột ghi chú: căn giữa hoặc sang trái",
+      "properties_position": "Nơi hiển thị thuộc tính",
+      "properties_position_desc": "Hiển thị thuộc tính trong ghi chú hoặc ở thanh bên phải",
+      "properties_in_note": "Trong ghi chú",
+      "properties_in_sidebar": "Ở thanh bên phải",
       "align_center": "Giữa",
       "align_left": "Trái",
       "title_align": "Căn chỉnh tiêu đề",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "Căn chỉnh tiêu đề tài liệu theo cửa sổ: sang trái hoặc căn giữa",
       "title_align_editor": "Vị trí tiêu đề (theo chiều rộng trình soạn thảo)",
       "title_align_editor_desc": "Căn chỉnh tiêu đề tài liệu theo cột ghi chú: sang trái hoặc căn giữa",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "Định vị con trỏ chính xác trên Reveal",
       "exact_reveal_cursor_desc": "Giữ con trỏ ở cột được nhấp khi mở rộng các thẻ và tiêu đề đã thu gọn"
     },
@@ -177,7 +218,25 @@
       "daily_format": "Định dạng tên tệp",
       "daily_format_desc": "Biến: {{YYYY}} năm, {{YY}} năm rút gọn, {{MM}}/{{M}} tháng, {{DD}}/{{D}} ngày, {{HH}}/{{H}} giờ, {{mm}}/{{m}} phút, {{ss}}/{{s}} giây. Phần văn bản khác được dùng nguyên văn.",
       "daily_folder": "Thư mục ghi chú hằng ngày",
-      "daily_folder_desc": "Tương đối với thư mục gốc của kho; để trống dùng thư mục gốc"
+      "daily_folder_desc": "Tương đối với thư mục gốc của kho; để trống dùng thư mục gốc",
+      "daily_enabled": "Bật ghi chú hàng ngày",
+      "daily_enabled_desc": "Hiển thị nút ghi chú hàng ngày trên thanh bên",
+      "daily_template": "Mẫu ghi chú hàng ngày",
+      "daily_template_desc": "Ghi chú Markdown trong kho được sao chép vào ghi chú hàng ngày mới",
+      "daily_presets": "Định dạng ngày",
+      "daily_presets_desc": "Ví dụ có sẵn; trường tên tệp bên dưới vẫn có thể chỉnh sửa",
+      "daily_folder_pick": "Thư mục",
+      "daily_folder_pick_desc": "Chọn thư mục từ kho hoặc nhập đường dẫn mới vào bộ lọc",
+      "daily_folder_root": "Thư mục gốc của kho",
+      "daily_folder_search": "Tìm hoặc nhập đường dẫn thư mục",
+      "daily_folder_use": "Dùng đường dẫn đã nhập",
+      "daily_template_none": "Không có mẫu",
+      "daily_template_search": "Tìm hoặc nhập đường dẫn mẫu",
+      "daily_template_use": "Dùng đường dẫn đã nhập",
+      "date_format": "Định dạng ngày",
+      "date_format_desc": "Định dạng cho {{date}} trong mẫu (vd. YYYY-MM-DD). Hỗ trợ {{date:...}}, {{yesterday}}, {{tomorrow}}.",
+      "time_format": "Định dạng giờ",
+      "time_format_desc": "Định dạng cho {{time}} trong mẫu (vd. HH:mm hoặc hh:mm A). Hỗ trợ {{time:...}}."
     },
     "files": {
       "title": "Tập tin & Phương tiện",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "Phục hồi tập tin",
           "desc": "Tự động chụp nhanh cục bộ để bảo vệ khỏi mất dữ liệu"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. Biểu tượng:",
       "save_button": "Nút lưu",
       "add_formatting_button": "Thêm nút định dạng",
+      "edit_item": "Chỉnh sửa mục",
       "create_group_title": "Tạo nhóm thả xuống",
       "select_group_icon": "Chọn biểu tượng nhóm:",
       "create_group": "Tạo nhóm",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "Chủ đề sáng",
-        "desc": "Bộ chủ đề dùng khi giao diện sáng đang bật"
-      },
-      "ui.darkTheme": {
-        "title": "Chủ đề tối",
-        "desc": "Bộ chủ đề dùng khi giao diện tối đang bật"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "Chủ đề sáng",
+          "desc": "Bộ chủ đề dùng khi giao diện sáng đang bật"
+        },
+        "darkTheme": {
+          "title": "Chủ đề tối",
+          "desc": "Bộ chủ đề dùng khi giao diện tối đang bật"
+        },
         "theme": {
           "title": "Chủ đề ngoại hình",
           "desc": "Chủ đề màu sắc cho giao diện người dùng: hệ thống, tối hoặc sáng"
@@ -401,9 +465,25 @@
           "title": "Thanh bên cuộn thông minh",
           "desc": "Tự động căn giữa tệp đang hoạt động trong cây thanh bên khi chuyển ghi chú"
         },
+        "windowBorder": {
+          "title": "Viền cửa sổ",
+          "desc": "Vẽ viền mỏng quanh cửa sổ chưa phóng to"
+        },
+        "windowShadow": {
+          "title": "Bóng cửa sổ",
+          "desc": "Bóng đổ hệ thống quanh cửa sổ trên Windows"
+        },
         "swapTabBarButtons": {
           "title": "Hoán đổi các nút tạo thanh tab",
           "desc": "Nút tab mới '+' ở bên trái (mở tab ở ngoài cùng bên trái), nút ghi chú mới ở bên phải (mở tab ở ngoài cùng bên phải)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "Gộp liên kết và liên kết ngược",
+          "desc": "Hiển thị liên kết ngược và liên kết đi cùng nhau trong một bảng ở thanh bên phải"
+        },
+        "hideEmptyLinkSections": {
+          "title": "Ẩn các mục liên kết trống",
+          "desc": "Ẩn các mục liên kết không có bản ghi trong bảng hợp nhất ở thanh bên phải"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "Lưu ý Căn chỉnh tiêu đề (Trình chỉnh sửa)",
           "desc": "Vị trí của tiêu đề file so với cột ghi chú: cạnh trái hoặc chính giữa"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "Tìm tập tin mồ côi",
     "create_folder_note": "Tạo ghi chú thư mục",
     "move_attachments": "Di chuyển tệp đính kèm vào thư mục thích hợp",
-    "no_matches": "Không có kết quả phù hợp"
+    "no_matches": "Không có kết quả phù hợp",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Tab gấp",
@@ -872,6 +983,9 @@
     "replace_all": "Thay thế tất cả",
     "mark_all": "Đánh dấu tất cả",
     "delete_marked_lines": "Xóa các dòng được đánh dấu",
+    "code_lines_one": "{} dòng",
+    "code_lines_few": "{} dòng",
+    "code_lines_many": "{} dòng",
     "prev_match": "Kết quả trước",
     "next_match": "Kết quả tiếp theo",
     "close_search": "Đóng tìm kiếm",
@@ -893,8 +1007,13 @@
     "note_width": "Chiều rộng ghi chú: {} px",
     "note_width_reset": "Đặt lại chiều rộng ghi chú (100%)",
     "context": {
+      "fold_this_block": "Thu gọn khối này",
+      "fold_all_blocks": "Thu gọn tất cả khối trong ghi chú",
+      "unfold_all_blocks": "Mở rộng tất cả khối trong ghi chú",
       "insert_link": "Chèn liên kết",
       "insert_external_link": "Chèn liên kết bên ngoài",
+      "insert_uri": "Chèn URI",
+      "choose_link_target": "Chọn tệp hoặc thư mục...",
       "search_for": "Tìm kiếm \"{}\"",
       "search": "Tìm kiếm...",
       "extract_selection": "Trích xuất lựa chọn hiện tại...",
@@ -947,7 +1066,14 @@
       "table_align_right": "Căn phải",
       "table_delete_row": "Xóa hàng",
       "table_delete_column": "Xóa cột",
-      "table_delete_table": "Xóa bảng"
+      "table_delete_table": "Xóa bảng",
+      "grammar_subject": "Chủ ngữ",
+      "grammar_predicate": "Vị ngữ",
+      "grammar_definition": "Định ngữ",
+      "grammar_object": "Tân ngữ",
+      "grammar_adverbial": "Trạng ngữ",
+      "grammar_address": "Hô ngữ",
+      "grammar_introductory": "Thành phần chêm"
     },
     "toolbar": {
       "undo": "Hoàn tác",
@@ -963,7 +1089,14 @@
       "lists": "Danh sách",
       "alignment": "Căn chỉnh",
       "more_actions": "Thêm hành động",
-      "submenu": "Menu con"
+      "submenu": "Menu con",
+      "grammar": "Phân tích câu"
+    },
+    "link_picker": {
+      "search": "Lọc tệp và thư mục...",
+      "all_folders": "Tất cả thư mục",
+      "folder": "Thư mục",
+      "no_matches": "Không tìm thấy kết quả"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "Đã sao chép đường dẫn chỉ mục: {}"
   },
   "app": {
+    "outline": {
+      "title": "Dàn ý",
+      "empty": "Không có tiêu đề"
+    },
+    "right_sidebar": {
+      "links": "Liên kết",
+      "no_links": "Không có liên kết",
+      "no_backlinks": "Không có liên kết ngược",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "Các tài liệu khác đang liên kết tới tệp này",
+      "subtitle": "Tệp \"{old}\" được {count} tài liệu tham chiếu. Cập nhật liên kết thành \"{new}\" trong các tệp đã chọn?",
+      "selected_count": "Đã chọn: {checked} / {total}",
+      "select_all": "Chọn tất cả",
+      "deselect_all": "Bỏ chọn tất cả",
+      "yes": "Có",
+      "no": "Không",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Xóa tệp hình ảnh?",
+      "subtitle": "Bạn đang xóa liên kết tới \"{name}\" khỏi ghi chú này. Bạn có muốn xóa luôn tệp hình ảnh khỏi thư mục không?",
+      "referenced_warning": "Cảnh báo: các ghi chú khác trong kho này vẫn đang tham chiếu tới hình ảnh này.",
+      "keep_file": "Chỉ xóa liên kết",
+      "delete_file": "Xóa tệp",
+      "delete_error": "Không thể xóa tệp hình ảnh: {error}"
+    },
+    "properties": {
+      "title": "Thuộc tính",
+      "no_note": "Không có ghi chú đang hoạt động",
+      "property_type": "Loại thuộc tính",
+      "add_property": "Thêm thuộc tính",
+      "name_placeholder": "Tên thuộc tính",
+      "empty_value": "Trống",
+      "add_item_placeholder": "Thêm...",
+      "add_tag_placeholder": "Thêm thẻ...",
+      "delete_property": "Xóa",
+      "type_text": "Văn bản",
+      "type_list": "Danh sách",
+      "type_tags": "Thẻ",
+      "type_number": "Số",
+      "type_checkbox": "Hộp kiểm",
+      "type_date": "Ngày",
+      "type_datetime": "Ngày và giờ",
+      "add_tag_entry": "Tạo thẻ",
+      "add_value_entry": "Thêm giá trị"
+    },
     "search_placeholder": "Tìm kiếm kho nhanh...",
+    "middle_scroll_hint": "⇅ Cuộn bằng nút giữa — di chuyển chuột, thả nút",
+    "middle_scroll_hint_short": "⇅ Cuộn bằng nút giữa",
     "more_options": {
       "property_added": "Tài sản được thêm vào ghi chú",
       "show_backlinks": "Hiển thị liên kết ngược",
@@ -1049,8 +1234,11 @@
       "new_drawing": "Bản vẽ mới",
       "sync_reload": "Đồng bộ hóa/Tải lại",
       "trash": "Rác",
-      "hide_panel": "Ẩn bảng dọc"
-    }
+      "hide_panel": "Ẩn bảng dọc",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Nhập tên mẫu...",
+    "template_picker_empty": "Không tìm thấy mẫu nào"
   },
   "command": {
     "close_tab": "Đóng thẻ",
@@ -1061,6 +1249,224 @@
     "split_down": "Chia xuống dưới",
     "export_pdf": "Xuất sang PDF",
     "unused_attachments": "Tìm tệp đính kèm không dùng",
-    "export_markdown_zip": "Xuất ghi chú sang Markdown (zip)"
+    "export_markdown_zip": "Xuất ghi chú sang Markdown (zip)",
+    "open_graph": "Mở chế độ xem đồ thị",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Đồ thị",
+    "unresolved": "Chưa tạo",
+    "link_added": "Đã thêm liên kết vào thuộc tính",
+    "link_exists": "Liên kết đã có trong thuộc tính",
+    "link_hint": "Thả lên ghi chú để liên kết",
+    "link_created": "Đã tạo liên kết",
+    "undo": "Hoàn tác",
+    "link_removed": "Đã xóa liên kết",
+    "menu_new_link": "Tạo liên kết mới",
+    "menu_delete_outgoing": "Xóa liên kết đi",
+    "menu_delete_incoming": "Xóa liên kết đến",
+    "menu_delete_link": "Xóa liên kết",
+    "links_removed": "Đã xóa liên kết: {}",
+    "links_restored": "Đã khôi phục liên kết",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Hiển thị & Lực",
+    "settings_display": "Hiển thị",
+    "settings_forces": "Lực",
+    "settings_node_scale": "Kích thước nút",
+    "settings_label_scale": "Kích thước nhãn",
+    "settings_depth_contrast": "Tương phản độ sâu 3D",
+    "settings_fade_overlapping_labels": "Làm mờ nhãn chồng chéo",
+    "settings_repulsion": "Lực đẩy",
+    "settings_link_distance": "Khoảng cách liên kết",
+    "settings_center_force": "Lực hút tâm",
+    "menu_focus_node": "Phóng to ghi chú",
+    "search_title": "Tìm kiếm",
+    "search_placeholder": "Tìm kiếm ghi chú...",
+    "handshake_title": "Bắt tay",
+    "handshake_routes": "Tuyến",
+    "handshake_max_handshakes": "Số lần bắt tay tối đa",
+    "handshake_max_routes": "Số tuyến hiển thị",
+    "handshake_exclude_title": "Ghi chú bị loại trừ",
+    "handshake_exclude_placeholder": "Loại trừ ghi chú...",
+    "handshake_empty": "Không có kết nối gián tiếp",
+    "handshake_count_one": "{} lần bắt tay",
+    "handshake_count_few": "{} lần bắt tay",
+    "handshake_count_many": "{} lần bắt tay",
+    "menu_filter": "Bộ lọc",
+    "menu_handshake": "Bắt tay",
+    "menu_handshake_from": "Thêm vào trường A",
+    "menu_handshake_to": "Thêm vào trường B",
+    "menu_add": "Thêm",
+    "menu_exclude": "Loại trừ",
+    "filters_title": "Bộ lọc",
+    "filters_include_title": "Bộ lọc",
+    "filters_exclude_title": "Bộ lọc ngược",
+    "filters_placeholder": "Lọc: path:, tag:, -...",
+    "filter_tags": "Thẻ",
+    "filter_attachments": "Tệp đính kèm",
+    "filter_existing_only": "Chỉ tệp hiện có",
+    "filter_orphans": "Ghi chú mồ côi",
+    "filter_neighbors": "Ghi chú liên kết",
+    "filters_exclude_placeholder": "Loại trừ: ghi chú, path:, #thẻ..."
+  },
+  "notifications": {
+    "title": "Thông báo",
+    "clear_all": "Xóa tất cả",
+    "empty": "Chưa có thông báo nào"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "Tất cả các thiết bị",
+      "playback": "Thiết bị đầu ra",
+      "playbackHint": "Âm thanh máy tính được lấy từ đâu. “Tất cả các thiết bị” là an toàn nhất: cuộc gọi có thể phát qua tai nghe chứ không phải qua loa. Nếu người được chọn rút phích cắm, tất cả đều được nghe cho đến khi nó hoạt động trở lại."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "Micrô đã chọn bị ngắt kết nối — sử dụng “{}”.",
+      "playbackFallback": "Thiết bị đầu ra đã chọn bị ngắt kết nối — đang nghe tất cả."
+    },
+    "writingTo": "Đang viết cho “{}”"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

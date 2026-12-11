@@ -9,6 +9,11 @@
 pub fn label_key(command_id: &str) -> Option<&'static str> {
     Some(match command_id {
         "editor:save" => "settings.shortcuts.save_note",
+        "editor:dictate" => "dictation.command.dictate",
+        "dictation:pause" => "dictation.command.pause",
+        "dictation:source:microphone" => "dictation.command.sourceMicrophone",
+        "dictation:source:system" => "dictation.command.sourceSystem",
+        "dictation:source:both" => "dictation.command.sourceBoth",
         "workspace:new-tab" => "settings.shortcuts.new_note",
         "workspace:close-tab" => "command.close_tab",
         "view:toggle-left-sidebar" => "settings.shortcuts.toggle_sidebar",
@@ -55,6 +60,16 @@ pub fn label_key(command_id: &str) -> Option<&'static str> {
         "editor:align-right" => "editor.context.table_align_right",
         "editor:toggle-fullscreen" => "editor.toolbar.fullscreen",
         "editor:toggle-invisibles" => "editor.context.show_invisibles",
+        "editor:grammar-subject" => "editor.context.grammar_subject",
+        "editor:grammar-predicate" => "editor.context.grammar_predicate",
+        "editor:grammar-definition" => "editor.context.grammar_definition",
+        "editor:grammar-object" => "editor.context.grammar_object",
+        "editor:grammar-adverbial" => "editor.context.grammar_adverbial",
+        "editor:grammar-address" => "editor.context.grammar_address",
+        "editor:grammar-introductory" => "editor.context.grammar_introductory",
+        "graph:open" => "command.open_graph",
+        "app:folder-hierarchy-build" => "command.folder_hierarchy_build",
+        "app:folder-hierarchy-remove" => "command.folder_hierarchy_remove",
         _ => return None,
     })
 }

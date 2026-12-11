@@ -1,5 +1,11 @@
 use gpui::{rgb, rgba, Rgba, WindowAppearance};
 
+/// Font size of a context-menu item label, in pixels.
+pub const MENU_ITEM_FONT_SIZE: f32 = 13.0;
+
+/// Height of a context-menu item row, in pixels.
+pub const MENU_ITEM_HEIGHT: f32 = 28.0;
+
 /// A selectable theme preset: a stable id persisted in the config and the
 /// display name shown in the interface settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +33,19 @@ pub fn presets(is_dark: bool) -> &'static [ThemePreset] {
     } else {
         LIGHT_THEMES
     }
+}
+
+/// Parses a `#RRGGBB` or `RRGGBB` hex string into an `Rgba` color.
+pub fn parse_hex_color(hex: &str) -> Option<Rgba> {
+    let trimmed = hex.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("theme") {
+        return None;
+    }
+    let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if digits.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok().map(rgb)
 }
 
 /// Display name of a preset id; falls back to the id itself.
@@ -83,6 +102,25 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Returns the inline-code chip background. In dark themes the chip uses
+    /// the selected-item surface: lighter than the current line (`bg_hover`),
+    /// but darker than a bright white overlay. In light themes the code
+    /// background is darkened slightly so the chip has some body.
+    pub fn inline_code_bg(&self) -> Rgba {
+        if self.is_dark {
+            self.bg_selected
+        } else {
+            let base = self.code_bg;
+            const DARKEN: f32 = 0.04;
+            Rgba {
+                r: base.r * (1.0 - DARKEN),
+                g: base.g * (1.0 - DARKEN),
+                b: base.b * (1.0 - DARKEN),
+                a: 1.0,
+            }
+        }
+    }
+
     /// Returns pale green background color for preview/Ctrl-selected text.
     pub fn preview_selection_bg(&self) -> Rgba {
         if self.is_dark {
@@ -96,6 +134,17 @@ impl Theme {
     pub fn find_match_bg(&self) -> Rgba {
         if self.is_dark {
             rgba(0xf9e2af55)
+        } else {
+            rgba(0xdf8e1d33)
+        }
+    }
+
+    /// Background tint for `==markdown highlight==` text. The dark theme uses
+    /// a saturated yellow instead of the pale cream of the find match, so the
+    /// highlight reads as yellow against the dark editor.
+    pub fn markdown_highlight_bg(&self) -> Rgba {
+        if self.is_dark {
+            rgba(0xffd93d55)
         } else {
             rgba(0xdf8e1d33)
         }
@@ -264,17 +313,44 @@ impl Theme {
             },
         };
 
-        if is_dark {
-            match ui.dark_theme.as_str() {
-                "obsidian-dark" => Self::obsidian_dark(),
-                _ => Self::dark(),
-            }
+        let preset_id = if is_dark {
+            ui.dark_theme.as_str()
         } else {
-            match ui.light_theme.as_str() {
-                "obsidian-light" => Self::obsidian_light(),
-                _ => Self::light(),
-            }
-        }
+            ui.light_theme.as_str()
+        };
+        let base = match (is_dark, preset_id) {
+            (true, "obsidian-dark") => Self::obsidian_dark(),
+            (true, "" | "dark") => Self::dark(),
+            (false, "obsidian-light") => Self::obsidian_light(),
+            (false, "" | "light") => Self::light(),
+            _ => load_community_theme(preset_id, is_dark).unwrap_or_else(|| {
+                if is_dark {
+                    Self::dark()
+                } else {
+                    Self::light()
+                }
+            }),
+        };
+        base.with_accent(&ui.primary_color)
+    }
+
+    /// Overrides the theme's accent tokens when `primary_color` is a valid hex
+    /// color; empty or `"theme"` keeps the theme's own accent.
+    pub fn with_accent(mut self, primary_color: &str) -> Self {
+        let Some(accent) = parse_hex_color(primary_color) else {
+            return self;
+        };
+        let lum = 0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b;
+        self.accent = accent;
+        self.accent_hover = Rgba {
+            r: (accent.r + 0.08).min(1.0),
+            g: (accent.g + 0.08).min(1.0),
+            b: (accent.b + 0.08).min(1.0),
+            a: accent.a,
+        };
+        self.text_on_accent = if lum > 0.55 { rgb(0x11111b) } else { rgb(0xffffff) };
+        self.selection_bg = Rgba { r: accent.r, g: accent.g, b: accent.b, a: 0.18 };
+        self
     }
 }
 
@@ -283,6 +359,59 @@ impl Default for Theme {
     fn default() -> Self {
         Self::dark()
     }
+}
+
+
+static COMMUNITY_THEME_CACHE: std::sync::OnceLock<
+    std::sync::RwLock<std::collections::HashMap<String, Option<crate::themes::ThemeConfig>>>,
+> = std::sync::OnceLock::new();
+
+fn community_cache(
+) -> &'static std::sync::RwLock<std::collections::HashMap<String, Option<crate::themes::ThemeConfig>>> {
+    COMMUNITY_THEME_CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
+}
+
+fn get_or_load_community_config(name: &str) -> Option<crate::themes::ThemeConfig> {
+    if let Ok(guard) = community_cache().read() {
+        if let Some(cached) = guard.get(name) {
+            return cached.clone();
+        }
+    }
+    let mgr = crate::themes::ThemeManager::new(&crate::state::app_data_dir());
+    let loaded = mgr.ensure_config(name);
+    if let Ok(mut guard) = community_cache().write() {
+        guard.insert(name.to_string(), loaded.clone());
+    }
+    loaded
+}
+
+fn load_community_theme(name: &str, is_dark: bool) -> Option<Theme> {
+    get_or_load_community_config(name).map(|cfg| cfg.palette(is_dark))
+}
+
+/// Drops the in-memory cached [`crate::themes::ThemeConfig`] for `name` (or all if empty).
+pub fn invalidate_community_theme_cache(name: &str) {
+    if let Ok(mut guard) = community_cache().write() {
+        if name.is_empty() {
+            guard.clear();
+        } else {
+            guard.remove(name);
+        }
+    }
+}
+
+/// Returns collapsed compatibility warnings for the active community light/dark themes.
+pub fn community_theme_warnings(ui: &crate::settings::UiSettings) -> Vec<String> {
+    let mut all = Vec::new();
+    for name in [&ui.light_theme, &ui.dark_theme] {
+        if matches!(name.as_str(), "" | "light" | "dark" | "obsidian-light" | "obsidian-dark") {
+            continue;
+        }
+        if let Some(cfg) = get_or_load_community_config(name) {
+            all.extend(cfg.warnings);
+        }
+    }
+    crate::themes::css::collapse_warnings(&all)
 }
 
 /// Global GPUI resource wrapping the active theme.
@@ -352,5 +481,61 @@ mod tests {
         let theme = Theme::from_ui(&ui, None);
         assert!(!theme.is_dark);
         assert_eq!(theme.accent, Theme::light().accent);
+    }
+
+    #[test]
+    fn primary_color_overrides_accent_and_empty_keeps_theme_accent() {
+        let ui_default = UiSettings {
+            theme: "dark".to_string(),
+            dark_theme: "obsidian-dark".to_string(),
+            primary_color: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(Theme::from_ui(&ui_default, None).accent, Theme::obsidian_dark().accent);
+
+        let ui_red = UiSettings {
+            primary_color: "#e93147".to_string(),
+            ..ui_default
+        };
+        let red_theme = Theme::from_ui(&ui_red, None);
+        assert_eq!(red_theme.accent, rgb(0xe93147));
+        assert_eq!(red_theme.text_on_accent, rgb(0xffffff));
+
+        let bright_theme = Theme::dark().with_accent("#f5e0dc");
+        assert_eq!(bright_theme.accent, rgb(0xf5e0dc));
+        assert_eq!(bright_theme.text_on_accent, rgb(0x11111b));
+    }
+}
+
+#[cfg(test)]
+mod inline_code_bg_tests {
+    use super::*;
+
+    fn luminance(color: Rgba) -> f32 {
+        0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+    }
+
+    #[test]
+    fn light_inline_code_chip_is_darker_than_the_code_background() {
+        for theme in [Theme::light(), Theme::obsidian_light()] {
+            assert!(
+                luminance(theme.inline_code_bg()) < luminance(theme.code_bg),
+                "light inline-code chip must be darker than code_bg"
+            );
+        }
+    }
+
+    #[test]
+    fn dark_inline_code_chip_is_lighter_than_the_current_line() {
+        for theme in [Theme::dark(), Theme::obsidian_dark()] {
+            let line = theme.bg_hover;
+            let chip = theme.inline_code_bg();
+            assert!(
+                luminance(chip) > luminance(line),
+                "inline-code chip must stand out on the current line: chip {:?}, line {:?}",
+                chip,
+                line
+            );
+        }
     }
 }

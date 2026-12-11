@@ -10,6 +10,11 @@ impl AppState {
     }
 
     pub(super) fn open_workspace_internal(&mut self, path: PathBuf, save: bool) {
+        // Flush the outgoing vault's dirty notes while its root is still the
+        // active workspace (attachment reconciliation depends on it).
+        if save {
+            self.save_dirty_documents();
+        }
         let vault = crate::vault::VaultCore::open(path.clone());
         let name = vault.name.clone();
 
@@ -22,6 +27,7 @@ impl AppState {
         self.attach_fs_watcher();
         // Search worker follows the vault: relative-path base and body cache.
         self.search_worker.reset(Some(path.clone()));
+        self.wiki_index.reset(Some(path.clone()));
         // Remember the vault for the switcher dialog (most recent first).
         self.known_vaults.retain(|p| p != &path);
         self.known_vaults.insert(0, path.clone());
@@ -30,11 +36,12 @@ impl AppState {
         }
         self.session.known_vaults = self.known_vaults.clone();
         self.expanded_folders.insert(path.clone());
-        self.open_tabs.retain(|p| p.starts_with(&path) || p.to_string_lossy() == "Welcome.md");
-        if let Some(ref empty) = self.active_empty_tab {
-            if !self.open_tabs.contains(empty) {
-                self.active_empty_tab = None;
-            }
+        // Tabs from the previous vault (or from no vault at all) do not belong
+        // to the new workspace: drop them from every panel before saving. On
+        // startup (`save == false`) the layout is restored from the session
+        // instead, so leave the restored tab list alone.
+        if save {
+            self.retain_workspace_tabs(&path);
         }
         self.reload_file_tree();
         // Start/retarget Dropbox sync only after the watcher and the initial
@@ -74,6 +81,29 @@ impl AppState {
                 }
             }
         }
+
+        // The left toolbar (ribbon) is configured per vault. A vault without
+        // its own file starts from defaults on an explicit switch; on startup
+        // the session values are adopted and written, so existing users keep
+        // their current rail when this setting moved out of the session.
+        let ribbon_path = crate::ribbon::settings_path(&path);
+        let ribbon = if ribbon_path.exists() {
+            crate::ribbon::load_settings(Some(&path))
+        } else if save {
+            crate::ribbon::RibbonSettings::default()
+        } else {
+            let current = crate::ribbon::RibbonSettings {
+                hidden: self.session.ribbon_hidden.clone(),
+                order: self.session.ribbon_order.clone(),
+                visible: self.session.ribbon_visible,
+            };
+            crate::ribbon::save_settings(&path, &current);
+            current
+        };
+        self.session.ribbon_hidden = ribbon.hidden;
+        self.session.ribbon_order = ribbon.order;
+        self.session.ribbon_visible = ribbon.visible;
+
         self.status_text = format!("Workspace: {}", self.workspace_name);
 
         self.events.emit_workspace(&crate::events::WorkspaceEvent::VaultOpen {
@@ -83,6 +113,91 @@ impl AppState {
             self.save_session_state();
         }
         self.publish_snapshot();
+    }
+
+    /// Drops note tabs that belong to another vault (or to no vault at all)
+    /// after a workspace switch, keeping note tabs inside `root` plus graph
+    /// tabs. Panels that lose every tab keep a fresh empty tab. The open-tab
+    /// list is rebuilt from the surviving documents.
+    pub(super) fn retain_workspace_tabs(&mut self, root: &Path) {
+        let leaf_ids: Vec<LeafId> = self.leaves.keys().copied().collect();
+        for leaf_id in leaf_ids {
+            let Some(mut leaf) = self.leaves.remove(&leaf_id) else {
+                continue;
+            };
+            let previous_active = leaf.active_tab_index;
+            let mut kept = Vec::with_capacity(leaf.tabs.len());
+            let mut new_active: Option<usize> = None;
+            for (index, tab) in leaf.tabs.drain(..).enumerate() {
+                let keep = match &tab.content {
+                    crate::workspace::TabContent::Document { id } => {
+                        let path = self
+                            .documents
+                            .get(id)
+                            .map(|doc| doc.path.clone())
+                            .or_else(|| self.doc_meta.get(id).map(|meta| meta.path.clone()));
+                        path.is_some_and(|path| path.starts_with(root))
+                    }
+                    crate::workspace::TabContent::Graph => true,
+                    // Empty tabs belong to no vault; plugin tabs are unloaded
+                    // on vault switch and cannot render after it.
+                    crate::workspace::TabContent::Empty
+                    | crate::workspace::TabContent::Plugin { .. }
+                    | crate::workspace::TabContent::FolderHierarchy => false,
+                };
+                if !keep {
+                    continue;
+                }
+                if index == previous_active {
+                    new_active = Some(kept.len());
+                }
+                kept.push(tab);
+            }
+            leaf.tabs = kept;
+            if leaf.tabs.is_empty() {
+                leaf.tabs.push(crate::workspace::Tab::new_empty());
+                leaf.active_tab_index = 0;
+            } else {
+                leaf.active_tab_index =
+                    new_active.unwrap_or_else(|| previous_active.min(leaf.tabs.len() - 1));
+            }
+            self.leaves.insert(leaf_id, leaf);
+        }
+
+        // Rebuild the open-tab list in its old order; append any survivors that
+        // were not listed (e.g. restored from the workspace layout).
+        let mut open_now: Vec<PathBuf> = Vec::new();
+        for leaf in self.leaves.values() {
+            for tab in &leaf.tabs {
+                if let crate::workspace::TabContent::Document { id } = &tab.content {
+                    let path = self
+                        .documents
+                        .get(id)
+                        .map(|doc| doc.path.clone())
+                        .or_else(|| self.doc_meta.get(id).map(|meta| meta.path.clone()));
+                    if let Some(path) = path {
+                        if !open_now.contains(&path) {
+                            open_now.push(path);
+                        }
+                    }
+                }
+            }
+        }
+        let mut ordered: Vec<PathBuf> = self
+            .open_tabs
+            .iter()
+            .filter(|path| open_now.contains(path))
+            .cloned()
+            .collect();
+        for path in open_now {
+            if !ordered.contains(&path) {
+                ordered.push(path);
+            }
+        }
+        self.open_tabs = ordered;
+        self.active_empty_tab = None;
+        self.session.active_note = None;
+        self.cleanup_orphaned_documents_and_views();
     }
 
     /// Starts or retargets the filesystem watcher for the current workspace
@@ -159,7 +274,14 @@ impl AppState {
             &self.file_tree,
             crate::views::goto_search::MAX_SCAN_FILES,
         );
-        self.search_worker.set_files(files);
+        self.search_worker.set_files(files.clone());
+        if let Some(root) = self.workspace_path.clone() {
+            let all_notes = crate::views::goto_search::collect_goto_files(
+                &self.file_tree,
+                usize::MAX,
+            );
+            self.wiki_index.set_files(&root, all_notes);
+        }
     }
 
     /// Rescan reaction: forget the cached vault file list so the next
@@ -319,6 +441,39 @@ impl AppState {
         self.save_session_state();
     }
 
+    /// Sets a folder's expansion explicitly, persisting the change when it moved.
+    pub fn set_folder_expanded(&mut self, path: PathBuf, expanded: bool) {
+        let changed = if expanded {
+            self.expanded_folders.insert(path)
+        } else {
+            self.expanded_folders.remove(&path)
+        };
+        if changed {
+            self.save_session_state();
+        }
+    }
+
+    /// Toggles a folder collapsed by hand while the quick filter auto-expanded it.
+    ///
+    /// During an active filter every folder with a matching descendant is shown
+    /// expanded, so [`Self::toggle_folder`] alone could not hide it. The manual
+    /// collapses are kept per query: a toggle under a different search text drops
+    /// them, and the next search expands its hits again.
+    pub fn toggle_search_collapsed_folder(&mut self, path: PathBuf) {
+        let query = self.search_query.trim().to_lowercase();
+        if self.search_collapsed_query != query {
+            self.search_collapsed_query = query;
+            self.search_collapsed_folders.clear();
+        }
+        let collapse = !self.search_collapsed_folders.remove(&path);
+        if collapse {
+            self.search_collapsed_folders.insert(path.clone());
+        }
+        // Carry the visible state into the persistent expansion, so clearing the
+        // filter keeps the folder the way it was left in the filtered list.
+        self.set_folder_expanded(path, !collapse);
+    }
+
     pub fn reveal_path_in_tree(&mut self, target: &Path) {
         let Some(ref ws) = self.workspace_path else { return; };
         let mut current = target.parent();
@@ -332,6 +487,68 @@ impl AppState {
             } else {
                 break;
             }
+        }
+    }
+
+    /// Creates an empty markdown note at `target` (and any missing parent
+    /// directories inside the vault) if it does not exist yet, then refreshes
+    /// `file_tree` and expands parent folders so the sidebar shows it at once.
+    pub fn ensure_linked_note_in_tree(&mut self, target: &Path) -> bool {
+        let is_markdown = target
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
+        if !is_markdown || target.exists() {
+            return false;
+        }
+        if let Some(ref ws) = self.workspace_path {
+            if !target.starts_with(ws) {
+                return false;
+            }
+        }
+        if let Some(parent) = target.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return false;
+            }
+        }
+        let created = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)
+            .is_ok();
+        if created {
+            self.apply_folder_hierarchy_on_note_created(target);
+            self.reload_file_tree();
+            self.reveal_path_in_tree(target);
+        }
+        created
+    }
+
+    /// Runs the optional `folder-hierarchy` auto-link rule for a newly created note.
+    pub fn apply_folder_hierarchy_on_note_created(&mut self, note_path: &Path) {
+        let Some(ref vault) = self.vault else {
+            return;
+        };
+        if !vault.is_core_plugin_enabled("folder-hierarchy") {
+            return;
+        }
+        let vault_root = vault.root.clone();
+        let vault_name = vault_root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Vault")
+            .to_string();
+        let cfg = self.settings.get_config();
+        let extra = [cfg.files.folder.as_str(), cfg.templates.folder.as_str()];
+        let touched = crate::plugins::folder_hierarchy::auto_link_created_note(
+            &vault_root,
+            &vault_name,
+            note_path,
+            &extra,
+        );
+        if !touched.is_empty() {
+            self.wiki_index.update_paths(touched);
         }
     }
 }

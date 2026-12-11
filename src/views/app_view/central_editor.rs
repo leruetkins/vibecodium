@@ -61,16 +61,7 @@ impl AppView {
         editor_root = editor_root.child(self.render_navigation_bar(override_doc, leaf_id, theme, cx));
 
         let window_w: f32 = window.bounds().size.width.into();
-        let editor_left_w = if self.sidebar_collapsed {
-            44.0
-        } else {
-            self.sidebar_width + 1.0
-        };
-        let editor_right_w = if self.right_sidebar_collapsed {
-            0.0
-        } else {
-            self.right_sidebar_width + 1.0
-        };
+        let (editor_left_w, editor_right_w) = self.effective_editor_side_widths(window_w);
         let workspace_w = (window_w - editor_left_w - editor_right_w).max(100.0);
         let in_titlebar = leaf_id.map(|lid| self.state.workspace.is_leaf_in_titlebar(lid)).unwrap_or(false);
         let leaf_h_ratio = leaf_id.map(|lid| self.state.workspace.horizontal_ratio_of_leaf(lid)).unwrap_or(0.0);
@@ -91,6 +82,7 @@ impl AppView {
             toolbar_origin_x,
             toolbar_origin_y,
             toolbar_width,
+            leaf_id,
             theme,
             cx,
         ) {
@@ -108,7 +100,7 @@ impl AppView {
         if let Some((view, doc)) = current_view_and_doc {
             const NOTE_EDGE_PAD: f32 = 32.0;
             let (note_margin_left, note_margin_right) = self.note_margins_for_leaf(leaf_id, window_w);
-            let width_limited = self.config.editor.editor_width_pct < 100;
+            let width_limited = self.word_wrap && self.config.editor.editor_width_pct < 100;
             let show_zones = self.config.editor.show_width_limit_zones;
             let show_left_band = show_zones && width_limited && note_margin_left > 0.0;
             let show_right_band = show_zones && width_limited && note_margin_right > 0.0;
@@ -118,11 +110,14 @@ impl AppView {
             let highlight_left = if show_left_band { 0.0 } else { -(NOTE_EDGE_PAD + note_margin_left) };
             let highlight_right = if show_right_band { 0.0 } else { -(NOTE_EDGE_PAD + note_margin_right) };
 
-            let note_title = doc
-                .path
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Untitled".to_string());
+            let note_title = self
+                .pending_rename_display_title(&doc.path)
+                .unwrap_or_else(|| {
+                    doc.path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Untitled".to_string())
+                });
 
             let lines_arc = Arc::clone(&view.window.lines);
             let doc_lines = doc.line_index.lines();
@@ -159,8 +154,37 @@ impl AppView {
             let (cursor_line, cursor_col) = view.line_col(doc);
             let (active_v_idx, active_col_in_row) = crate::markdown::find_visual_row_for_cursor(&visual_rows_arc, cursor_line, cursor_col)
                 .unwrap_or((0, 0));
+            // While a dictation draft is spliced after the caret, the visible
+            // caret belongs after the spoken text even though the document
+            // caret stays at the insertion point.
+            let (caret_v_idx, caret_col_in_row) = view
+                .dictation_preview
+                .as_ref()
+                .filter(|(line, _, text)| *line == cursor_line && !text.is_empty())
+                .and_then(|(_, col, text)| {
+                    crate::markdown::find_visual_row_for_cursor(
+                        &visual_rows_arc,
+                        cursor_line,
+                        col + text.chars().count(),
+                    )
+                })
+                .unwrap_or((active_v_idx, active_col_in_row));
 
             let selection_range = view.selection_range(doc.len());
+            let block_selection = view.active_block();
+            // Painted columns of the block on one visual row. Every wrapped row
+            // repeats the same window, and rows outside the block paint
+            // nothing — VS Code's column mode does the same per view line.
+            let block_row_cols = |v: &crate::markdown::VisualRow| -> Option<(usize, usize)> {
+                let block = block_selection?;
+                let (top, bottom) = block.row_bounds();
+                let key = (v.line_idx, v.sub_idx);
+                if key < top || key > bottom {
+                    return None;
+                }
+                let cols = block.col_range();
+                (cols.start < cols.end).then_some((cols.start, cols.end))
+            };
             let is_editing = is_leaf_active && self.edit_mode && !self.ctrl_preview_selection;
             // Lines marked by the find bar's "Mark all" keep a narrow column
             // free at the right edge of the gutter, between the number and the
@@ -331,9 +355,14 @@ impl AppView {
                 None
             };
 
+            let title_font_size = self.config.editor.title_font_size.clamp(14, 48) as f32;
+            let title_line_h = (title_font_size * 1.28).round().max(title_font_size + 4.0);
+            let title_color = crate::markdown::heading_color_to_rgb(&self.config.editor.title_color);
+            let title_placeholder_color = gpui::Rgba { a: 0.4, ..title_color };
+
             let run = gpui::TextRun {
                 len: title_text.len(),
-                font: gpui::font("Segoe UI").bold(),
+                font: gpui::font(crate::fonts::ui_font_family()).bold(),
                 color: Default::default(),
                 underline: Default::default(),
                 strikethrough: None,
@@ -341,7 +370,7 @@ impl AppView {
             };
             let shaped = window.text_system().shape_line(
                 SharedString::from(title_text.clone()),
-                px(28.0),
+                px(title_font_size),
                 &[run],
                 None,
             );
@@ -407,6 +436,8 @@ impl AppView {
             if is_leaf_active {
                 title_box = title_box
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        this.commit_active_property_edit(cx);
+                        this.close_property_menu(cx);
                         window.focus(&this.title_focus_handle);
                         if let Some((view, doc)) = this.state.active_view_and_doc_mut() {
                             if view.title_input.is_none() {
@@ -436,7 +467,7 @@ impl AppView {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .h(px(36.0))
+                .h(px(title_line_h))
                 .cursor(gpui::CursorStyle::IBeam)
                 .flex()
                 .flex_row()
@@ -447,14 +478,15 @@ impl AppView {
                     .track_focus(&self.title_focus_handle)
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        this.commit_active_property_edit(cx);
+                        this.close_property_menu(cx);
                         window.focus(&this.title_focus_handle);
                         this.reset_title_cursor_blink(cx);
 
                         let click_x: f32 = event.position.x.into();
-                        let editor_left_x = if this.sidebar_collapsed { 44.0 } else { this.sidebar_width + 1.0 };
-                        let editor_right_x = if this.right_sidebar_collapsed { 0.0 } else { this.right_sidebar_width + 1.0 };
-                        let leaf_ratio = leaf_id.map(|lid| this.state.workspace.horizontal_ratio_of_leaf(lid)).unwrap_or(0.0);
                         let window_w: f32 = window.bounds().size.width.into();
+                        let (editor_left_x, editor_right_x) = this.effective_editor_side_widths(window_w);
+                        let leaf_ratio = leaf_id.map(|lid| this.state.workspace.horizontal_ratio_of_leaf(lid)).unwrap_or(0.0);
                         let workspace_w = (window_w - editor_left_x - editor_right_x).max(100.0);
                         let title_left_x = editor_left_x + leaf_ratio * workspace_w + title_left_offset;
                         let rel_x = (click_x - title_left_x).max(0.0);
@@ -471,7 +503,7 @@ impl AppView {
                         } else {
                             let run = gpui::TextRun {
                                 len: input.text.len(),
-                                font: gpui::font("Segoe UI").bold(),
+                                font: gpui::font(crate::fonts::ui_font_family()).bold(),
                                 color: Default::default(),
                                 underline: Default::default(),
                                 strikethrough: None,
@@ -479,7 +511,7 @@ impl AppView {
                             };
                             let shaped = window.text_system().shape_line(
                                 SharedString::from(input.text.clone()),
-                                px(28.0),
+                                px(title_font_size),
                                 &[run],
                                 None,
                             );
@@ -528,20 +560,20 @@ impl AppView {
                         div()
                             .absolute()
                             .left(px(sel_x1))
-                            .top(px(4.0))
+                            .top_0()
                             .w(px(sel_w))
-                            .h(px(28.0))
+                            .h(px(title_line_h))
                             .bg(theme.selection_bg)
                             .rounded_xs(),
                     )
                 })
                 .child(
                     div()
-                        .font_family("Segoe UI")
+                        .font_family(crate::fonts::ui_font_family())
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_size(px(28.0))
-                        .line_height(px(36.0))
-                        .text_color(rgb(0xf44336))
+                        .text_size(px(title_font_size))
+                        .line_height(px(title_line_h))
+                        .text_color(title_color)
                         .child(display_title),
                 )
                 .when(title_text.is_empty() && is_title_focused, |s| {
@@ -550,12 +582,12 @@ impl AppView {
                             .absolute()
                             .left_0()
                             .top_0()
-                            .h(px(36.0))
-                            .font_family("Segoe UI")
+                            .h(px(title_line_h))
+                            .font_family(crate::fonts::ui_font_family())
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_size(px(28.0))
-                            .line_height(px(36.0))
-                            .text_color(rgba(0xf4433666))
+                            .text_size(px(title_font_size))
+                            .line_height(px(title_line_h))
+                            .text_color(title_placeholder_color)
                             .child("Untitled"),
                     )
                 })
@@ -564,10 +596,10 @@ impl AppView {
                         div()
                             .absolute()
                             .left(px(cursor_x))
-                            .top(px(5.0))
+                            .top_0()
                             .w(px(2.0))
-                            .h(px(26.0))
-                            .bg(rgb(0xf44336))
+                            .h(px(title_line_h))
+                            .bg(title_color)
                             .rounded_xs(),
                     )
                 });
@@ -630,6 +662,8 @@ impl AppView {
                             return;
                         }
                         this.close_editor_context_menu(cx);
+                        this.commit_active_property_edit(cx);
+                        this.close_property_menu(cx);
                         this.commit_title_rename(window, cx);
                         window.focus(&this.focus_handle);
                         this.is_mouse_selecting = true;
@@ -648,8 +682,10 @@ impl AppView {
                         let click_x: f32 = event.position.x.into();
                         let click_y: f32 = event.position.y.into();
                         let has_selection = this.state.active_view()
-                            .and_then(|v| this.state.active_document().and_then(|d| v.selection_range(d.len())))
-                            .map(|r| r.start < r.end)
+                            .and_then(|v| this.state.active_document().map(|d| {
+                                v.selection_range(d.len()).map_or(false, |r| r.start < r.end)
+                                    || v.active_block().is_some_and(|block| !block.col_range().is_empty())
+                            }))
                             .unwrap_or(false);
                         if !has_selection {
                             this.handle_editor_mouse_down(click_x, click_y, false, false, 1, window, cx);
@@ -671,25 +707,15 @@ impl AppView {
                     }))
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                         if this.is_resizing_sidebar {
-                            let x: f32 = event.position.x.into();
-                            if x < 100.0 {
-                                this.sidebar_collapsed = true;
-                            } else {
-                                this.sidebar_collapsed = false;
-                                this.sidebar_width = x.clamp(160.0, 600.0);
+                            let win_w: f32 = window.viewport_size().width.into();
+                            if this.resize_left_sidebar_to(event.position.x.into(), win_w, window.scale_factor()) {
+                                cx.notify();
                             }
-                            cx.notify();
                         } else if this.is_resizing_right_sidebar {
                             let win_w: f32 = window.viewport_size().width.into();
-                            let x: f32 = event.position.x.into();
-                            let right_w = win_w - x;
-                            if right_w < 100.0 {
-                                this.right_sidebar_collapsed = true;
-                            } else {
-                                this.right_sidebar_collapsed = false;
-                                this.right_sidebar_width = right_w.clamp(160.0, 600.0);
+                            if this.resize_right_sidebar_to(event.position.x.into(), win_w, window.scale_factor()) {
+                                cx.notify();
                             }
-                            cx.notify();
                         } else if this.split_drag_state.is_some() {
                             return;
                         } else if this.editor_middle_active {
@@ -702,6 +728,9 @@ impl AppView {
                         } else if this.is_dragging_scrollbar {
                             let y: f32 = event.position.y.into();
                             this.handle_scrollbar_drag(y, window, cx);
+                        } else if this.is_dragging_h_scrollbar {
+                            let x: f32 = event.position.x.into();
+                            this.handle_h_scrollbar_drag(x, cx);
                         } else if let Some(drag) = this.table_col_resize_drag.clone() {
                             let x: f32 = event.position.x.into();
                             let delta = x - drag.start_x;
@@ -754,8 +783,12 @@ impl AppView {
                         this.split_drag_state = None;
                         this.hovered_split_divider = None;
                         this.is_dragging_scrollbar = false;
+                        this.is_dragging_h_scrollbar = false;
                         this.sidebar_scrollbar_drag.end();
                         this.recent_files_scrollbar_drag.end();
+                        this.handshake_scrollbar_drag.end();
+                        this.right_sidebar_scrollbar_drag.end();
+                        this.rename_links_scrollbar_drag.end();
                         this.plugin_modal_scrollbar_drag.end();
                         this.is_mouse_selecting = false;
                         this.mouse_drag_started = false;
@@ -778,8 +811,12 @@ impl AppView {
                         this.split_drag_state = None;
                         this.hovered_split_divider = None;
                         this.is_dragging_scrollbar = false;
+                        this.is_dragging_h_scrollbar = false;
                         this.sidebar_scrollbar_drag.end();
                         this.recent_files_scrollbar_drag.end();
+                        this.handshake_scrollbar_drag.end();
+                        this.right_sidebar_scrollbar_drag.end();
+                        this.rename_links_scrollbar_drag.end();
                         this.plugin_modal_scrollbar_drag.end();
                         this.is_mouse_selecting = false;
                         this.mouse_drag_started = false;
@@ -803,11 +840,7 @@ impl AppView {
                         this.handle_key(event, window, cx);
                     }))
                     .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _window, cx| {
-                        let ctrl_held = event.modifiers.control || event.modifiers.platform;
-                        if this.ctrl_held != ctrl_held {
-                            this.ctrl_held = ctrl_held;
-                            cx.notify();
-                        }
+                        this.update_modifier_state(&event.modifiers, cx);
                     }));
             }
 
@@ -815,7 +848,8 @@ impl AppView {
             let heading_widths = Self::resolve_heading_char_widths(cx.text_system(), &editor_font, &typography, line_char_width);
             let text_system = window.text_system().clone();
             let hide_current_line_on_selection = self.config.editor.hide_current_line_on_selection;
-            let has_selection = selection_range.as_ref().map_or(false, |sel| sel.start < sel.end);
+            let has_selection = selection_range.as_ref().map_or(false, |sel| sel.start < sel.end)
+                || block_selection.is_some_and(|block| !block.col_range().is_empty());
 
             let (visible_range, slice_shift) = if !show_scrollbar {
                 if is_leaf_active && self.current_scroll_top_f64() > 0.0 {
@@ -864,7 +898,9 @@ impl AppView {
                 }
             };
 
+            let visible_start = visible_range.start;
             let mut items = Vec::with_capacity(visible_range.len());
+            let mut table_add_col_overlays = Vec::new();
 
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
             let calc_v_row_sel_rect = |target_v_idx: usize| -> Option<(f32, f32)> {
@@ -1061,9 +1097,24 @@ impl AppView {
                 && !self.find_bar.matches.is_empty()
                 && self.find_bar.matches_version == doc.version;
             let mut find_highlight_budget = 2000usize;
+            let mut max_visible_row_w: f32 = 0.0;
+            let raw_scroll_x = self.scroll_x_for_leaf(leaf_id);
 
             for v_idx in visible_range {
                 let v = &visual_rows_arc[v_idx];
+                if !self.source_mode
+                    && view
+                        .window
+                        .frontmatter_end_line
+                        .is_some_and(|end| v.line_idx <= end)
+                {
+                    continue;
+                }
+                // A folded code body keeps its rows for the geometry but paints
+                // nothing; the block's header row is its opening fence.
+                if !self.source_mode && view.window.line_hidden(v.line_idx) {
+                    continue;
+                }
                 let line = &lines_arc[v.line_idx];
                 let line_start = slice_line_starts[v.line_idx - slice_first_line];
                 let line_end = line_start + line.len();
@@ -1082,7 +1133,14 @@ impl AppView {
                 let is_current = self.selected_image_line.is_none()
                     && (self.edit_mode || !is_leaf_active)
                     && (v_idx == active_v_idx);
-                let show_current_line_highlight = is_current && !(hide_current_line_on_selection && has_selection);
+                // The caret follows the dictation draft, which can wrap onto a
+                // later sub-row than the document caret line's first row.
+                let is_caret_row = self.selected_image_line.is_none()
+                    && (self.edit_mode || !is_leaf_active)
+                    && (v_idx == caret_v_idx);
+                let show_current_line_highlight = self.selected_image_line.is_none()
+                    && (v_idx == active_v_idx)
+                    && !(hide_current_line_on_selection && has_selection);
                 let is_in_active_block = code_states_arc[v.line_idx]
                     .as_ref()
                     .map(|s| active_block_ids.contains(&s.block_id))
@@ -1226,6 +1284,40 @@ impl AppView {
                 } else {
                     Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &effective_classified, v, is_active_line, &reveal, &typography, &editor_font, row_char_w)
                 };
+                // Underline the ephemeral dictation draft. The text itself is
+                // already part of this row's shaping (spliced into the window
+                // slice), so only the rule is painted separately.
+                let preview_underlines: Vec<gpui::Div> = if grid_tbl.is_none() {
+                    view.dictation_preview
+                        .as_ref()
+                        .filter(|(line, _, _)| *line == v.line_idx)
+                        .map(|(_, col, text)| {
+                            let start = (*col).max(v.char_start);
+                            let end = (*col + text.chars().count()).min(v.char_end);
+                            if start >= end {
+                                return Vec::new();
+                            }
+                            let from = row_layout.column_for_line_char(start);
+                            let to = row_layout.column_for_line_char(end);
+                            row_layout
+                                .span_rects(from, to, pixel_scale)
+                                .into_iter()
+                                .map(|(x, w, _)| {
+                                    div()
+                                        .absolute()
+                                        .left(px(x))
+                                        .top(px(row_h - 2.0))
+                                        .w(px(w))
+                                        .h(px(2.0))
+                                        .rounded_full()
+                                        .bg(theme.accent)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 let row_layout_down = row_layout.clone();
                 let row_layout_move = row_layout.clone();
                 let v_down = v.clone();
@@ -1259,7 +1351,19 @@ impl AppView {
                     "    ".to_string()
                 };
 
-                let row_sel_rect = if line.is_empty() {
+                // An image block paints a picture, not its reference text, so a
+                // column block does not tint anything on that row.
+                let block_cols = if is_image_reference { None } else { block_row_cols(v) };
+                let row_sel_rect = if let Some((block_from, block_to)) = block_cols {
+                    let width = row_layout.columns();
+                    let start = block_from.min(width);
+                    let end = block_to.min(width);
+                    if start < end {
+                        Some(row_layout.span_rects(start, end, pixel_scale))
+                    } else {
+                        None
+                    }
+                } else if line.is_empty() {
                     if selection_range.as_ref().map_or(false, |s| s.start <= line_start && s.end > line_start) {
                         Some(row_layout.span_rects(0, 1, pixel_scale))
                     } else {
@@ -1401,7 +1505,7 @@ impl AppView {
                                     .top(px(chip_top))
                                     .h(px(chip_h))
                                     .w(px(chip_w))
-                                    .bg(theme.code_bg)
+                                    .bg(theme.inline_code_bg())
                                     .rounded_sm(),
                             );
                         }
@@ -1613,6 +1717,14 @@ impl AppView {
 
                     // A table paints its rows as cells, not as text lines, so
                     // there is no line end to mark inside it.
+                    if !self.word_wrap && grid_tbl.is_none() && !image_text_band {
+                        let row_end_col = if line.is_empty() || v.char_start >= v.char_end {
+                            0
+                        } else {
+                            row_layout.column_for_line_char(v.char_end)
+                        };
+                        max_visible_row_w = max_visible_row_w.max(row_layout.x_for_column(row_end_col) + 24.0);
+                    }
                     if self.show_invisibles && v.is_last_sub && grid_tbl.is_none() {
                         let end_col = if line.is_empty() || v.char_start >= v.char_end {
                             0
@@ -1660,7 +1772,7 @@ impl AppView {
                                     .h(px(row_h))
                                     .flex()
                                     .items_center()
-                                    .font_family("Segoe UI")
+                                    .font_family(crate::fonts::ui_font_family())
                                     .text_sm()
                                     .text_color(theme.marked_line_red())
                                     .child(eol_symbol)
@@ -1705,13 +1817,20 @@ impl AppView {
                         let sel_right = sel_x + sel_w;
                         let is_first = idx == 0;
                         let is_last = idx + 1 == rects.len();
-                        let round_tl = is_first
+                        // A column block paints square corners on every row,
+                        // like VS Code, instead of a stack of rounded pills.
+                        let sel_is_block = block_cols.is_some();
+                        let round_tl = !sel_is_block
+                            && is_first
                             && sel_above.map_or(true, |(ax, aw)| sel_x < ax - 0.5 || sel_x >= ax + aw - 0.5);
-                        let round_tr = is_first
+                        let round_tr = !sel_is_block
+                            && is_first
                             && sel_above.map_or(true, |(ax, aw)| sel_right > ax + aw + 0.5 || sel_right <= ax + 0.5);
-                        let round_bl = is_last
+                        let round_bl = !sel_is_block
+                            && is_last
                             && sel_below.map_or(true, |(bx, bw)| sel_x < bx - 0.5 || sel_x >= bx + bw - 0.5);
-                        let round_br = is_last
+                        let round_br = !sel_is_block
+                            && is_last
                             && sel_below.map_or(true, |(bx, bw)| sel_right > bx + bw + 0.5 || sel_right <= bx + 0.5);
 
                         let mut sel_rect = div()
@@ -1810,6 +1929,23 @@ impl AppView {
                 } else {
                     None
                 };
+                // The fold chevron shares that header row with the copy button.
+                let show_fold = !self.source_mode && copy_payload.is_some();
+                // How many lines the block holds, for the header row. Counted
+                // from the document, not the window: a block can be longer
+                // than the window that paints its header.
+                let code_body_lines = copy_payload
+                    .map(|(block_id, fence_line)| doc.code_block_body_lines(block_id, fence_line));
+                let block_collapsed = copy_payload
+                    .is_some_and(|(block_id, _)| view.is_code_block_collapsed(block_id));
+                // Folding a block whose body holds the caret would leave the
+                // caret on a row nothing paints, so the click parks it on the
+                // header — the same place a fold leaves the cursor in VS Code.
+                let fold_caret = if !block_collapsed && is_in_active_block && is_opening_fence {
+                    Some(view.offset_for_line_col(doc, v.line_idx, usize::MAX))
+                } else {
+                    None
+                };
 
                 if is_opening_fence {
                     if let Some(st) = code_states_arc[v.line_idx].as_ref() {
@@ -1868,7 +2004,8 @@ impl AppView {
                     .when(grid_tbl.is_some(), |d| d.items_start())
                     .h(px(row_h))
                     .py_0()
-                    .px_2();
+                    .pl_2()
+                    .when(self.word_wrap, |d| d.pr_2());
 
                 if show_current_line_highlight {
                     let is_sep = grid_tbl.map_or(false, |tbl| v.line_idx == tbl.sep_line());
@@ -1908,7 +2045,11 @@ impl AppView {
                                 .right(px(highlight_right))
                                 .top(px(hl_top))
                                 .h(px(hl_h))
-                                .bg(theme.bg_hover),
+                                .bg(if !self.edit_mode {
+                                    theme.preview_selection_bg()
+                                } else {
+                                    theme.bg_hover
+                                }),
                         );
                     } else {
                         let mut faint_bg = theme.bg_hover;
@@ -1956,6 +2097,12 @@ impl AppView {
                     row_div = row_div
                         .cursor(gpui::CursorStyle::IBeam)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            // Alt+Shift is column selection: let it reach the
+                            // pane's handler, which has the shaped row and no
+                            // borrowed row text captured in this closure.
+                            if event.modifiers.shift && event.modifiers.alt {
+                                return;
+                            }
                             if row_image_target
                                 .as_deref()
                                 .is_some_and(|target| this.image_editor_matches(v_line_idx, target))
@@ -2069,6 +2216,7 @@ impl AppView {
                                     }
                                 }
                                 let offset = view.offset_for_line_col(doc, v_line_idx, target_char);
+                                view.block_selection = None;
                                 if event.click_count == 2 {
                                     let (w_start, w_end) = doc.word_range_at(offset);
                                     view.selection_anchor = Some(w_start);
@@ -2097,7 +2245,7 @@ impl AppView {
                                 // on a line. Alt+click must be honoured here or it never is.
                                 // A plain click on the revealed line keeps it open; a click
                                 // on another line closes the markup again.
-                                view.reveal_all_line = if event.modifiers.alt {
+                                view.reveal_all_line = if event.modifiers.alt && !event.modifiers.shift {
                                     Some(v_line_idx)
                                 } else if view.reveal_all_line == Some(v_line_idx) {
                                     view.reveal_all_line
@@ -2112,11 +2260,7 @@ impl AppView {
                             cx.notify();
                         }))
                         .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                            let ctrl_held = event.modifiers.control || event.modifiers.platform;
-                            if this.ctrl_held != ctrl_held {
-                                this.ctrl_held = ctrl_held;
-                                cx.notify();
-                            }
+                            this.update_modifier_state(&event.modifiers, cx);
                             if this.is_mouse_selecting {
                                 let click_x: f32 = event.position.x.into();
                                 let click_y: f32 = event.position.y.into();
@@ -2141,15 +2285,34 @@ impl AppView {
                                     + this.current_scroll_top_f64()
                                     - row_doc_top) as f32
                                     - row_edge_top;
-                                let col_in_row = if click_x > text_start_x {
+                                let (col_in_row, block_col) = if click_x > text_start_x {
                                     let layout = if this.ctrl_preview_selection { &row_layout_preview_move } else { &row_layout_move };
-                                    let column = layout.column_for_xy(click_x - text_start_x, row_local_y);
-                                    layout.line_char_for_column(column).saturating_sub(v_char_start).min(row_len)
+                                    let x_in_row = click_x - text_start_x;
+                                    let column = layout.column_for_xy(x_in_row, row_local_y);
+                                    (
+                                        layout.line_char_for_column(column).saturating_sub(v_char_start).min(row_len),
+                                        column + layout.pointer_overshoot(x_in_row),
+                                    )
                                 } else {
-                                    0
+                                    (0, 0)
                                 };
                                 let target_char = v_char_start + col_in_row;
                                 if let Some((view, doc)) = this.state.active_view_and_doc_mut() {
+                                    if view.active_block().is_some() {
+                                        let head = crate::workspace::BlockPoint { line: v_line_idx, sub: v_sub_idx, col: block_col };
+                                        let changed = view.block_selection.is_some_and(|block| block.head != head);
+                                        if changed {
+                                            if let Some(block) = view.block_selection.as_mut() {
+                                                block.head = head;
+                                            }
+                                        }
+                                        view.hold_drag_revealed_tables(doc, this.ctrl_preview_selection || !this.edit_mode);
+                                        view.hold_drag_revealed_images(doc, this.ctrl_preview_selection || !this.edit_mode);
+                                        if changed {
+                                            cx.notify();
+                                        }
+                                        return;
+                                    }
                                     let new_offset = view.offset_for_line_col(doc, v_line_idx, target_char);
                                     if view.selection_anchor.is_none() {
                                         view.selection_anchor = Some(view.cursor_offset);
@@ -2225,7 +2388,7 @@ impl AppView {
                     None
                 };
 
-                let add_col_btn = if is_editing {
+                if is_editing {
                     if let Some(tbl) = grid_tbl {
                         if v_line_idx == tbl.last_line {
                             let total_w = table_layout.as_ref().unwrap().total_width;
@@ -2246,15 +2409,20 @@ impl AppView {
                                 })
                                 .sum();
                             let table_h = above + row_h;
-                            let col_btn_top = crate::markdown::TABLE_EDGE_MARGIN - above;
+                            let row_y_in_slice = (height_index_arc.top_of(v_idx)
+                                - height_index_arc.top_of(visible_start))
+                                as f32;
+                            let col_btn_top =
+                                row_y_in_slice + crate::markdown::TABLE_EDGE_MARGIN - above;
                             let col_btn_h = (table_h - 2.0 * crate::markdown::TABLE_EDGE_MARGIN)
                                 .max(typography.table_line_height);
-                            Some(
+                            let scroll_x = if raw_scroll_x > 0.0 { raw_scroll_x } else { 0.0 };
+                            table_add_col_overlays.push(
                                 div()
                                     .id(gpui::ElementId::Name(format!("table-add-col-{}", v_idx).into()))
                                     .group(group_name.clone())
                                     .absolute()
-                                    .left(px(total_w - 1.0))
+                                    .left(px(total_w - 1.0 - scroll_x))
                                     .top(px(col_btn_top))
                                     .w(px(14.0))
                                     .h(px(col_btn_h))
@@ -2303,17 +2471,11 @@ impl AppView {
                                     }))
                                     .on_mouse_down(MouseButton::Right, |_, _, cx| {
                                         cx.stop_propagation();
-                                    })
-                            )
-                        } else {
-                            None
+                                    }),
+                            );
                         }
-                    } else {
-                        None
                     }
-                } else {
-                    None
-                };
+                }
 
                 // The strip hangs past the table's last row, right over the line
                 // below it. While a mouse selection is being dragged from that
@@ -2481,6 +2643,7 @@ impl AppView {
                         div()
                             .id(gpui::ElementId::Name(format!("line-content-{}-{}", lid_tag, v_idx).into()))
                             .relative()
+                            .overflow_hidden()
                             .flex()
                             .flex_row()
                             .when(grid_tbl.is_none(), |d| d.items_center())
@@ -2503,7 +2666,17 @@ impl AppView {
                             // block wash over the content box would paint on top of
                             // it and swallow it. A highlighted row keeps no wash:
                             // its own highlight is the background above the block.
-                            .when(is_opening_fence && !show_current_line_highlight, |s| s.bg(theme.code_bg).rounded_t_md())
+                            .when(is_opening_fence && !show_current_line_highlight, |s| {
+                                let s = s.bg(theme.code_bg);
+                                // A folded block ends on its header, so that row
+                                // is rounded on all four corners instead of the top
+                                // pair the body used to continue from.
+                                if block_collapsed {
+                                    s.rounded_md()
+                                } else {
+                                    s.rounded_t_md()
+                                }
+                            })
                             .when(is_closing_fence && !show_current_line_highlight, |s| s.bg(theme.code_bg).rounded_b_md())
                             .when(is_code_line && !show_current_line_highlight, |s| s.bg(theme.code_bg))
                             // A callout is a block, drawn the way a code block is:
@@ -2519,10 +2692,20 @@ impl AppView {
                             })
                             .when(is_raw_table_first, |s| s.rounded_t_md())
                             .when(is_raw_table_last, |s| s.rounded_b_md())
-                            .children(backdrop_rects)
-                            .children(grammar_layer)
-                            .children(whitespace_layer)
-                            .children(eol_marker)
+                            .child(
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .h_full()
+                                    .flex()
+                                    .flex_row()
+                                    .when(grid_tbl.is_none(), |d| d.items_center())
+                                    .when(grid_tbl.is_some(), |d| d.items_start())
+                                    .when(raw_scroll_x > 0.0, |d| d.left(px(-raw_scroll_x)))
+                                    .children(backdrop_rects)
+                                    .children(grammar_layer)
+                                    .children(whitespace_layer)
+                                    .children(eol_marker)
                             .child(
                                 // The row content is full-width on purpose. An
                                 // auto-width wrapper inside the line box makes a
@@ -2664,23 +2847,32 @@ impl AppView {
                                         self.plugin_input_blink.visible(),
                                         table_render_arg,
                                         self.ctrl_held,
+                                        self.ctrl_shift_held,
                                         self.hovered_link_id.as_deref(),
+                                        self.hovered_link_missing,
                                         window,
-                                        cx,
+                                        Some(cx),
+                                        None,
                                         line_char_width,
                                         guide_columns,
                                         callout,
                                         self.config.ui.language.as_str(),
+                                        true,
+                                        "row",
+                                        code_body_lines,
                                     )
                                     .into_any_element(),
                                     }),
                             )
                             .children(tag_overlays)
+                            // The draft underline shares the text-origin
+                            // container with the glyphs, so its columns line up
+                            // with the painted text rather than the row box.
+                            .children(preview_underlines)
                             .when(raw_btn.is_some(), |s| s.child(raw_btn.unwrap()))
-                            .when(add_col_btn.is_some(), |s| s.child(add_col_btn.unwrap()))
                             .when(add_row_btn.is_some(), |s| s.child(add_row_btn.unwrap()))
-                            .when(is_current && ((!caret_is_inactive && is_editor_focused && self.editor_blink.visible()) || caret_is_inactive), |s| {
-                                let cursor_col = row_layout.column_for_line_char(v_char_start + active_col_in_row);
+                            .when(is_caret_row && ((!caret_is_inactive && is_editor_focused && self.editor_blink.visible()) || caret_is_inactive), |s| {
+                                let cursor_col = row_layout.column_for_line_char(v_char_start + caret_col_in_row);
                                 let cursor_x = crate::snap::snap_x(
                                     row_layout.x_for_column(cursor_col),
                                     pixel_scale,
@@ -2704,7 +2896,7 @@ impl AppView {
                                         0.0
                                     };
                                     let line_top = row_layout.top_for_column(
-                                        row_layout.column_for_line_char(v_char_start + active_col_in_row),
+                                        row_layout.column_for_line_char(v_char_start + caret_col_in_row),
                                     );
                                     (edge + line_top, typography.table_line_height)
                                 } else {
@@ -2720,10 +2912,70 @@ impl AppView {
                                         .bg(caret_bg)
                                         .rounded_xs(),
                                 )
+                            }),
+                            )
+                            .when(show_fold, |s| {
+                                let (block_id, _) = copy_payload.unwrap();
+                                let fence_line = v.line_idx;
+                                s.child(
+                                    div()
+                                        .id(gpui::ElementId::Name(format!("code-fold-{}-{}", lid_tag, v_idx).into()))
+                                        .absolute()
+                                        .right(px(24.0))
+                                        .top_0()
+                                        .h(px(row_h))
+                                        .flex()
+                                        .items_center()
+                                        .px(px(3.0))
+                                        .rounded_sm()
+                                        .cursor(gpui::CursorStyle::PointingHand)
+                                        .hover(|h| h.bg(theme.bg_hover))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
+                                            cx.stop_propagation();
+                                            // The fold belongs to the pane that drew it,
+                                            // which is not necessarily the focused one.
+                                            let view = match leaf_id {
+                                                Some(lid) => this.state.view_for_leaf_mut(lid),
+                                                None => this.state.active_view_mut(),
+                                            };
+                                            let Some(view) = view else { return; };
+                                            view.toggle_code_block_collapsed(block_id);
+                                            if view.is_code_block_collapsed(block_id) {
+                                                if let Some(offset) = fold_caret {
+                                                    view.cursor_offset = offset;
+                                                    view.selection_anchor = None;
+                                                }
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                                            cx.stop_propagation();
+                                            this.open_code_fold_context_menu(
+                                                crate::views::editor_context_menu::CodeFoldTarget {
+                                                    leaf_id,
+                                                    block_id,
+                                                    fence_line,
+                                                    already_collapsed: block_collapsed,
+                                                },
+                                                event.position.x.into(),
+                                                event.position.y.into(),
+                                                cx,
+                                            );
+                                        }))
+                                        .child(icons::icon(
+                                            if block_collapsed {
+                                                icons::ICON_CHEVRON_RIGHT
+                                            } else {
+                                                icons::ICON_CHEVRON_DOWN
+                                            },
+                                            12.0,
+                                            theme.text_muted,
+                                        )),
+                                )
                             })
                             .when(copy_payload.is_some(), |s| {
                                 let (block_id, fence_line) = copy_payload.unwrap();
-                                let just_copied = self.copied_code_block == Some(block_id);
+                                let just_copied = self.copied_code_block == Some((leaf_id, block_id));
                                 s.child(
                                     div()
                                         .id(gpui::ElementId::Name(format!("code-copy-{}-{}", lid_tag, v_idx).into()))
@@ -2739,12 +2991,18 @@ impl AppView {
                                         .hover(|h| h.bg(theme.bg_hover))
                                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
                                             cx.stop_propagation();
-                                            let body = match this.state.active_view() {
+                                            // The button belongs to the pane that drew it, which is
+                                            // not necessarily the focused one: read the block from
+                                            // that pane's view, not from the active leaf.
+                                            let body = match leaf_id
+                                                .and_then(|lid| this.state.view_for_leaf(lid))
+                                                .or_else(|| this.state.active_view())
+                                            {
                                                 Some(v) => code_block_body(&v.window, fence_line, block_id),
                                                 None => return,
                                             };
                                             cx.write_to_clipboard(ClipboardItem::new_string(body));
-                                            this.copied_code_block = Some(block_id);
+                                            this.copied_code_block = Some((leaf_id, block_id));
                                             cx.notify();
 
                                             let entity = cx.weak_entity();
@@ -2758,7 +3016,7 @@ impl AppView {
                                                     let _ = async_cx.update(|cx| {
                                                         if let Some(view) = entity.upgrade() {
                                                             view.update(cx, |this, cx| {
-                                                                if this.copied_code_block == Some(block_id) {
+                                                                if this.copied_code_block == Some((leaf_id, block_id)) {
                                                                     this.copied_code_block = None;
                                                                     cx.notify();
                                                                 }
@@ -2780,14 +3038,20 @@ impl AppView {
                 items.push(row_div);
             }
 
+            let pad_left = NOTE_EDGE_PAD + note_margin_left;
+            let pad_right = if !self.word_wrap {
+                if show_scrollbar { track_w } else { 4.0 }
+            } else {
+                NOTE_EDGE_PAD + note_margin_right
+            };
             let mut editor_list = div()
                 .id(gpui::ElementId::from(("note-editor-list", lid_tag)))
                 .flex()
                 .flex_col()
-                .when(show_scrollbar, |d| d.overflow_hidden())
+                .when(show_scrollbar || !self.word_wrap, |d| d.overflow_hidden())
                 .size_full()
-                .pl(px(NOTE_EDGE_PAD + note_margin_left))
-                .pr(px(NOTE_EDGE_PAD + note_margin_right))
+                .pl(px(pad_left))
+                .pr(px(pad_right))
                 .pt_0();
 
             if is_leaf_active {
@@ -2800,6 +3064,8 @@ impl AppView {
                         cx.stop_propagation();
                         let ctrl_held = event.modifiers.control || event.modifiers.platform;
                         this.ctrl_preview_selection = ctrl_held;
+                        this.commit_active_property_edit(cx);
+                        this.close_property_menu(cx);
                         this.commit_title_rename(window, cx);
                         window.focus(&this.focus_handle);
                         this.is_mouse_selecting = true;
@@ -2847,11 +3113,27 @@ impl AppView {
             editor_list = editor_list.child(
                 div()
                     .id(gpui::ElementId::from(("note-editor-scroll-content", lid_tag)))
+                    .relative()
                     .w_full()
                     .flex()
                     .flex_col()
                     .top(px(slice_shift as f32))
-                    .children(items),
+                    .children(items)
+                    // Mount add-column strips at the slice level rather than inside
+                    // `line-content` (whose `overflow_hidden` clips per-row), while
+                    // still clipping horizontally to the text column.
+                    .when(!table_add_col_overlays.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(px(8.0 + line_number_width))
+                                .right(px(if self.word_wrap { 8.0 } else { 0.0 }))
+                                .overflow_hidden()
+                                .children(table_add_col_overlays),
+                        )
+                    }),
             );
 
             editor_container = editor_container.child(editor_list);
@@ -2897,9 +3179,14 @@ impl AppView {
                             cx.stop_propagation();
                             let click_y: f32 = event.position.y.into();
                             let click_rel_y = f64::from((click_y - track_top_y).max(0.0));
-                            let target_fraction = (click_rel_y / f64::from(viewport_h)).clamp(0.0, 1.0);
-                            let target_scroll_y = target_fraction * max_scroll_content;
+                            let thumb_h_f64 = f64::from(thumb_h);
+                            let track_scrollable = (f64::from(viewport_h) - thumb_h_f64).max(1.0);
+                            let target = (click_rel_y - thumb_h_f64 / 2.0).clamp(0.0, track_scrollable);
+                            let target_scroll_y = (target / track_scrollable) * max_scroll_content;
                             this.set_editor_scroll_top_f64(target_scroll_y);
+                            this.is_dragging_scrollbar = true;
+                            this.scrollbar_drag_start_y = click_y;
+                            this.scrollbar_drag_start_scroll_y = target_scroll_y;
                             cx.notify();
                         }));
                 } else if let Some(lid) = leaf_id {
@@ -3013,6 +3300,142 @@ impl AppView {
                 editor_container = editor_container.child(scrollbar_track);
             }
 
+            let pane_w = self.pane_width_for_leaf(leaf_id, window_w);
+            let width_ratio = leaf_id
+                .map(|lid| self.state.workspace.horizontal_width_ratio_of_leaf(lid))
+                .unwrap_or(1.0);
+            let divider_w = if width_ratio < 0.999 { 4.0 } else { 0.0 };
+            let row_pad_r = if self.word_wrap { 8.0 } else { 0.0 };
+            let avail_text_w = (pane_w - divider_w - pad_left - pad_right - 8.0 - row_pad_r - line_number_width).max(40.0);
+            let max_scroll_x = if !self.word_wrap {
+                (max_visible_row_w - avail_text_w).max(0.0).max(raw_scroll_x)
+            } else {
+                0.0
+            };
+            if is_leaf_active {
+                self.h_scrollbar_viewport_w.set(avail_text_w);
+                self.h_scrollbar_max_scroll.set(max_scroll_x);
+            }
+
+            if !self.word_wrap && max_scroll_x > 1.0 {
+                let h_thumb_w = Self::editor_h_thumb_w(avail_text_w, max_scroll_x);
+                let h_thumb_left = (raw_scroll_x / max_scroll_x).clamp(0.0, 1.0) * (avail_text_w - h_thumb_w);
+                let is_resizing_h = self.is_resizing_any();
+                let is_h_scrollbar_dragging =
+                    is_leaf_active && self.is_dragging_h_scrollbar && !is_resizing_h;
+                let h_track_h = if wide_scrollbar { 16.0 } else { 14.0 };
+                let h_thumb_bottom = if wide_scrollbar { 0.0 } else { 3.0 };
+                let h_thumb_h_idle = if wide_scrollbar { h_track_h } else { 6.0 };
+                let h_thumb_h_active = if wide_scrollbar { h_track_h } else { 8.0 };
+                let h_thumb_h = if is_h_scrollbar_dragging {
+                    h_thumb_h_active
+                } else {
+                    h_thumb_h_idle
+                };
+                let h_thumb_bg = if wide_scrollbar {
+                    theme_scrollbar.border
+                } else if is_h_scrollbar_dragging {
+                    theme_scrollbar.accent
+                } else {
+                    theme_scrollbar.border
+                };
+                let h_track_left = pad_left + 8.0 + line_number_width;
+                let h_track_right = pad_right + row_pad_r;
+                let h_track_cell = self.h_scrollbar_track_left_x.clone();
+
+                let mut h_track = div()
+                    .id(gpui::ElementId::from(("editor-h-scrollbar-track", lid_tag)))
+                    .absolute()
+                    .bottom_0()
+                    .left(px(h_track_left))
+                    .right(px(h_track_right))
+                    .h(px(h_track_h))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .when(!wide_scrollbar && !is_resizing_h, |d| {
+                        d.hover(|h| h.bg(rgba(0x00000015)))
+                    })
+                    .when(wide_scrollbar, |d| {
+                        d.bg(theme_scrollbar.bg_sidebar)
+                    })
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _, _| {
+                                h_track_cell.set(f32::from(bounds.origin.x));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    );
+
+                if is_leaf_active {
+                    h_track = h_track
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if this.is_resizing_any() {
+                                if this.is_hovering_h_scrollbar {
+                                    this.is_hovering_h_scrollbar = false;
+                                    cx.notify();
+                                }
+                                return;
+                            }
+                            if this.is_hovering_h_scrollbar != *hovered {
+                                this.is_hovering_h_scrollbar = *hovered;
+                                cx.notify();
+                            }
+                        }))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            if this.is_resizing_any() {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            let click_x: f32 = event.position.x.into();
+                            let rel_x = click_x - this.h_scrollbar_track_left_x.get();
+                            let scrollable = (avail_text_w - h_thumb_w).max(1.0);
+                            let target = (rel_x - h_thumb_w / 2.0).clamp(0.0, scrollable);
+                            let next_x = ((target / scrollable) * max_scroll_x).clamp(0.0, max_scroll_x);
+                            if let Some(view) = this.state.active_view_mut() {
+                                view.scroll_x = next_x;
+                            }
+                            this.is_dragging_h_scrollbar = true;
+                            this.h_scrollbar_drag_start_x = click_x;
+                            this.h_scrollbar_drag_start_scroll_x = next_x;
+                            cx.notify();
+                        }));
+                }
+
+                let mut h_thumb = div()
+                    .id(gpui::ElementId::from(("editor-h-scrollbar-thumb", lid_tag)))
+                    .absolute()
+                    .bottom(px(h_thumb_bottom))
+                    .left(px(h_thumb_left))
+                    .w(px(h_thumb_w))
+                    .h(px(h_thumb_h))
+                    .when(wide_scrollbar, |d| d.rounded_none())
+                    .when(!wide_scrollbar, |d| d.rounded_full())
+                    .bg(h_thumb_bg)
+                    .when(!wide_scrollbar && !is_resizing_h, |d| {
+                        d.hover(|h| h.bg(theme_scrollbar.text_secondary).h(px(8.0)))
+                    })
+                    .cursor_pointer();
+
+                if is_leaf_active {
+                    h_thumb = h_thumb.on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        if this.is_resizing_any() {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        this.is_dragging_h_scrollbar = true;
+                        this.h_scrollbar_drag_start_x = event.position.x.into();
+                        this.h_scrollbar_drag_start_scroll_x = raw_scroll_x;
+                        cx.notify();
+                    }));
+                }
+
+                h_track = h_track.child(h_thumb);
+                editor_container = editor_container.child(h_track);
+            }
+
             // The bands start at the note title, so the navigation bar and the
             // toolbar strips keep their own backgrounds. Painting them last
             // inside this container keeps one continuous column; they have no
@@ -3038,6 +3461,47 @@ impl AppView {
                 .min_h_0();
 
             note_body = note_body.child(title_box);
+            // The properties block moves to the right sidebar while its panel is
+            // open, so the same frontmatter is not rendered twice. The note keeps
+            // a left-aligned `Properties >` entry point in both modes: always in
+            // sidebar mode, and pressed after a temporary move from the inline
+            // block, so the button does not vanish under the click.
+            if !self.source_mode {
+                let props_in_sidebar = self.properties_panel_in_sidebar(doc.id);
+                let sidebar_mode = self.config.editor.properties_position.is_sidebar();
+                // The entry point is only worth its row when there is something
+                // to show behind it; a note without frontmatter properties does
+                // not get the button.
+                let has_properties = self
+                    .cached_frontmatter(doc)
+                    .is_some_and(|block| !block.properties.is_empty());
+                let props_pad_left = pad_left + 8.0 + line_number_width;
+                let props_pad_right = pad_right + row_pad_r;
+                if has_properties && (sidebar_mode || props_in_sidebar) {
+                    note_body = note_body.child(self.render_properties_sidebar_hint(
+                        lid_tag,
+                        props_pad_left,
+                        props_pad_right,
+                        is_leaf_active,
+                        props_in_sidebar,
+                        self.config.ui.language.as_str(),
+                        theme,
+                        cx,
+                    ));
+                } else if !sidebar_mode && !props_in_sidebar {
+                    note_body = note_body.child(self.render_properties_panel(
+                        doc,
+                        lid_tag,
+                        props_pad_left,
+                        props_pad_right,
+                        0.0,
+                        is_leaf_active,
+                        theme,
+                        window,
+                        cx,
+                    ));
+                }
+            }
             // The find bar belongs directly under the note title panel and
             // above the editor body, so it never floats over the text.
             if is_leaf_active && self.find_bar.is_open {

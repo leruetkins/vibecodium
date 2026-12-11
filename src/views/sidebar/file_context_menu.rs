@@ -4,7 +4,7 @@ use gpui::{
     Styled, Window,
 };
 use crate::icons;
-use crate::theme::Theme;
+use crate::theme::{Theme, MENU_ITEM_FONT_SIZE, MENU_ITEM_HEIGHT};
 use crate::views::app_view::AppView;
 use crate::views::sidebar::file_actions;
 use crate::views::sidebar::folder_actions;
@@ -39,6 +39,12 @@ impl AppView {
         if self.bookmark_rename.is_some() {
             self.commit_bookmark_rename(cx);
         }
+        // Every other menu commits a pending title rename when it opens.
+        self.commit_title_rename_internal();
+        // The menu target is the selected row: a folder or bookmark selection would
+        // otherwise keep a second row highlighted next to it.
+        self.selected_sidebar_folder = None;
+        self.selected_bookmark_item = None;
         // If folder menu is open, close it
         self.folder_context_menu.is_open = false;
         self.more_options_menu.is_open = false;
@@ -76,7 +82,7 @@ impl AppView {
         let menu_w = 265.0;
         let menu_h = 500.0;
         let submenu_w = 210.0;
-        let submenu_gap = 6.0;
+        let submenu_overlap = 4.0;
 
         // Upward or downward placement:
         // Status bar is 28px + 8px margin = 36px bottom margin.
@@ -96,25 +102,25 @@ impl AppView {
         }
 
         // Submenu orientation: if not enough space on right for submenu, open to left
-        let submenu_on_left = menu_x + menu_w + submenu_w + submenu_gap + 12.0 > window_w;
+        let submenu_on_left = menu_x + menu_w + submenu_w - submenu_overlap + 12.0 > window_w;
         let submenu_x = if submenu_on_left {
-            menu_x - submenu_w - submenu_gap
+            menu_x - submenu_w + submenu_overlap
         } else {
-            menu_x + menu_w + submenu_gap
+            menu_x + menu_w - submenu_overlap
         };
 
         // Item 8 ("Copy path") vertical position inside menu container:
         // Precise vertical coordinate calculation for the submenu:
         // - Top internal padding of the menu panel: p_1() = 4px
-        // - 8 menu items preceding Item 8 (indices 0..7), each with fixed height h(px(26.0)):
-        //   8 * 26px = 208px
+        // - 8 menu items preceding Item 8 (indices 0..7), each with fixed height h(px(MENU_ITEM_HEIGHT)):
+        //   8 * 28px = 224px
         // - 2 section dividers (Divider 1 & Divider 2): each takes ~8px in Taffy flexbox (h_px + my_1):
         //   2 * 8px = 16px
-        // Total offset of Item 8 top edge: 4px + 208px + 16px = 228px.
-        // Because the submenu container also has identical top padding p_1() (4px) and 26px item height,
-        // submenu_y = menu_y + 228px aligns the first submenu item ("as Obsidian URL")
+        // Total offset of Item 8 top edge: 4px + 224px + 16px = 244px.
+        // Because the submenu container also has identical top padding p_1() (4px) and 28px item height,
+        // submenu_y = menu_y + 244px aligns the first submenu item ("as Obsidian URL")
         // pixel-perfect horizontally with the parent item ("Copy path").
-        let submenu_y = menu_y + 228.0;
+        let submenu_y = menu_y + 244.0;
 
         let is_submenu_open = self.file_context_menu.hovered_item == Some(8);
         let target_path = self.file_context_menu.file_path.clone();
@@ -139,7 +145,7 @@ impl AppView {
 
             div()
                 .id(id)
-                .h(px(26.0))
+                .h(px(MENU_ITEM_HEIGHT))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -164,7 +170,7 @@ impl AppView {
                         .child(icons::icon(icon_path, 13.0, icon_color))
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(MENU_ITEM_FONT_SIZE))
                                 .text_color(text_color)
                                 .child(label),
                         ),
@@ -241,7 +247,7 @@ impl AppView {
                             let p = target_path.clone();
                             Box::new(cx.listener(move |this, _, window, cx| {
                                 this.close_file_context_menu(cx);
-                                this.select_note(p.clone(), true, window, cx);
+                                this.select_note_in_new_tab(p.clone(), true, window, cx);
                             }))
                         },
                     ))
@@ -256,9 +262,10 @@ impl AppView {
                             let p = target_path.clone();
                             Box::new(cx.listener(move |this, _, window, cx| {
                                 this.close_file_context_menu(cx);
-                                this.select_note(p.clone(), true, window, cx);
-                                this.right_sidebar_collapsed = false;
-                                cx.notify();
+                                // The split targets the active leaf; a leaf left over
+                                // from a previously opened tab menu must not leak in.
+                                this.tab_context_menu.leaf_id = None;
+                                this.split_tab_right(&p, window, cx);
                             }))
                         },
                     ))
@@ -332,9 +339,9 @@ impl AppView {
                         false,
                         {
                             let p = target_path.clone();
-                            Box::new(cx.listener(move |this, _, _, cx| {
+                            Box::new(cx.listener(move |this, _, window, cx| {
                                 this.close_file_context_menu(cx);
-                                this.open_move_folder_modal(p.clone(), cx);
+                                this.open_move_folder_modal(p.clone(), window, cx);
                             }))
                         },
                     ))
@@ -385,7 +392,7 @@ impl AppView {
                     .child(
                         div()
                             .id("file-menu-item-copy-path-parent")
-                            .h(px(26.0))
+                            .h(px(MENU_ITEM_HEIGHT))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -410,7 +417,7 @@ impl AppView {
                                     .child(icons::icon(icons::ICON_COPY, 13.0, theme.text_secondary))
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(MENU_ITEM_FONT_SIZE))
                                             .text_color(theme.text_primary)
                                             .child(self.t("sidebar.copy_path")),
                                     ),
@@ -587,26 +594,11 @@ impl AppView {
                         .on_scroll_wheel(|_, _, cx| {
                             cx.stop_propagation();
                         })
-                        // Invisible bridge connecting parent item and submenu across the 6px gap
-                        .child(
-                            div()
-                                .id("file-submenu-hover-bridge")
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .when(!submenu_on_left, |this| this.left(px(-10.0)).w(px(12.0)))
-                                .when(submenu_on_left, |this| this.right(px(-10.0)).w(px(12.0)))
-                                .on_hover(cx.listener(|this, is_hovered: &bool, _, _cx| {
-                                    if *is_hovered {
-                                        this.file_context_menu.hovered_item = Some(8);
-                                    }
-                                })),
-                        )
                         // Submenu item 1: as Obsidian URL
                         .child(
                             div()
                                 .id("file-submenu-copy-obsidian-url")
-                                .h(px(26.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -618,7 +610,7 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_LINK, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("sidebar.as_obsidian_url")),
                                 )
@@ -644,7 +636,7 @@ impl AppView {
                         .child(
                             div()
                                 .id("file-submenu-copy-vault-path")
-                                .h(px(26.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -656,7 +648,7 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_VAULT, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("sidebar.from_vault")),
                                 )
@@ -682,7 +674,7 @@ impl AppView {
                         .child(
                             div()
                                 .id("file-submenu-copy-abs-path")
-                                .h(px(26.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -694,7 +686,7 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_COMPUTER, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("sidebar.from_root")),
                                 )

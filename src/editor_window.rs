@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use crate::markdown::{self, CodeBlockState, VisualRow, VisualRowHeightIndex};
+use crate::markdown::{self, CodeBlockKind, CodeBlockState, VisualRow, VisualRowHeightIndex};
 
 /// Lines kept on each side of the anchor when the window is placed.
 ///
@@ -210,6 +210,15 @@ pub struct EditorWindow {
 
     pub word_wrap: bool,
     pub wrap_cols: usize,
+    /// Closing line of YAML frontmatter (`0..=end`) when hidden in non-source mode.
+    pub frontmatter_end_line: Option<usize>,
+    /// Code blocks whose body is folded away, by the scanner's block id.
+    ///
+    /// Keyed by block id rather than by line so a fold survives the window
+    /// being rebuilt at another offset. The body rows of a folded block keep
+    /// zero height and are not painted; the opening fence row stays as the
+    /// block's header.
+    pub collapsed_blocks: Arc<std::collections::HashSet<usize>>,
 }
 
 impl EditorWindow {
@@ -436,6 +445,8 @@ impl EditorWindow {
             height_index: Arc::new(height_index),
             word_wrap,
             wrap_cols,
+            frontmatter_end_line: None,
+            collapsed_blocks: Arc::new(std::collections::HashSet::new()),
         }
     }
 
@@ -450,6 +461,7 @@ impl EditorWindow {
         wrap_cols: usize,
         typography: Option<&crate::settings::EditorTypography>,
         source_mode: bool,
+        collapsed: &std::collections::HashSet<usize>,
         initial: crate::markdown::CodeScanState,
         table_row_info: impl Fn(usize, &str) -> Option<crate::markdown::TableRowVisualKind>,
         image_row_height: impl Fn(usize, &str) -> Option<f32>,
@@ -480,11 +492,23 @@ impl EditorWindow {
                     || image_row_height(start_line + idx, text).is_some()
             },
         );
-        let height_index = VisualRowHeightIndex::from_rows_with_tables(
+        let frontmatter_end_line = if start_line == 0 && !source_mode {
+            markdown::frontmatter_end_line_in_slice(&line_refs)
+        } else {
+            None
+        };
+        // Folded bodies are hidden by block id, so the answer is read from the
+        // very code states the rows are built from — no second scan.
+        let hidden = |local: usize| {
+            frontmatter_end_line.is_some_and(|end| local <= end)
+                || fold::folded(&code_states, collapsed, local)
+        };
+        let height_index = VisualRowHeightIndex::from_rows_with_tables_and_hidden(
             &lines,
             &visual_rows,
             typography,
             source_mode,
+            hidden,
             |idx, text| table_row_info(start_line + idx, text),
             |idx, text| image_row_height(start_line + idx, text),
         );
@@ -503,6 +527,8 @@ impl EditorWindow {
             height_index: Arc::new(height_index),
             word_wrap,
             wrap_cols,
+            frontmatter_end_line,
+            collapsed_blocks: Arc::new(collapsed.clone()),
         }
     }
 
@@ -528,6 +554,7 @@ impl EditorWindow {
             wrap_cols,
             typography,
             false,
+            &std::collections::HashSet::new(),
             initial,
             |_, _| None,
             |_, _| None,
@@ -571,6 +598,11 @@ impl EditorWindow {
         let old_is_fence = self.lines.lines[local_line].trim_start().starts_with("```");
         let new_is_fence = new_line_text.trim_start().starts_with("```");
         if old_is_fence || new_is_fence {
+            return false;
+        }
+        if self.frontmatter_end_line.is_some_and(|end| line <= end + 1)
+            || (self.start_line == 0 && line == 0 && new_line_text.trim() == "---")
+        {
             return false;
         }
 
@@ -711,6 +743,9 @@ impl EditorWindow {
         let table_kind = table_row_info(line, &text);
         let ranges = self.wrap_ranges_for(line, &text, Some(paint), typography, table_kind);
         let new_rows = Self::rows_from_ranges(line, &ranges);
+        // Read the hidden flag before the row buffer is borrowed mutably: the
+        // predicate walks the code states of the whole window.
+        let hidden = self.line_hidden(line);
 
         let vrows_mut = Arc::make_mut(&mut self.visual_rows);
         let first_row = vrows_mut.iter().position(|r| r.line_idx == line)?;
@@ -719,7 +754,11 @@ impl EditorWindow {
         if old_count == new_rows.len() && vrows_mut[first_row..=last_row] == new_rows[..] {
             return Some((old_count, old_count));
         }
-        let row_h = markdown::visual_row_height(&text, Some(typography), false, table_kind);
+        let row_h = if hidden || self.frontmatter_end_line.is_some_and(|end| line <= end) {
+            0.0
+        } else {
+            markdown::visual_row_height(&text, Some(typography), false, table_kind)
+        };
         let new_count = new_rows.len();
         vrows_mut.splice(first_row..=last_row, new_rows);
         let heights = vec![row_h; new_count];
@@ -733,6 +772,8 @@ impl EditorWindow {
         self.lines.bytes() + rows + self.code_states.bytes() + self.height_index.bytes()
     }
 }
+
+mod fold;
 
 #[cfg(test)]
 mod tests;

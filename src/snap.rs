@@ -62,5 +62,13 @@ pub fn device_thickness(device_width: f32, scale_factor: f32) -> f32 {
     device_width.max(1.0) / scale_factor
 }
 
+/// Logical thickness for crisp scaled UI frame borders and dividers (`round(scale)` device pixels).
+pub fn frame_border_px(scale_factor: f32) -> f32 {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return 1.0;
+    }
+    scale_factor.round().max(1.0) / scale_factor
+}
+
 #[cfg(test)]
 mod tests;

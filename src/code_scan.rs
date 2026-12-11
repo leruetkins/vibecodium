@@ -66,6 +66,14 @@ impl CodeCheckpoints {
         self.scanned
     }
 
+    /// State after the scanned prefix. Once the scan reaches the end, its
+    /// `block_id` is the number of fence pairs seen; an open last block still
+    /// carries that id. Callers use it to enumerate every block in a note
+    /// without scanning the text a second time.
+    pub fn cursor_state(&self) -> CodeScanState {
+        self.cursor
+    }
+
     /// Whether the scan has reached the end of the document.
     pub fn is_complete(&self, lines_total: usize) -> bool {
         self.scanned >= lines_total
@@ -234,6 +242,76 @@ impl CodeCheckpoints {
     pub fn bytes(&self) -> usize {
         self.blocks.capacity() * std::mem::size_of::<CodeScanState>()
     }
+}
+
+/// Body line counts of code blocks, cached by document revision.
+///
+/// A block header shows how many lines the block holds, and the body can be as
+/// long as the document, so the walk runs once per block per revision instead
+/// of once per frame.
+#[derive(Debug, Clone, Default)]
+pub struct CodeLineCounts {
+    rev: u64,
+    /// Body lines of each block, keyed by the scanner's block id.
+    counts: std::collections::HashMap<usize, usize>,
+}
+
+impl CodeLineCounts {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Body lines of the block whose opening fence is `fence_line`.
+    pub fn body_lines(
+        &mut self,
+        rope: &crop::Rope,
+        rev: u64,
+        block_id: usize,
+        fence_line: usize,
+    ) -> usize {
+        if self.rev != rev {
+            self.rev = rev;
+            self.counts.clear();
+        }
+        if let Some(&lines) = self.counts.get(&block_id) {
+            return lines;
+        }
+        let lines = count_body_lines(rope, fence_line);
+        self.counts.insert(block_id, lines);
+        lines
+    }
+}
+
+/// Lines between `fence_line` and the block's closing fence.
+///
+/// Reads whole lines in chunks, so a long block costs one copy of its bytes
+/// rather than one rope lookup per line.
+fn count_body_lines(rope: &crop::Rope, fence_line: usize) -> usize {
+    const CHUNK_LINES: usize = 256;
+    let total = rope.line_len();
+    let mut line = fence_line + 1;
+    let mut lines = 0;
+    while line < total {
+        let end = (line + CHUNK_LINES).min(total);
+        let chunk = rope.line_slice(line..end).to_string();
+        match count_until_closing_fence(chunk.lines()) {
+            Some(in_chunk) => return lines + in_chunk,
+            None => lines += chunk.lines().count(),
+        }
+        line = end;
+    }
+    lines
+}
+
+/// Body lines of a block, over lines the caller already holds: how many lines
+/// come before the closing fence, or `None` if the iterator ends first.
+pub fn count_until_closing_fence<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
+    for (before, text) in lines.enumerate() {
+        if text.trim().starts_with("```") {
+            return Some(before);
+        }
+    }
+    None
 }
 
 /// Consume lines `from..to`, reporting the state after each checkpoint line.

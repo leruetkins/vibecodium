@@ -112,6 +112,7 @@ impl AppView {
             active_path: Vec::new(),
             table_target: None,
             image_target: Some(line),
+            code_fold_target: None,
         };
         self.select_image_line(line);
         cx.notify();
@@ -250,6 +251,7 @@ impl AppView {
         }
         if let Some(item) = cx.read_from_clipboard() {
             if let Some(text) = item.text() {
+                let text = crate::document_buffer::normalize_unicode_spaces(&text);
                 let text = crate::document_buffer::normalize_newlines(&text).into_owned();
                 self.state.active_insert_text(&text);
                 self.schedule_auto_save(cx);

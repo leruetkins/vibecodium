@@ -162,6 +162,22 @@ impl NoteAlignment {
     }
 }
 
+/// Where the note's frontmatter properties are displayed: inside the note page
+/// (the default) or in the right sidebar's Properties panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PropertiesPosition {
+    #[default]
+    Inline,
+    Sidebar,
+}
+
+impl PropertiesPosition {
+    pub fn is_sidebar(&self) -> bool {
+        matches!(self, Self::Sidebar)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TitleAlignment {
@@ -296,11 +312,29 @@ pub struct EditorSettings {
     pub show_width_limit_zones: bool,
     /// Note alignment inside the editor pane (Center or Left). Default is Center.
     pub note_align: NoteAlignment,
+    /// Where properties are displayed: inline in the note (default) or in the
+    /// right sidebar. In sidebar mode the note keeps a right-aligned
+    /// `Properties >` entry point instead of the block.
+    pub properties_position: PropertiesPosition,
     /// Note title alignment (WindowLeft, WindowCenter, EditorLeft, EditorCenter). Default is WindowLeft.
     #[serde(default)]
     pub title_align: TitleAlignment,
+    /// Font size (in px) of the document title input above the editor.
+    #[serde(default = "default_title_font_size")]
+    pub title_font_size: u32,
+    /// Color (hex or preset name) of the document title input above the editor.
+    #[serde(default = "default_title_color")]
+    pub title_color: String,
     #[serde(flatten)]
     pub font: FontSettings,
+}
+
+fn default_title_font_size() -> u32 {
+    28
+}
+
+fn default_title_color() -> String {
+    "#f44336".to_string()
 }
 
 impl Default for EditorSettings {
@@ -328,7 +362,10 @@ impl Default for EditorSettings {
             editor_width_pct: 100,
             show_width_limit_zones: true,
             note_align: NoteAlignment::Center,
+            properties_position: PropertiesPosition::Inline,
             title_align: TitleAlignment::WindowLeft,
+            title_font_size: default_title_font_size(),
+            title_color: default_title_color(),
             font: FontSettings {
                 font_family: "iA Writer Mono".to_string(),
                 font_weight: 400,
@@ -381,6 +418,22 @@ pub struct UiSettings {
     pub primary_color: String,
     pub sidebar_smart_scroll: bool,
     pub swap_tab_bar_buttons: bool,
+    /// Draw a hairline frame around the window while it is not maximized.
+    pub window_border: bool,
+    /// Show the OS drop shadow around the window (Windows).
+    pub window_shadow: bool,
+    pub combine_right_sidebar_links: bool,
+    /// Hide backlinks / outgoing / images sections that have no entries in the combined links panel.
+    pub hide_empty_link_sections: bool,
+    /// Animate shared-node edges in the graph view with marching dashes.
+    pub graph_animate_common_links: bool,
+    /// Show link directions for the highlighted graph node as small arrows
+    /// beside each edge.
+    pub graph_link_direction_markers: bool,
+    /// Render the graph in interactive 3D orbit perspective mode instead of 2D.
+    pub graph_3d_mode: bool,
+    /// Visual and force parameters tuned in the graph settings panel.
+    pub graph_params: crate::graph::GraphDisplayParams,
     #[serde(flatten)]
     pub font: FontSettings,
 }
@@ -392,9 +445,17 @@ impl Default for UiSettings {
             light_theme: "light".to_string(),
             dark_theme: "dark".to_string(),
             language: String::new(),
-            primary_color: "#1471eb".to_string(),
+            primary_color: String::new(),
             sidebar_smart_scroll: false,
             swap_tab_bar_buttons: true,
+            window_border: true,
+            window_shadow: true,
+            combine_right_sidebar_links: false,
+            hide_empty_link_sections: false,
+            graph_animate_common_links: true,
+            graph_link_direction_markers: true,
+            graph_3d_mode: false,
+            graph_params: crate::graph::GraphDisplayParams::default(),
             font: FontSettings {
                 font_family: "Inter".to_string(),
                 font_weight: 400,
@@ -418,89 +479,381 @@ impl Default for TrashSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TemplateSettings {
     pub folder: String,
+    pub date_format: String,
+    pub time_format: String,
 }
 
 impl Default for TemplateSettings {
     fn default() -> Self {
-        Self { folder: "Templates".to_string() }
+        Self {
+            folder: "Templates".to_string(),
+            date_format: "YYYY-MM-DD".to_string(),
+            time_format: "HH:mm".to_string(),
+        }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DailyNoteSettings {
+    /// Whether the daily-note action is offered in the UI.
+    pub enabled: bool,
     /// File name format. `{{TOKEN}}` placeholders are replaced with the
     /// current date and time; everything else is used literally.
     pub format: String,
     /// Folder relative to the vault root. Empty means the vault root.
     pub folder: String,
+    /// Vault-relative path of the note copied into a new daily note.
+    pub template: String,
 }
 
 impl Default for DailyNoteSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
             format: "{{YYYY}}-{{MM}}-{{DD}}".to_string(),
             folder: String::new(),
+            template: String::new(),
         }
     }
+}
+
+/// Normalizes a vault-relative path to forward slashes, skipping `.`, `..`,
+/// empty segments and anything that is not a plain name, so the result can
+/// never leave the vault root.
+pub fn normalize_vault_relative(relative: &str) -> String {
+    relative
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|part| {
+            !part.is_empty()
+                && *part != "."
+                && *part != ".."
+                && matches!(
+                    Path::new(*part).components().next(),
+                    Some(std::path::Component::Normal(_))
+                )
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Joins a vault-relative path onto the vault root.
+pub fn vault_relative_path(root: &Path, relative: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in normalize_vault_relative(relative).split('/') {
+        if !part.is_empty() {
+            path.push(part);
+        }
+    }
+    path
+}
+
+/// Resolves a single Moment-style date/time token against `now`.
+fn moment_token_value(token: &str, now: time::OffsetDateTime) -> Option<String> {
+    let day = now.day();
+    let hour12 = match now.hour() % 12 {
+        0 => 12,
+        h => h,
+    };
+    let weekday_num = now.weekday().number_days_from_sunday();
+    Some(match token {
+        "YYYY" => format!("{:04}", now.year()),
+        "YY" => format!("{:02}", now.year().rem_euclid(100)),
+        "MMMM" => match now.month() {
+            time::Month::January => "January",
+            time::Month::February => "February",
+            time::Month::March => "March",
+            time::Month::April => "April",
+            time::Month::May => "May",
+            time::Month::June => "June",
+            time::Month::July => "July",
+            time::Month::August => "August",
+            time::Month::September => "September",
+            time::Month::October => "October",
+            time::Month::November => "November",
+            time::Month::December => "December",
+        }
+        .to_string(),
+        "MMM" => match now.month() {
+            time::Month::January => "Jan",
+            time::Month::February => "Feb",
+            time::Month::March => "Mar",
+            time::Month::April => "Apr",
+            time::Month::May => "May",
+            time::Month::June => "Jun",
+            time::Month::July => "Jul",
+            time::Month::August => "Aug",
+            time::Month::September => "Sep",
+            time::Month::October => "Oct",
+            time::Month::November => "Nov",
+            time::Month::December => "Dec",
+        }
+        .to_string(),
+        "MM" => format!("{:02}", u8::from(now.month())),
+        "M" => u8::from(now.month()).to_string(),
+        "DD" => format!("{day:02}"),
+        "Do" => {
+            let suffix = match (day % 10, day % 100) {
+                (_, 11..=13) => "th",
+                (1, _) => "st",
+                (2, _) => "nd",
+                (3, _) => "rd",
+                _ => "th",
+            };
+            format!("{day}{suffix}")
+        }
+        "D" => day.to_string(),
+        "dddd" => match now.weekday() {
+            time::Weekday::Sunday => "Sunday",
+            time::Weekday::Monday => "Monday",
+            time::Weekday::Tuesday => "Tuesday",
+            time::Weekday::Wednesday => "Wednesday",
+            time::Weekday::Thursday => "Thursday",
+            time::Weekday::Friday => "Friday",
+            time::Weekday::Saturday => "Saturday",
+        }
+        .to_string(),
+        "ddd" => match now.weekday() {
+            time::Weekday::Sunday => "Sun",
+            time::Weekday::Monday => "Mon",
+            time::Weekday::Tuesday => "Tue",
+            time::Weekday::Wednesday => "Wed",
+            time::Weekday::Thursday => "Thu",
+            time::Weekday::Friday => "Fri",
+            time::Weekday::Saturday => "Sat",
+        }
+        .to_string(),
+        "dd" => match now.weekday() {
+            time::Weekday::Sunday => "Su",
+            time::Weekday::Monday => "Mo",
+            time::Weekday::Tuesday => "Tu",
+            time::Weekday::Wednesday => "We",
+            time::Weekday::Thursday => "Th",
+            time::Weekday::Friday => "Fr",
+            time::Weekday::Saturday => "Sa",
+        }
+        .to_string(),
+        "d" => weekday_num.to_string(),
+        "WW" => format!("{:02}", now.iso_week()),
+        "W" => now.iso_week().to_string(),
+        "HH" => format!("{:02}", now.hour()),
+        "H" => now.hour().to_string(),
+        "hh" => format!("{hour12:02}"),
+        "h" => hour12.to_string(),
+        "mm" => format!("{:02}", now.minute()),
+        "m" => now.minute().to_string(),
+        "ss" => format!("{:02}", now.second()),
+        "s" => now.second().to_string(),
+        "A" => if now.hour() < 12 { "AM" } else { "PM" }.to_string(),
+        "a" => if now.hour() < 12 { "am" } else { "pm" }.to_string(),
+        "X" => now.unix_timestamp().to_string(),
+        "x" => (now.unix_timestamp_nanos() / 1_000_000).to_string(),
+        _ => return None,
+    })
+}
+
+/// Formats `dt` using Moment.js-style format tokens (used by Obsidian template
+/// placeholders like `{{date:DD.MM.YYYY}}` and `{{time:hh:mm A}}`), supporting
+/// `[...]` bracket-escaped literals.
+pub fn format_moment_datetime(format: &str, dt: time::OffsetDateTime) -> String {
+    if format.contains("{{") {
+        return expand_daily_note_format(format, dt);
+    }
+
+    const TOKENS: &[&str] = &[
+        "YYYY", "MMMM", "dddd", "MMM", "ddd", "YY", "MM", "DD", "Do", "dd", "WW", "HH", "hh",
+        "mm", "ss", "M", "D", "d", "W", "H", "h", "m", "s", "A", "a", "X", "x",
+    ];
+
+    let mut out = String::with_capacity(format.len());
+    let mut rest = format;
+    while !rest.is_empty() {
+        if let Some(after_open) = rest.strip_prefix('[') {
+            if let Some(close) = after_open.find(']') {
+                out.push_str(&after_open[..close]);
+                rest = &after_open[close + 1..];
+                continue;
+            }
+        }
+        if let Some(tok) = TOKENS.iter().find(|tok| rest.starts_with(**tok)) {
+            if let Some(val) = moment_token_value(tok, dt) {
+                out.push_str(&val);
+                rest = &rest[tok.len()..];
+                continue;
+            }
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+fn days_in_calendar_month(year: i32, month: time::Month) -> u8 {
+    let is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    match month {
+        time::Month::January
+        | time::Month::March
+        | time::Month::May
+        | time::Month::July
+        | time::Month::August
+        | time::Month::October
+        | time::Month::December => 31,
+        time::Month::April | time::Month::June | time::Month::September | time::Month::November => {
+            30
+        }
+        time::Month::February => {
+            if is_leap {
+                29
+            } else {
+                28
+            }
+        }
+    }
+}
+
+fn shift_template_datetime(
+    dt: time::OffsetDateTime,
+    amount: i64,
+    unit: char,
+) -> Option<time::OffsetDateTime> {
+    match unit {
+        'd' | 'D' => dt.checked_add(time::Duration::days(amount)),
+        'w' | 'W' => amount
+            .checked_mul(7)
+            .and_then(|d| dt.checked_add(time::Duration::days(d))),
+        'h' | 'H' => dt.checked_add(time::Duration::hours(amount)),
+        'm' => dt.checked_add(time::Duration::minutes(amount)),
+        's' | 'S' => dt.checked_add(time::Duration::seconds(amount)),
+        'M' => {
+            let total_months = i64::from(dt.year()) * 12 + i64::from(u8::from(dt.month()) - 1)
+                + amount;
+            let year = i32::try_from(total_months.div_euclid(12)).ok()?;
+            let month_num = (total_months.rem_euclid(12) + 1) as u8;
+            let month = time::Month::try_from(month_num).ok()?;
+            let day = dt.day().min(days_in_calendar_month(year, month));
+            let date = time::Date::from_calendar_date(year, month, day).ok()?;
+            Some(time::PrimitiveDateTime::new(date, dt.time()).assume_offset(dt.offset()))
+        }
+        'y' | 'Y' => {
+            let year = dt.year().checked_add(i32::try_from(amount).ok()?)?;
+            let month = dt.month();
+            let day = dt.day().min(days_in_calendar_month(year, month));
+            let date = time::Date::from_calendar_date(year, month, day).ok()?;
+            Some(time::PrimitiveDateTime::new(date, dt.time()).assume_offset(dt.offset()))
+        }
+        _ => None,
+    }
+}
+
+fn parse_relative_date_expr(key: &str, base: &str) -> Option<(i64, char)> {
+    if key.len() <= base.len() || !key[..base.len()].eq_ignore_ascii_case(base) {
+        return None;
+    }
+    let expr = key[base.len()..].trim();
+    if !expr.starts_with(['+', '-']) {
+        return None;
+    }
+    let unit = expr.chars().last()?;
+    let num_str = expr[..expr.len() - unit.len_utf8()].trim();
+    let amount: i64 = num_str.parse().ok()?;
+    Some((amount, unit))
+}
+
+/// Values available when expanding template variables.
+pub struct TemplateContext<'a> {
+    pub title: &'a str,
+    pub folder: &'a str,
+    pub now: time::OffsetDateTime,
+    pub date_format: &'a str,
+    pub time_format: &'a str,
+}
+
+/// Expands Obsidian-style template variables in `raw` in a single pass:
+/// `{{title}}`, `{{folder}}`, `{{date}}`, `{{date:<format>}}`, `{{time}}`,
+/// `{{time:<format>}}`, `{{yesterday}}`/`{{tomorrow}}` (with optional `:<format>`),
+/// relative offsets like `{{date-1d}}` / `{{date+1w:DD.MM.YYYY}}`, and braced
+/// date/time tokens (`{{YYYY}}`, `{{MM}}`, `{{DD}}`, etc.).
+pub fn expand_template_content(raw: &str, ctx: &TemplateContext<'_>) -> String {
+    let default_date_fmt = if ctx.date_format.trim().is_empty() {
+        "YYYY-MM-DD"
+    } else {
+        ctx.date_format.trim()
+    };
+    let default_time_fmt = if ctx.time_format.trim().is_empty() {
+        "HH:mm"
+    } else {
+        ctx.time_format.trim()
+    };
+
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let raw_token = &after[..end];
+        let inner = raw_token.trim();
+
+        let replacement = if inner.eq_ignore_ascii_case("title") {
+            Some(ctx.title.to_string())
+        } else if inner.eq_ignore_ascii_case("folder") {
+            Some(ctx.folder.to_string())
+        } else {
+            let (key, custom_fmt) = match inner.split_once(':') {
+                Some((k, f)) => (k.trim(), Some(f.trim())),
+                None => (inner, None),
+            };
+            let fmt_for_date = custom_fmt.filter(|s| !s.is_empty()).unwrap_or(default_date_fmt);
+            let fmt_for_time = custom_fmt.filter(|s| !s.is_empty()).unwrap_or(default_time_fmt);
+
+            if key.eq_ignore_ascii_case("date") {
+                Some(format_moment_datetime(fmt_for_date, ctx.now))
+            } else if key.eq_ignore_ascii_case("time") {
+                Some(format_moment_datetime(fmt_for_time, ctx.now))
+            } else if key.eq_ignore_ascii_case("yesterday") {
+                shift_template_datetime(ctx.now, -1, 'd')
+                    .map(|dt| format_moment_datetime(fmt_for_date, dt))
+            } else if key.eq_ignore_ascii_case("tomorrow") {
+                shift_template_datetime(ctx.now, 1, 'd')
+                    .map(|dt| format_moment_datetime(fmt_for_date, dt))
+            } else if let Some((amount, unit)) = parse_relative_date_expr(key, "date") {
+                shift_template_datetime(ctx.now, amount, unit)
+                    .map(|dt| format_moment_datetime(fmt_for_date, dt))
+            } else if let Some((amount, unit)) = parse_relative_date_expr(key, "time") {
+                shift_template_datetime(ctx.now, amount, unit)
+                    .map(|dt| format_moment_datetime(fmt_for_time, dt))
+            } else {
+                moment_token_value(raw_token, ctx.now)
+            }
+        };
+
+        match replacement {
+            Some(value) => out.push_str(&value),
+            None => {
+                out.push_str("{{");
+                out.push_str(raw_token);
+                out.push_str("}}");
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Expands `{{TOKEN}}` date/time placeholders in the daily-note name format.
 ///
 /// Unknown placeholders are kept verbatim, so literal text stays untouched.
 pub fn expand_daily_note_format(format: &str, now: time::OffsetDateTime) -> String {
-    let token_value = |token: &str| -> Option<String> {
-        Some(match token {
-            "YYYY" => format!("{:04}", now.year()),
-            "YY" => format!("{:02}", now.year().rem_euclid(100)),
-            "MM" => format!("{:02}", u8::from(now.month())),
-            "M" => u8::from(now.month()).to_string(),
-            "MMMM" => match now.month() {
-                time::Month::January => "January",
-                time::Month::February => "February",
-                time::Month::March => "March",
-                time::Month::April => "April",
-                time::Month::May => "May",
-                time::Month::June => "June",
-                time::Month::July => "July",
-                time::Month::August => "August",
-                time::Month::September => "September",
-                time::Month::October => "October",
-                time::Month::November => "November",
-                time::Month::December => "December",
-            }
-            .to_string(),
-            "MMM" => match now.month() {
-                time::Month::January => "Jan",
-                time::Month::February => "Feb",
-                time::Month::March => "Mar",
-                time::Month::April => "Apr",
-                time::Month::May => "May",
-                time::Month::June => "Jun",
-                time::Month::July => "Jul",
-                time::Month::August => "Aug",
-                time::Month::September => "Sep",
-                time::Month::October => "Oct",
-                time::Month::November => "Nov",
-                time::Month::December => "Dec",
-            }
-            .to_string(),
-            "DD" => format!("{:02}", now.day()),
-            "D" => now.day().to_string(),
-            "HH" => format!("{:02}", now.hour()),
-            "H" => now.hour().to_string(),
-            "mm" => format!("{:02}", now.minute()),
-            "m" => now.minute().to_string(),
-            "ss" => format!("{:02}", now.second()),
-            "s" => now.second().to_string(),
-            _ => return None,
-        })
-    };
-
     let mut out = String::with_capacity(format.len());
     let mut rest = format;
     while let Some(start) = rest.find("{{") {
@@ -511,7 +864,7 @@ pub fn expand_daily_note_format(format: &str, now: time::OffsetDateTime) -> Stri
             return out;
         };
         let token = &after[..end];
-        match token_value(token) {
+        match moment_token_value(token, now) {
             Some(value) => out.push_str(&value),
             None => {
                 out.push_str("{{");
@@ -661,6 +1014,36 @@ impl Default for SyncSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DictationSettings {
+    /// Model bundle: `light` or `accurate`.
+    pub model: String,
+    /// Sound source: `microphone`, `system`, or `both`.
+    pub source: String,
+    /// Capture device id; empty means the system default.
+    pub microphone: String,
+    /// Playback device id for computer audio on Windows; empty listens to all outputs.
+    pub playback: String,
+    pub show_button: bool,
+    /// Show the streaming draft inline in the editor, underlined, instead of
+    /// only in the status bar.
+    pub inline_preview: bool,
+}
+
+impl Default for DictationSettings {
+    fn default() -> Self {
+        Self {
+            model: crate::speech::Tier::Accurate.key().to_owned(),
+            source: "microphone".to_owned(),
+            microphone: String::new(),
+            playback: String::new(),
+            show_button: true,
+            inline_preview: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
@@ -682,6 +1065,7 @@ pub struct AppConfig {
     /// path.
     #[serde(default)]
     pub sync_vaults: HashMap<String, SyncSettings>,
+    pub dictation: DictationSettings,
 }
 
 // =========================================================================
@@ -900,6 +1284,68 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         setting_type: SettingType::Bool,
     },
     SettingDescriptor {
+        id: "ui.windowBorder",
+        tab_id: "ui",
+        title_key: "settings.registry.ui.windowBorder.title",
+        desc_key: "settings.registry.ui.windowBorder.desc",
+        keywords: &[
+            "border",
+            "frame",
+            "window",
+            "edge",
+            "граница",
+            "рамка",
+            "окно",
+            "край",
+        ],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "ui.windowShadow",
+        tab_id: "ui",
+        title_key: "settings.registry.ui.windowShadow.title",
+        desc_key: "settings.registry.ui.windowShadow.desc",
+        keywords: &[
+            "shadow",
+            "drop shadow",
+            "window",
+            "тень",
+            "окно",
+        ],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "ui.combineRightSidebarLinks",
+        tab_id: "ui",
+        title_key: "settings.registry.ui.combineRightSidebarLinks.title",
+        desc_key: "settings.registry.ui.combineRightSidebarLinks.desc",
+        keywords: &[
+            "links",
+            "backlinks",
+            "outgoing",
+            "sidebar",
+            "combine",
+            "ссылки",
+            "обратные",
+            "исходящие",
+            "сайдбар",
+            "объединить",
+        ],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "ui.hideEmptyLinkSections",
+        tab_id: "ui",
+        title_key: "settings.registry.ui.hideEmptyLinkSections.title",
+        desc_key: "settings.registry.ui.hideEmptyLinkSections.desc",
+        keywords: &["links", "backlinks", "outgoing", "sidebar", "empty", "hide"],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
         id: "editor.fontSizeBase",
         tab_id: "editor",
         title_key: "settings.registry.editor.fontSizeBase.title",
@@ -999,6 +1445,18 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         setting_type: SettingType::String,
     },
     SettingDescriptor {
+        id: "editor.propertiesPosition",
+        tab_id: "editor",
+        title_key: "settings.editor.properties_position",
+        desc_key: "settings.editor.properties_position_desc",
+        keywords: &[
+            "properties", "frontmatter", "sidebar", "panel",
+            "свойства", "сайдбар", "панель", "фронтматтер",
+        ],
+        aliases: &[],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
         id: "editor.titleAlign",
         tab_id: "ui",
         title_key: "settings.registry.editor.titleAlign.title",
@@ -1014,6 +1472,24 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         desc_key: "settings.registry.editor.titleAlignEditor.desc",
         keywords: &["title", "align", "editor", "заметка", "редактор", "колонка"],
         aliases: &["ui.titleAlignEditor"],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "editor.titleFontSize",
+        tab_id: "ui",
+        title_key: "settings.registry.editor.titleFontSize.title",
+        desc_key: "settings.registry.editor.titleFontSize.desc",
+        keywords: &["title", "font", "size", "filename", "заголовок", "имя файла", "размер"],
+        aliases: &["ui.titleFontSize"],
+        setting_type: SettingType::U32,
+    },
+    SettingDescriptor {
+        id: "editor.titleColor",
+        tab_id: "ui",
+        title_key: "settings.registry.editor.titleColor.title",
+        desc_key: "settings.registry.editor.titleColor.desc",
+        keywords: &["title", "color", "filename", "заголовок", "имя файла", "цвет"],
+        aliases: &["ui.titleColor"],
         setting_type: SettingType::String,
     },
     SettingDescriptor {
@@ -1369,6 +1845,24 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         setting_type: SettingType::String,
     },
     SettingDescriptor {
+        id: "templates.dateFormat",
+        tab_id: "templates",
+        title_key: "settings.templates.date_format",
+        desc_key: "settings.templates.date_format_desc",
+        keywords: &["template", "date", "format", "шаблон", "дата", "формат"],
+        aliases: &["templates.date_format"],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "templates.timeFormat",
+        tab_id: "templates",
+        title_key: "settings.templates.time_format",
+        desc_key: "settings.templates.time_format_desc",
+        keywords: &["template", "time", "format", "шаблон", "время", "формат"],
+        aliases: &["templates.time_format"],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
         id: "dailyNotes.format",
         tab_id: "templates",
         title_key: "settings.templates.daily_format",
@@ -1384,6 +1878,24 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         desc_key: "settings.templates.daily_folder_desc",
         keywords: &["daily", "note", "folder", "path", "ежедневная", "заметка", "папка", "путь"],
         aliases: &["dailyNote.folder"],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "dailyNotes.enabled",
+        tab_id: "templates",
+        title_key: "settings.templates.daily_enabled",
+        desc_key: "settings.templates.daily_enabled_desc",
+        keywords: &["daily", "note", "enable", "ribbon", "ежедневная", "заметка", "включить"],
+        aliases: &["dailyNote.enabled"],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "dailyNotes.template",
+        tab_id: "templates",
+        title_key: "settings.templates.daily_template",
+        desc_key: "settings.templates.daily_template_desc",
+        keywords: &["daily", "note", "template", "ежедневная", "заметка", "шаблон"],
+        aliases: &["dailyNote.template"],
         setting_type: SettingType::String,
     },
     SettingDescriptor {
@@ -1441,11 +1953,92 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         setting_type: SettingType::Bool,
     },
     SettingDescriptor {
+        id: "corePlugins.folderHierarchy",
+        tab_id: "core-plugins",
+        title_key: "settings.plugins.core.folder_hierarchy.name",
+        desc_key: "settings.plugins.core.folder_hierarchy.desc",
+        keywords: &[],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "folderHierarchy.linkFormat",
+        tab_id: "folder-hierarchy",
+        title_key: "settings.folder_hierarchy.link_format",
+        desc_key: "settings.folder_hierarchy.link_format_desc",
+        keywords: &[],
+        aliases: &[],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "folderHierarchy.excludeFolders",
+        tab_id: "folder-hierarchy",
+        title_key: "settings.folder_hierarchy.exclude_folders",
+        desc_key: "settings.folder_hierarchy.exclude_folders_desc",
+        keywords: &[],
+        aliases: &[],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "folderHierarchy.autoLinkNewFiles",
+        tab_id: "folder-hierarchy",
+        title_key: "settings.folder_hierarchy.auto_link_new_files",
+        desc_key: "settings.folder_hierarchy.auto_link_new_files_desc",
+        keywords: &["auto", "link", "create", "hierarchy"],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
         id: "editor.exactRevealCursor",
         tab_id: "editor",
         title_key: "settings.editor.exact_reveal_cursor",
         desc_key: "settings.editor.exact_reveal_cursor_desc",
         keywords: &[],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "dictation.model",
+        tab_id: "dictation",
+        title_key: "dictation.settings.model",
+        desc_key: "dictation.settings.modelHint",
+        keywords: &["dictation", "speech", "model", "accuracy", "диктовка", "речь", "модель"],
+        aliases: &[],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "dictation.source",
+        tab_id: "dictation",
+        title_key: "dictation.settings.source.label",
+        desc_key: "dictation.settings.sourceHint",
+        keywords: &["dictation", "microphone", "system audio", "source", "диктовка", "микрофон", "звук"],
+        aliases: &[],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "dictation.microphone",
+        tab_id: "dictation",
+        title_key: "dictation.settings.microphone",
+        desc_key: "dictation.settings.microphoneHint",
+        keywords: &["dictation", "microphone", "device", "диктовка", "микрофон", "устройство"],
+        aliases: &[],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "dictation.showButton",
+        tab_id: "dictation",
+        title_key: "dictation.settings.showButton",
+        desc_key: "dictation.settings.showButtonHint",
+        keywords: &["dictation", "button", "toolbar", "диктовка", "кнопка"],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "dictation.inlinePreview",
+        tab_id: "dictation",
+        title_key: "dictation.settings.inlinePreview",
+        desc_key: "dictation.settings.inlinePreviewHint",
+        keywords: &["dictation", "preview", "underline", "live text", "диктовка", "черновик", "подчёркивание"],
         aliases: &[],
         setting_type: SettingType::Bool,
     },

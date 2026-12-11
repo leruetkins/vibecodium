@@ -312,6 +312,11 @@ impl AppState {
             any_renamed = true;
         }
 
+        // Also update bookmarks
+        if self.sync_renamed_bookmarks(old_path, new_path) {
+            any_renamed = true;
+        }
+
         self.save_session_state();
         self.invalidate_markdown_cache_and_tree();
         self.publish_snapshot();

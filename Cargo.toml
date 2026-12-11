@@ -1,6 +1,6 @@
-﻿[package]
+[package]
 name = "vibecodium"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [dependencies]
@@ -36,6 +36,14 @@ typst-pdf = "0.15.1"
 typst-layout = "0.15.1"
 typst-assets = "0.15.1"
 raw-window-handle = "0.6"
+# Dictation: audio capture, dynamic loading of sherpa-onnx, and model archive
+# unpacking. ONNX Runtime itself is loaded at runtime from the downloaded
+# engine folder, so `load-dynamic` keeps the build free of system ORT.
+cpal = "0.18"
+libloading = "0.8"
+tar = "0.4"
+bzip2 = "0.6"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
 
 # libc 0.2.190 crashes on Linux. The lockfile alone keeps builds on 0.2.189,
 # but an exact requirement stops `cargo update` from bumping it again. The
@@ -47,13 +55,19 @@ libc = "=0.2.189"
 # connection GPUI already owns (allow-unsafe-code unlocks the raw FFI wrapper).
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
+# System-audio capture uses the PulseAudio monitor source on Linux.
+cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+    "Wdk_System_SystemServices",
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Controls",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -128,6 +142,30 @@ tempfile = "3"
 # carries an I-beam cursor, so waving the mouse across the text re-rendered the
 # full scene at the refresh rate (~20% GPU on a 4K window). Elements with an
 # actual `hover`/`group_hover` style (or drag-over styles) still notify.
+# 10. Text rasterization (experimental): `VIBECODIUM_TEXT_RASTERIZER=swash`
+# loads the font bytes through DirectWrite's font-file stream and rasterizes
+# monochrome glyphs with swash (hinting + analytic AA) instead of DirectWrite's
+# hinted bitmap path. It covers UI and system fonts, not only bundled Inter.
+# The swash path is unhinted by default; `VIBECODIUM_TEXT_HINTING=hinted`
+# enables hinting. `SNAP_X=1` and `PPEM_INT=1` adjust subpixel placement and
+# the rasterization ppem.
+# 11. Custom drag cursor: `Window::set_custom_drag_cursor_style` pins one cursor
+# style for a hand-rolled drag until the next mouse-up, and hover cursors are no
+# longer recomputed while a mouse button is held. A splitter that the app moves
+# to the pointer position on every move event used to lose its resize cursor to
+# the elements painted behind it: the hit test comes from the last completed
+# frame, so the pointer was always one step ahead of the edge (flicker between
+# resize, I-beam and pointer).
+# 12. Looping animation frame cap: a `.repeat()` animation used to call
+# `request_animation_frame()` on every vsync tick, and each frame rebuilds and
+# re-presents the whole scene on the GPU. One 12px spinner therefore idled at the
+# same ~20-25% GPU as a scrolling window, and a persistent "offline"/"unsynced"
+# status kept that cost alive indefinitely. Frames that exist only to advance a
+# looping animation are now skipped until the interval derived from
+# `VIBECODIUM_ANIMATION_FPS` elapses (30 fps by default, 0 disables the cap);
+# one-shot transitions, input, refreshes and resizes still draw at full rate.
+# The status bar also no longer spins a static warning icon for
+# offline/failed/unsynced states.
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
 

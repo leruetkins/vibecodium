@@ -156,6 +156,15 @@ impl DispatchTree {
         self.nodes.clear();
         self.focusable_node_ids.clear();
         self.view_node_ids.clear();
+        if self.nodes.capacity() > 2048 {
+            self.nodes.shrink_to(512);
+        }
+        if self.focusable_node_ids.capacity() > 1024 {
+            self.focusable_node_ids.shrink_to(256);
+        }
+        if self.view_node_ids.capacity() > 512 {
+            self.view_node_ids.shrink_to(128);
+        }
     }
 
     pub fn len(&self) -> usize {

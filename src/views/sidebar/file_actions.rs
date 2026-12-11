@@ -32,8 +32,8 @@ pub fn duplicate_file(file: &Path) -> Result<PathBuf, String> {
     Ok(candidate)
 }
 
-/// Renames a file to a new name.
-pub fn rename_file(src: &Path, new_name: &str) -> Result<PathBuf, String> {
+/// Validates a file rename and returns the target path without modifying disk.
+pub fn validate_file_rename(src: &Path, new_name: &str) -> Result<PathBuf, String> {
     let trimmed = new_name.trim();
     if trimmed.is_empty() {
         return Err("Имя файла не может быть пустым".to_string());
@@ -63,6 +63,12 @@ pub fn rename_file(src: &Path, new_name: &str) -> Result<PathBuf, String> {
     if target.exists() && target != src {
         return Err(format!("Файл '{}' уже существует", final_name));
     }
+    Ok(target)
+}
+
+/// Renames a file to a new name.
+pub fn rename_file(src: &Path, new_name: &str) -> Result<PathBuf, String> {
+    let target = validate_file_rename(src, new_name)?;
     // Renaming to the same name is a no-op, not a filesystem call: the inline
     // rename edits the stem only, so committing it unchanged lands here.
     if target.as_path() == src {
@@ -73,8 +79,8 @@ pub fn rename_file(src: &Path, new_name: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Moves a file to another folder.
-pub fn move_file(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
+/// Validates moving a file to another folder and returns the target path without modifying disk.
+pub fn validate_move_file(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
     if !src.exists() {
         return Err("Исходный файл не существует".to_string());
     }
@@ -93,7 +99,12 @@ pub fn move_file(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
             target.file_name().unwrap_or_default().to_string_lossy()
         ));
     }
+    Ok(target)
+}
 
+/// Moves a file to another folder.
+pub fn move_file(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
+    let target = validate_move_file(src, dest_folder)?;
     fs::rename(src, &target).map_err(|e| format!("Ошибка перемещения файла: {}", e))?;
     Ok(target)
 }

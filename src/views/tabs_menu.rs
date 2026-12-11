@@ -157,6 +157,7 @@ impl AppView {
             .child(
                 div()
                     .id("win-ctrl-min")
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -164,7 +165,19 @@ impl AppView {
                     .h_full()
                     .cursor_pointer()
                     .window_control_area(gpui::WindowControlArea::Min)
-                    .hover(|h| h.bg(theme.bg_hover))
+                    // Hover highlight as an overlay that stops above the
+                    // header's bottom border row, so the button never
+                    // interrupts the tab strip's bottom line.
+                    .child(
+                        div()
+                            .id("win-ctrl-min-hover")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(1.0))
+                            .hover(|h| h.bg(theme.bg_hover)),
+                    )
                     .child(icons::icon(icons::ICON_MINIMIZE, 12.0, theme.text_secondary))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
@@ -176,6 +189,7 @@ impl AppView {
             .child(
                 div()
                     .id("win-ctrl-max")
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -183,7 +197,16 @@ impl AppView {
                     .h_full()
                     .cursor_pointer()
                     .window_control_area(gpui::WindowControlArea::Max)
-                    .hover(|h| h.bg(theme.bg_hover))
+                    .child(
+                        div()
+                            .id("win-ctrl-max-hover")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(1.0))
+                            .hover(|h| h.bg(theme.bg_hover)),
+                    )
                     .child(icons::icon(
                         if is_maximized { icons::ICON_RESTORE } else { icons::ICON_MAXIMIZE },
                         12.0,
@@ -200,6 +223,7 @@ impl AppView {
                 let is_hovering_close = self.is_hovering_close;
                 div()
                     .id("win-ctrl-close")
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -207,7 +231,16 @@ impl AppView {
                     .h_full()
                     .cursor_pointer()
                     .window_control_area(gpui::WindowControlArea::Close)
-                    .hover(|h| h.bg(rgb(0xe81123)))
+                    .child(
+                        div()
+                            .id("win-ctrl-close-hover")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(1.0))
+                            .hover(|h| h.bg(rgb(0xe81123))),
+                    )
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if this.is_hovering_close != *hovered {
                             this.is_hovering_close = *hovered;

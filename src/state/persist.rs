@@ -52,6 +52,7 @@ impl AppState {
                     // Search index follows the save (stage B5): reindex just
                     // this file; the worker skips paths not indexed yet.
                     self.search_worker.update_paths(vec![doc.path.clone()]);
+                    self.wiki_index.update_paths(vec![doc.path.clone()]);
                     self.status_text = format!("Saved: {}", doc.title);
                 }
                 crate::save_manager::CheckedWrite::Conflict { copy, disk_text } => {
@@ -130,7 +131,15 @@ impl AppState {
                 }
                 crate::workspace::WorkspaceNode::Leaf { id } => {
                     let (active_tab_index, tabs) = if let Some(leaf) = leaves.get(id) {
-                        let persisted_tabs = leaf.tabs.iter().map(|t| {
+                        let mut adjusted_active = 0usize;
+                        let mut persisted_tabs = Vec::with_capacity(leaf.tabs.len());
+                        for (idx, t) in leaf.tabs.iter().enumerate() {
+                            if matches!(t.content, crate::workspace::TabContent::FolderHierarchy) {
+                                continue;
+                            }
+                            if idx <= leaf.active_tab_index {
+                                adjusted_active = persisted_tabs.len();
+                            }
                             let (kind, path) = match &t.content {
                                 crate::workspace::TabContent::Document { id } => {
                                     let p = documents.get(id).map(|d| d.path.to_string_lossy().to_string());
@@ -138,6 +147,8 @@ impl AppState {
                                 }
                                 crate::workspace::TabContent::Empty => ("empty".to_string(), None),
                                 crate::workspace::TabContent::Plugin { view_id } => ("plugin".to_string(), Some(view_id.clone())),
+                                crate::workspace::TabContent::Graph => ("graph".to_string(), None),
+                                crate::workspace::TabContent::FolderHierarchy => unreachable!(),
                             };
                             let view = views.get(&t.id).map(|v| crate::workspace::PersistedView {
                                 anchor_line: v.viewport.offset,
@@ -147,16 +158,21 @@ impl AppState {
                                 scroll_top: v.scroll_top,
                                 cursor_offset: v.cursor_offset,
                             });
-                            crate::workspace::PersistedTab {
+                            persisted_tabs.push(crate::workspace::PersistedTab {
                                 id: t.id,
                                 kind,
                                 path,
                                 pinned: t.pinned,
                                 external: None,
                                 view,
-                            }
-                        }).collect();
-                        (leaf.active_tab_index, persisted_tabs)
+                            });
+                        }
+                        if persisted_tabs.is_empty() {
+                            adjusted_active = 0;
+                        } else if adjusted_active >= persisted_tabs.len() {
+                            adjusted_active = persisted_tabs.len() - 1;
+                        }
+                        (adjusted_active, persisted_tabs)
                     } else {
                         (0, Vec::new())
                     };
@@ -197,8 +213,14 @@ impl AppState {
                 }
                 crate::workspace::PersistedNode::Leaf { id, active_tab_index, tabs } => {
                     let mut leaf_state = LeafState::new(id);
-                    leaf_state.active_tab_index = active_tab_index;
-                    for p_tab in tabs {
+                    let mut adjusted_active = 0usize;
+                    for (idx, p_tab) in tabs.into_iter().enumerate() {
+                        if p_tab.kind == "folder_hierarchy" {
+                            continue;
+                        }
+                        if idx <= active_tab_index {
+                            adjusted_active = leaf_state.tabs.len();
+                        }
                         let content = match p_tab.kind.as_str() {
                             "document" => {
                                 if let Some(path_str) = p_tab.path {
@@ -240,6 +262,7 @@ impl AppState {
                             "plugin" => {
                                 crate::workspace::TabContent::Plugin { view_id: p_tab.path.unwrap_or_default() }
                             }
+                            "graph" => crate::workspace::TabContent::Graph,
                             _ => crate::workspace::TabContent::Empty,
                         };
 
@@ -252,9 +275,10 @@ impl AppState {
 
                     if leaf_state.tabs.is_empty() {
                         leaf_state.tabs.push(crate::workspace::Tab::new_empty());
-                    }
-                    if leaf_state.active_tab_index >= leaf_state.tabs.len() {
-                        leaf_state.active_tab_index = leaf_state.tabs.len() - 1;
+                        leaf_state.active_tab_index = 0;
+                    } else {
+                        leaf_state.active_tab_index =
+                            adjusted_active.min(leaf_state.tabs.len() - 1);
                     }
 
                     leaves.insert(id, leaf_state);
@@ -352,8 +376,8 @@ impl AppState {
             .expect("spawning the session-save thread cannot fail on a sane system");
     }
 
-    pub fn rename_note(&mut self, old_path: &Path, new_title: &str) -> Result<PathBuf, String> {
-        let trimmed = new_title.trim();
+    pub fn validate_note_rename(&self, old_path: &Path, new_title: &str) -> Result<(String, PathBuf), String> {
+        let trimmed = new_title.trim().to_string();
         if trimmed.is_empty() {
             return Err("Note title cannot be empty".to_string());
         }
@@ -382,12 +406,17 @@ impl AppState {
         let new_filename = format!("{}.{}", trimmed, ext);
         let new_path = parent.join(&new_filename);
 
-        if new_path == old_path {
-            return Ok(old_path.to_path_buf());
+        if new_path != old_path && new_path.exists() {
+            return Err(format!("File '{}' already exists", new_filename));
         }
 
-        if new_path.exists() {
-            return Err(format!("File '{}' already exists", new_filename));
+        Ok((trimmed, new_path))
+    }
+
+    pub fn rename_note(&mut self, old_path: &Path, new_title: &str) -> Result<PathBuf, String> {
+        let (trimmed, new_path) = self.validate_note_rename(old_path, new_title)?;
+        if new_path == old_path {
+            return Ok(old_path.to_path_buf());
         }
 
         // If currently open and dirty, save it before rename
@@ -454,6 +483,9 @@ impl AppState {
             self.session.note_states.insert(new_path.clone(), st);
         }
 
+        // Update bookmarks if the renamed note/folder is bookmarked
+        self.sync_renamed_bookmarks(old_path, &new_path);
+
         self.reload_file_tree();
         self.reload_files();
         self.reveal_path_in_tree(&new_path);
@@ -461,5 +493,30 @@ impl AppState {
         self.status_text = format!("Renamed to: {}", trimmed);
 
         Ok(new_path)
+    }
+
+    /// Writes `self.bookmarks` to `.vault/bookmarks.json` when a workspace is open.
+    pub fn save_bookmarks_to_vault(&self) {
+        if let Some(ref ws) = self.workspace_path {
+            let vault_dir = ws.join(".vault");
+            let _ = std::fs::create_dir_all(&vault_dir);
+            let path = vault_dir.join("bookmarks.json");
+            if let Ok(json) = serde_json::to_string_pretty(&self.bookmarks) {
+                let _ = std::fs::write(path, json);
+            }
+        }
+    }
+
+    /// Propagates a file or folder rename to `self.bookmarks` and persists
+    /// `.vault/bookmarks.json` + `self.session.bookmarks` when anything changed.
+    pub fn sync_renamed_bookmarks(&mut self, old_path: &Path, new_path: &Path) -> bool {
+        let ws = self.workspace_path.as_deref();
+        if self.bookmarks.rename_path_or_prefix(old_path, new_path, ws) {
+            self.session.bookmarks = self.bookmarks.clone();
+            self.save_bookmarks_to_vault();
+            true
+        } else {
+            false
+        }
     }
 }

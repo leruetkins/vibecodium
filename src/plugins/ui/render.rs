@@ -165,6 +165,8 @@ pub struct PluginScrollContext<'a> {
     pub scrollbar_drag_active: bool,
     pub middle_scroll_active: bool,
     pub smart_bounds: Option<std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>>,
+    /// Host UI language for chrome strings the plugin payload does not carry.
+    pub language: Option<&'a str>,
 }
 
 /// Renders a declarative UI node into GPUI elements using application theme tokens.
@@ -438,7 +440,10 @@ fn render_ui_node_inner<V: UiSink>(
                                     .border_color(theme.border)
                                     .text_xs()
                                     .text_color(theme.text_muted)
-                                    .child("⇅ СКМ-скролл"),
+                                    .child(crate::i18n::t(
+                                        "app.middle_scroll_hint_short",
+                                        ctx.language.unwrap_or("en"),
+                                    )),
                             );
                         }
 
@@ -454,6 +459,7 @@ fn render_ui_node_inner<V: UiSink>(
                                     let pointer_y: f32 = event.position.y.into();
                                     let target_y = geometry.offset_for_track_click(pointer_y);
                                     this.set_plugin_modal_scroll_y(target_y, cx);
+                                    this.start_plugin_modal_scrollbar_drag(pointer_y, target_y, cx);
                                 }),
                                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
@@ -672,7 +678,7 @@ fn render_ui_node_inner<V: UiSink>(
                     TextStyle::Code => div()
                         .flex_shrink_0()
                         .text_xs()
-                        .bg(theme.code_bg)
+                        .bg(theme.inline_code_bg())
                         .text_color(theme.success)
                         .px(px(4.0))
                         .py(px(2.0))
@@ -892,7 +898,7 @@ fn render_ui_node_inner<V: UiSink>(
             let pixel_scale = window.scale_factor();
             let run = gpui::TextRun {
                 len: current_val.len(),
-                font: gpui::font("Segoe UI"),
+                font: gpui::font(crate::fonts::ui_font_family()),
                 color: Default::default(),
                 underline: Default::default(),
                 strikethrough: None,
@@ -1098,7 +1104,7 @@ fn render_ui_node_inner<V: UiSink>(
                         .child(
                             if current_val.is_empty() {
                                 div()
-                                    .font_family("Segoe UI")
+                                    .font_family(crate::fonts::ui_font_family())
                                     .text_size(px(14.0))
                                     .line_height(px(20.0))
                                     .text_color(theme.text_muted)
@@ -1108,7 +1114,7 @@ fn render_ui_node_inner<V: UiSink>(
                                     .child(placeholder.as_deref().unwrap_or("").to_string())
                             } else {
                                 div()
-                                    .font_family("Segoe UI")
+                                    .font_family(crate::fonts::ui_font_family())
                                     .text_size(px(14.0))
                                     .line_height(px(20.0))
                                     .text_color(theme.text_primary)

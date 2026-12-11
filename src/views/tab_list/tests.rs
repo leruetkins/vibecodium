@@ -304,3 +304,53 @@ use crate::icons;
         // Empty text
         assert_eq!(search_word_range_at("", 0), (0, 0));
     }
+
+    #[test]
+    fn match_rank_places_exact_file_above_folders_and_subtitle_matches() {
+        let folder = TabEntry {
+            id: 0,
+            title: SharedString::from("Люди"),
+            subtitle: Some(SharedString::from("Папка")),
+            icon: icons::ICON_FOLDER,
+            font_family: None,
+            dot_color: None,
+            trailing_icon: None,
+        };
+        let sub_file = TabEntry {
+            id: 1,
+            title: SharedString::from("Директор"),
+            subtitle: Some(SharedString::from("Люди")),
+            icon: icons::ICON_FILE_TEXT,
+            font_family: None,
+            dot_color: None,
+            trailing_icon: None,
+        };
+        let prefix_file = TabEntry {
+            id: 2,
+            title: SharedString::from("Люди проекта"),
+            subtitle: None,
+            icon: icons::ICON_FILE_TEXT,
+            font_family: None,
+            dot_color: None,
+            trailing_icon: None,
+        };
+        let exact_file = TabEntry {
+            id: 3,
+            title: SharedString::from("Люди"),
+            subtitle: None,
+            icon: icons::ICON_FILE_TEXT,
+            font_family: None,
+            dot_color: None,
+            trailing_icon: None,
+        };
+
+        let items = [&folder, &sub_file, &prefix_file, &exact_file];
+        let mut ranked: Vec<_> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, e)| super::popup::match_rank(e, "люди", ix).map(|r| (r, e.id)))
+            .collect();
+        ranked.sort_unstable_by_key(|(r, _)| *r);
+        let order: Vec<usize> = ranked.into_iter().map(|(_, id)| id).collect();
+        assert_eq!(order, vec![3, 0, 2, 1]);
+    }

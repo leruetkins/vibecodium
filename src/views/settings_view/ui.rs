@@ -20,6 +20,13 @@ pub const SYNC_INTERVALS: [u64; 14] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FolderPickerTarget {
+    Templates,
+    DailyNotes,
+    DailyTemplate,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SyncIntervalUnit {
     Seconds,
     Minutes,
@@ -84,6 +91,7 @@ impl SettingsView {
     pub fn new(
         model: Entity<SettingsModel>,
         weak_app: WeakEntity<AppView>,
+        dictation: crate::dictation::Dictation,
         tab: SettingsTab,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -103,9 +111,15 @@ impl SettingsView {
                         this.daily_format_input
                             .set_text(this.config.daily_notes.format.clone());
                     }
-                    if !this.daily_folder_editing {
-                        this.daily_folder_input
-                            .set_text(this.config.daily_notes.folder.clone());
+                    if !this.template_date_format.editing {
+                        this.template_date_format
+                            .input
+                            .set_text(this.config.templates.date_format.clone());
+                    }
+                    if !this.template_time_format.editing {
+                        this.template_time_format
+                            .input
+                            .set_text(this.config.templates.time_format.clone());
                     }
                     cx.notify();
                 }
@@ -131,10 +145,23 @@ impl SettingsView {
         let mut daily_format_input =
             crate::views::text_input::TextInput::new(daily_format_focus_handle.clone());
         daily_format_input.set_text(config.daily_notes.format.clone());
-        let daily_folder_focus_handle = cx.focus_handle();
-        let mut daily_folder_input =
-            crate::views::text_input::TextInput::new(daily_folder_focus_handle.clone());
-        daily_folder_input.set_text(config.daily_notes.folder.clone());
+        let template_date_format = super::InlineTextSetting::new(
+            config.templates.date_format.clone(),
+            cx.focus_handle(),
+        );
+        let template_time_format = super::InlineTextSetting::new(
+            config.templates.time_format.clone(),
+            cx.focus_handle(),
+        );
+        let fh_vault_root = weak_app
+            .upgrade()
+            .and_then(|a| a.read(cx).state.vault.as_ref().map(|v| v.root.clone()));
+        let fh_data =
+            crate::plugins::folder_hierarchy::load_plugin_data(fh_vault_root.as_deref());
+        let folder_hierarchy_exclude_input = super::InlineTextSetting::new(
+            fh_data.settings.exclude_folders.join(", "),
+            cx.focus_handle(),
+        );
         let sync_custom_focus_handle = cx.focus_handle();
         let mut sync_custom_input =
             crate::views::text_input::TextInput::new(sync_custom_focus_handle.clone());
@@ -143,6 +170,7 @@ impl SettingsView {
         let view = Self {
             model,
             weak_app,
+            dictation,
             settings_tab: tab,
             config,
             theme,
@@ -161,6 +189,8 @@ impl SettingsView {
             hex_blink: BlinkManager::new(),
             locale_popup: None,
             locale_popup_subscription: None,
+            dictation_popup: None,
+            dictation_popup_subscription: None,
             sync_interval_popup: None,
             sync_interval_popup_subscription: None,
             sync_custom_open: false,
@@ -172,8 +202,14 @@ impl SettingsView {
             show_ignored: false,
             font_popup: None,
             font_popup_subscription: None,
+            ui_font_popup: None,
+            ui_font_popup_subscription: None,
             theme_popup: None,
             theme_popup_subscription: None,
+            daily_format_popup: None,
+            daily_format_popup_subscription: None,
+            folder_popup: None,
+            folder_popup_subscription: None,
             active_plugin_input: None,
             plugin_input_blink: BlinkManager::new(),
             plugin_input_focus_handle: cx.focus_handle(),
@@ -190,6 +226,7 @@ impl SettingsView {
             toolbar_add_button_open: false,
             toolbar_add_dropdown_open: false,
             toolbar_target_dropdown_id: None,
+            toolbar_editing_path: None,
             toolbar_command_filter: String::new(),
             toolbar_filter_focus_handle: cx.focus_handle(),
             toolbar_command_dropdown_open: false,
@@ -219,17 +256,26 @@ impl SettingsView {
             daily_format_focus_handle,
             daily_format_edit_origin: String::new(),
             daily_format_editing: false,
-            daily_folder_input,
-            daily_folder_focus_handle,
-            daily_folder_edit_origin: String::new(),
-            daily_folder_editing: false,
+            template_date_format,
+            template_time_format,
+            folder_hierarchy_exclude_input,
+            folder_hierarchy_status_msg: None,
+            applied_window_shadow: None,
         };
+        view.dictation.watch(view.settings_tab == SettingsTab::Dictation);
         // Sync status lives in a background service; keep the tab fresh while
-        // the Settings window is open.
+        // the Settings window is open. The same tick starts and stops the
+        // microphone-device watcher for the dictation tab.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this
+                    .update(cx, |view, cx| {
+                        view.dictation.watch(view.settings_tab == SettingsTab::Dictation);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -289,12 +335,14 @@ impl SettingsView {
 
     /// Persists the modified AppConfig to disk via SettingsModel.
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        crate::fonts::set_ui_font_family(&self.config.ui.font.font_family);
         self.theme = crate::theme::Theme::from_ui(&self.config.ui, None);
         let config = self.config.clone();
         let old_ui = self.model.read(cx).config.ui.clone();
         let theme_changed = old_ui.theme != config.ui.theme
             || old_ui.light_theme != config.ui.light_theme
-            || old_ui.dark_theme != config.ui.dark_theme;
+            || old_ui.dark_theme != config.ui.dark_theme
+            || old_ui.primary_color != config.ui.primary_color;
         let old_wrap = self.model.read(cx).config.editor.word_wrap;
         let wrap_changed = old_wrap != config.editor.word_wrap;
 
@@ -326,6 +374,7 @@ impl SettingsView {
             match setting.tab_id {
                 "ui" => self.settings_tab = SettingsTab::Ui,
                 "editor" => self.settings_tab = SettingsTab::Editor,
+                "dictation" => self.settings_tab = SettingsTab::Dictation,
                 "reader" => self.settings_tab = SettingsTab::Reader,
                 "search" => self.settings_tab = SettingsTab::Search,
                 "templates" => self.settings_tab = SettingsTab::Templates,
@@ -404,8 +453,20 @@ impl SettingsView {
     }
 
     pub fn handle_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.daily_format_popup.is_some() {
+            self.close_daily_format_popup(cx);
+            return true;
+        }
+        if self.folder_popup.is_some() {
+            self.close_folder_popup(cx);
+            return true;
+        }
         if self.locale_popup.is_some() {
             self.close_locale_popup(cx);
+            return true;
+        }
+        if self.ui_font_popup.is_some() {
+            self.close_ui_font_popup(cx);
             return true;
         }
         if self.font_popup.is_some() {
@@ -668,9 +729,12 @@ impl SettingsView {
     }
 
     pub fn apply_custom_hex_if_valid(&mut self, cx: &mut Context<Self>) {
-        let Some(picker_id) = self.active_color_picker else {
-            return;
-        };
+        if let Some(picker_id) = self.active_color_picker {
+            self.apply_custom_hex_for_picker(picker_id, cx);
+        }
+    }
+
+    fn apply_custom_hex_for_picker(&mut self, picker_id: &'static str, cx: &mut Context<Self>) {
         if crate::markdown::parse_hex_color(&self.custom_hex_input).is_some() {
             let hex_val = if self.custom_hex_input.starts_with('#') {
                 self.custom_hex_input.clone()
@@ -684,6 +748,8 @@ impl SettingsView {
                 "h4-color" => self.config.editor.headings.h4.color_name = hex_val,
                 "h5-color" => self.config.editor.headings.h5.color_name = hex_val,
                 "h6-color" => self.config.editor.headings.h6.color_name = hex_val,
+                "title-color" => self.config.editor.title_color = hex_val,
+                "ui-primary-color" => self.config.ui.primary_color = hex_val,
                 _ => {}
             }
             self.save_settings(cx);
@@ -1045,6 +1111,66 @@ impl SettingsView {
         self.font_popup.is_some()
     }
 
+    pub fn open_ui_font_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.config.ui.font.font_family.clone();
+        let tabs: Vec<TabEntry> = crate::fonts::UI_FONT_CHOICES
+            .iter()
+            .enumerate()
+            .map(|(id, name)| TabEntry {
+                id,
+                title: SharedString::from(*name),
+                subtitle: None,
+                icon: icons::ICON_TYPE,
+                font_family: Some(SharedString::from(*name)),
+                dot_color: None,
+                trailing_icon: None,
+            })
+            .collect();
+        let active_ix = crate::fonts::UI_FONT_CHOICES
+            .iter()
+            .position(|name| *name == current)
+            .unwrap_or(0);
+        let theme = self.theme.clone();
+
+        let popup = cx.new(|cx| TabListPopup::new(tabs, Some(active_ix), theme, None, None, None, cx));
+        let subscription = cx.subscribe_in(
+            &popup,
+            window,
+            |this, _popup, event: &TabListEvent, _window, cx| {
+                match event {
+                    TabListEvent::Activate(id) => {
+                        if let Some(name) = crate::fonts::UI_FONT_CHOICES.get(*id) {
+                            this.config.ui.font.font_family = name.to_string();
+                            this.save_settings(cx);
+                        }
+                        this.close_ui_font_popup(cx);
+                    }
+                    TabListEvent::FoldTabs
+                    | TabListEvent::BookmarkTabs
+                    | TabListEvent::CloseAllTabs => {}
+                    TabListEvent::Dismiss => this.close_ui_font_popup(cx),
+                }
+            },
+        );
+
+        window.focus(&popup.read(cx).focus_handle());
+        self.ui_font_popup = Some(popup);
+        self.ui_font_popup_subscription = Some(subscription);
+        cx.notify();
+    }
+
+    pub fn close_ui_font_popup(&mut self, cx: &mut Context<Self>) {
+        if self.ui_font_popup.take().is_none() {
+            return;
+        }
+        self.ui_font_popup_subscription = None;
+        cx.notify();
+    }
+
+    pub fn ui_font_popup_is_open(&self) -> bool {
+        self.ui_font_popup.is_some()
+    }
+
     pub fn open_theme_popup(&mut self, slot: ThemeSlot, window: &mut Window, cx: &mut Context<Self>) {
         let is_dark = slot == ThemeSlot::Dark;
         let selected = if is_dark {
@@ -1053,28 +1179,44 @@ impl SettingsView {
             self.config.ui.light_theme.clone()
         };
         let presets = crate::theme::presets(is_dark);
-        let tabs: Vec<TabEntry> = presets
+        let installed = crate::themes::ThemeManager::new(&crate::state::app_data_dir()).installed();
+        let mut option_ids: Vec<(String, String, Option<SharedString>)> = presets
+            .iter()
+            .map(|p| (p.id.to_string(), p.name.to_string(), None))
+            .collect();
+        for theme_item in installed {
+            if !option_ids.iter().any(|(id, _, _)| id == &theme_item.name) {
+                let author = theme_item.author().trim().to_string();
+                let sub = if author.is_empty() {
+                    None
+                } else {
+                    Some(SharedString::from(author))
+                };
+                option_ids.push((theme_item.name.clone(), theme_item.name, sub));
+            }
+        }
+        let tabs: Vec<TabEntry> = option_ids
             .iter()
             .enumerate()
-            .map(|(id, preset)| TabEntry {
+            .map(|(id, (_, title, subtitle))| TabEntry {
                 id,
-                title: SharedString::from(preset.name),
-                subtitle: None,
+                title: SharedString::from(title.clone()),
+                subtitle: subtitle.clone(),
                 icon: icons::ICON_PIPETTE,
                 font_family: None,
                 dot_color: None,
                 trailing_icon: None,
             })
             .collect();
-        let active_ix = presets.iter().position(|p| p.id == selected).unwrap_or(0);
+        let active_ix = option_ids.iter().position(|(id, _, _)| id == &selected).or(Some(0));
         let theme = self.theme.clone();
         let placeholder = self.t("settings.ui.theme_search");
-        let max_rows = presets.len().clamp(1, 10) as f32;
+        let max_rows = option_ids.len().clamp(1, 10) as f32;
 
         let popup = cx.new(|cx| {
             TabListPopup::new(
                 tabs,
-                Some(active_ix),
+                active_ix,
                 theme,
                 None,
                 Some(px(ROW_HEIGHT * max_rows)),
@@ -1083,17 +1225,18 @@ impl SettingsView {
             )
             .with_search(placeholder)
         });
+        let option_ids_for_sub: Vec<String> = option_ids.into_iter().map(|(id, _, _)| id).collect();
         let subscription = cx.subscribe_in(
             &popup,
             window,
             move |this, _popup, event: &TabListEvent, _window, cx| {
                 match event {
                     TabListEvent::Activate(id) => {
-                        if let Some(preset) = crate::theme::presets(is_dark).get(*id) {
+                        if let Some(chosen_id) = option_ids_for_sub.get(*id) {
                             if is_dark {
-                                this.config.ui.dark_theme = preset.id.to_string();
+                                this.config.ui.dark_theme = chosen_id.clone();
                             } else {
-                                this.config.ui.light_theme = preset.id.to_string();
+                                this.config.ui.light_theme = chosen_id.clone();
                             }
                             this.save_settings(cx);
                         }
@@ -1125,6 +1268,271 @@ impl SettingsView {
         self.theme_popup
             .as_ref()
             .is_some_and(|(open_slot, _)| *open_slot == slot)
+    }
+
+    /// Opens the list of ready-made daily-note date formats.
+    pub fn open_daily_format_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_folder_popup(cx);
+        let now = time::OffsetDateTime::now_local()
+            .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        let current = self.config.daily_notes.format.clone();
+        let tabs: Vec<TabEntry> = DAILY_FORMAT_PRESETS
+            .iter()
+            .enumerate()
+            .map(|(id, format)| TabEntry {
+                id,
+                title: SharedString::from(crate::settings::expand_daily_note_format(format, now)),
+                subtitle: Some(SharedString::from(*format)),
+                icon: icons::ICON_CALENDAR,
+                font_family: None,
+                dot_color: None,
+                trailing_icon: None,
+            })
+            .collect();
+        let active_ix = DAILY_FORMAT_PRESETS
+            .iter()
+            .position(|format| *format == current);
+        let theme = self.theme.clone();
+        let max_rows = DAILY_FORMAT_PRESETS.len().clamp(1, 10) as f32;
+
+        let popup = cx.new(|cx| {
+            TabListPopup::new(
+                tabs,
+                active_ix,
+                theme,
+                None,
+                Some(px(ROW_HEIGHT * max_rows)),
+                Some(50.0),
+                cx,
+            )
+        });
+        let subscription = cx.subscribe_in(
+            &popup,
+            window,
+            |this, _popup, event: &TabListEvent, _window, cx| {
+                match event {
+                    TabListEvent::Activate(id) => {
+                        if let Some(format) = DAILY_FORMAT_PRESETS.get(*id) {
+                            this.config.daily_notes.format = (*format).to_string();
+                            this.daily_format_editing = false;
+                            this.daily_format_input
+                                .set_text(this.config.daily_notes.format.clone());
+                            this.save_settings(cx);
+                        }
+                        this.close_daily_format_popup(cx);
+                    }
+                    TabListEvent::FoldTabs
+                    | TabListEvent::BookmarkTabs
+                    | TabListEvent::CloseAllTabs => {}
+                    TabListEvent::Dismiss => this.close_daily_format_popup(cx),
+                }
+            },
+        );
+
+        window.focus(&popup.read(cx).focus_handle());
+        self.daily_format_popup = Some(popup);
+        self.daily_format_popup_subscription = Some(subscription);
+        cx.notify();
+    }
+
+    pub fn close_daily_format_popup(&mut self, cx: &mut Context<Self>) {
+        if self.daily_format_popup.take().is_none() {
+            return;
+        }
+        self.daily_format_popup_subscription = None;
+        cx.notify();
+    }
+
+    pub fn daily_format_popup_is_open(&self) -> bool {
+        self.daily_format_popup.is_some()
+    }
+
+    /// Opens the vault folder dropdown list for the requested setting.
+    pub fn open_folder_popup(
+        &mut self,
+        target: FolderPickerTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_daily_format_popup(cx);
+        let Some(app) = self.weak_app.upgrade() else {
+            return;
+        };
+        let root = {
+            let app = app.read(cx);
+            app.state.workspace_path.clone()
+        };
+        let Some(root) = root else { return };
+
+        fn collect_folders(
+            nodes: &[crate::state::FileNode],
+            root: &Path,
+            out: &mut Vec<String>,
+        ) {
+            for node in nodes {
+                if let crate::state::FileNode::Folder { path, children, .. } = node {
+                    if let Ok(relative) = path.strip_prefix(root) {
+                        let relative = relative.to_string_lossy().replace('\\', "/");
+                        if !relative.is_empty() {
+                            out.push(relative);
+                        }
+                    }
+                    collect_folders(children, root, out);
+                }
+            }
+        }
+
+        let mut entries = Vec::new();
+        let current = match target {
+            FolderPickerTarget::Templates => {
+                let app = app.read(cx);
+                collect_folders(&app.state.file_tree, &root, &mut entries);
+                self.config.templates.folder.clone()
+            }
+            FolderPickerTarget::DailyNotes => {
+                let app = app.read(cx);
+                collect_folders(&app.state.file_tree, &root, &mut entries);
+                self.config.daily_notes.folder.clone()
+            }
+            FolderPickerTarget::DailyTemplate => {
+                let templates_dir =
+                    crate::settings::vault_relative_path(&root, &self.config.templates.folder);
+                for (_, _, abs_path) in
+                    crate::views::template_picker::collect_templates_in_dir(&templates_dir)
+                {
+                    if let Ok(relative) = abs_path.strip_prefix(&root) {
+                        let relative = relative.to_string_lossy().replace('\\', "/");
+                        if !relative.is_empty() {
+                            entries.push(relative);
+                        }
+                    }
+                }
+                self.config.daily_notes.template.clone()
+            }
+        };
+        entries.sort_by_key(|entry| entry.to_lowercase());
+        entries.dedup();
+
+        let (empty_label, item_icon, search_placeholder, custom_entry_label) = match target {
+            FolderPickerTarget::DailyTemplate => (
+                self.t("settings.templates.daily_template_none"),
+                icons::ICON_FILE_TEXT,
+                self.t("settings.templates.daily_template_search"),
+                self.t("settings.templates.daily_template_use"),
+            ),
+            FolderPickerTarget::Templates | FolderPickerTarget::DailyNotes => (
+                self.t("settings.templates.daily_folder_root"),
+                icons::ICON_FOLDER,
+                self.t("settings.templates.daily_folder_search"),
+                self.t("settings.templates.daily_folder_use"),
+            ),
+        };
+
+        let mut options: Vec<(String, String)> = Vec::with_capacity(entries.len() + 2);
+        options.push((empty_label, String::new()));
+        for entry in entries {
+            options.push((entry.clone(), entry));
+        }
+        if !current.is_empty() && !options.iter().any(|(_, value)| *value == current) {
+            options.push((current.clone(), current.clone()));
+        }
+
+        let tabs: Vec<TabEntry> = options
+            .iter()
+            .enumerate()
+            .map(|(id, (label, _))| TabEntry {
+                id,
+                title: SharedString::from(label.clone()),
+                subtitle: None,
+                icon: item_icon,
+                font_family: None,
+                dot_color: None,
+                trailing_icon: None,
+            })
+            .collect();
+        let active_ix = options.iter().position(|(_, value)| *value == current);
+        let theme = self.theme.clone();
+        // One extra row is reserved for the typed-path entry.
+        let max_rows = (options.len() + 1).clamp(1, 10) as f32;
+
+        let popup = cx.new(|cx| {
+            TabListPopup::new(
+                tabs,
+                active_ix,
+                theme,
+                None,
+                Some(px(ROW_HEIGHT * max_rows)),
+                Some(50.0),
+                cx,
+            )
+            .with_search(search_placeholder)
+            .with_custom_entry(custom_entry_label)
+        });
+        let subscription = cx.subscribe_in(
+            &popup,
+            window,
+            move |this, popup, event: &TabListEvent, _window, cx| match event {
+                TabListEvent::Activate(id) => {
+                    let folder = options
+                        .get(*id)
+                        .map(|(_, value)| value.clone())
+                        .or_else(|| {
+                            if *id == options.len() {
+                                Some(crate::settings::normalize_vault_relative(
+                                    popup.read(cx).search_query(),
+                                ))
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(value) = folder {
+                        match target {
+                            FolderPickerTarget::Templates => {
+                                this.config.templates.folder = value;
+                            }
+                            FolderPickerTarget::DailyNotes => {
+                                this.config.daily_notes.folder = value;
+                            }
+                            FolderPickerTarget::DailyTemplate => {
+                                this.config.daily_notes.template = value;
+                            }
+                        }
+                        this.save_settings(cx);
+                    }
+                    this.close_folder_popup(cx);
+                }
+                TabListEvent::FoldTabs
+                | TabListEvent::BookmarkTabs
+                | TabListEvent::CloseAllTabs => {}
+                TabListEvent::Dismiss => this.close_folder_popup(cx),
+            },
+        );
+
+        window.focus(&popup.read(cx).focus_handle());
+        self.folder_popup = Some((target, popup));
+        self.folder_popup_subscription = Some(subscription);
+        cx.notify();
+    }
+
+    pub fn close_folder_popup(&mut self, cx: &mut Context<Self>) {
+        if self.folder_popup.take().is_none() {
+            return;
+        }
+        self.folder_popup_subscription = None;
+        cx.notify();
+    }
+
+    pub fn folder_popup_is_open(&self, target: FolderPickerTarget) -> bool {
+        self.folder_popup
+            .as_ref()
+            .is_some_and(|(open_target, _)| *open_target == target)
+    }
+
+    pub fn folder_popup_for(&self, target: FolderPickerTarget) -> Option<gpui::Entity<TabListPopup>> {
+        self.folder_popup
+            .as_ref()
+            .filter(|(open_target, _)| *open_target == target)
+            .map(|(_, popup)| popup.clone())
     }
 
     pub fn open_plugin_select(
@@ -1245,6 +1653,14 @@ impl SettingsView {
             self.settings_tab = SettingsTab::CommunityPlugins;
         }
         cx.notify();
+    }
+
+    pub fn open_theme_catalog(&self, slot: ThemeSlot, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(app) = self.weak_app.upgrade() {
+            app.update(cx, |app, cx| {
+                app.open_theme_catalog(slot, window, cx);
+            });
+        }
     }
 
     pub fn uninstall_community_plugin(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
@@ -1462,7 +1878,7 @@ impl SettingsView {
             .flex_col()
             .bg(theme.bg_editor)
             .text_color(theme.text_primary)
-            .font_family("Segoe UI")
+            .font_family(crate::fonts::ui_font_family())
             .cursor(gpui::CursorStyle::Arrow)
             // Continue a text-field selection drag outside its small box, the
             // same way the sidebar quick filter does from the app root.
@@ -1483,8 +1899,22 @@ impl SettingsView {
                     cx,
                 );
                 moved |= SettingsView::drag_text_input(
-                    &mut this.daily_folder_input,
-                    |s: &mut SettingsView| &mut s.daily_folder_input.blink,
+                    &mut this.template_date_format.input,
+                    |s: &mut SettingsView| &mut s.template_date_format.input.blink,
+                    event,
+                    window,
+                    cx,
+                );
+                moved |= SettingsView::drag_text_input(
+                    &mut this.template_time_format.input,
+                    |s: &mut SettingsView| &mut s.template_time_format.input.blink,
+                    event,
+                    window,
+                    cx,
+                );
+                moved |= SettingsView::drag_text_input(
+                    &mut this.folder_hierarchy_exclude_input.input,
+                    |s: &mut SettingsView| &mut s.folder_hierarchy_exclude_input.input.blink,
                     event,
                     window,
                     cx,
@@ -1498,7 +1928,9 @@ impl SettingsView {
                 for input in [
                     &mut this.files_folder_input,
                     &mut this.daily_format_input,
-                    &mut this.daily_folder_input,
+                    &mut this.template_date_format.input,
+                    &mut this.template_time_format.input,
+                    &mut this.folder_hierarchy_exclude_input.input,
                 ] {
                     if input.is_mouse_selecting {
                         input.handle_mouse_up();
@@ -1514,7 +1946,9 @@ impl SettingsView {
                 for input in [
                     &mut this.files_folder_input,
                     &mut this.daily_format_input,
-                    &mut this.daily_folder_input,
+                    &mut this.template_date_format.input,
+                    &mut this.template_time_format.input,
+                    &mut this.folder_hierarchy_exclude_input.input,
                 ] {
                     if input.is_mouse_selecting {
                         input.handle_mouse_up();
@@ -1543,6 +1977,10 @@ impl SettingsView {
             .when_some(plugin_modal_overlay, |this, overlay| this.child(overlay))
             .when_some(self.render_toolbar_cfg_drag_ghost(cx), |this, ghost| {
                 this.child(ghost)
+            })
+            .when(!window.is_maximized() && self.config.ui.window_border, |this| {
+                let line_px = crate::snap::frame_border_px(window.scale_factor());
+                this.child(crate::window_ops::window_border_overlay(theme.border, line_px))
             })
     }
 
@@ -1793,10 +2231,7 @@ impl SettingsView {
         if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                        .collect();
+                    let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                     if !filtered.is_empty() {
                         let mut chars: Vec<char> = self.search_query.chars().collect();
                         let pos = if let Some((s_start, s_end)) = self.search_filter.selection_range() {
@@ -2035,7 +2470,7 @@ impl SettingsView {
                 } else {
                     let run = gpui::TextRun {
                         len: this.search_query.len(),
-                        font: gpui::font("Segoe UI"),
+                        font: gpui::font(crate::fonts::ui_font_family()),
                         color: Default::default(),
                         underline: Default::default(),
                         strikethrough: None,
@@ -2107,7 +2542,7 @@ impl SettingsView {
 
                 let run = gpui::TextRun {
                     len: query.len(),
-                    font: gpui::font("Segoe UI"),
+                    font: gpui::font(crate::fonts::ui_font_family()),
                     color: Default::default(),
                     underline: Default::default(),
                     strikethrough: None,
@@ -2197,7 +2632,7 @@ impl SettingsView {
                     .child(
                         if query.is_empty() {
                             div()
-                                .font_family("Segoe UI")
+                                .font_family(crate::fonts::ui_font_family())
                                 .text_xs()
                                 .line_height(px(16.0))
                                 .text_color(theme.text_muted)
@@ -2208,7 +2643,7 @@ impl SettingsView {
                                 .absolute()
                                 .left(px(-scroll_offset))
                                 .top(px(0.0))
-                                .font_family("Segoe UI")
+                                .font_family(crate::fonts::ui_font_family())
                                 .text_xs()
                                 .line_height(px(16.0))
                                 .text_color(theme.text_primary)
@@ -2304,6 +2739,7 @@ impl SettingsView {
                                 let is_active = match setting.tab_id {
                                     "ui" => *active_tab == SettingsTab::Ui,
                                     "editor" => *active_tab == SettingsTab::Editor,
+                                    "dictation" => *active_tab == SettingsTab::Dictation,
                                     "reader" => *active_tab == SettingsTab::Reader,
                                     "search" => *active_tab == SettingsTab::Search,
                                     "templates" => *active_tab == SettingsTab::Templates,
@@ -2441,6 +2877,7 @@ impl SettingsView {
             .child(match self.settings_tab {
                 SettingsTab::Ui => self.render_ui_tab(cx),
                 SettingsTab::Editor => self.render_editor_tab(cx),
+                SettingsTab::Dictation => self.render_dictation_tab(cx),
                 SettingsTab::Reader => self.render_reader_tab(cx),
                 SettingsTab::Search => self.render_search_tab(cx),
                 SettingsTab::Templates => self.render_templates_tab(window, cx),
@@ -2746,7 +3183,7 @@ impl SettingsView {
             return false;
         }
         let before = input.cursor_pos;
-        input.handle_mouse_move(event, window, 12.0, "Segoe UI");
+        input.handle_mouse_move(event, window, 12.0, crate::fonts::ui_font_family());
         if input.cursor_pos == before {
             return false;
         }
@@ -2780,7 +3217,7 @@ impl SettingsView {
             window,
             window.scale_factor(),
             12.0,
-            "Segoe UI",
+            crate::fonts::ui_font_family(),
         );
         let focus_handle = focus_handle.clone();
 
@@ -2804,7 +3241,7 @@ impl SettingsView {
                     cx.stop_propagation();
                     window.focus(&focus_handle);
                     begin_edit(this, cx);
-                    get_input(this).handle_mouse_down(event, window, 12.0, "Segoe UI");
+                    get_input(this).handle_mouse_down(event, window, 12.0, crate::fonts::ui_font_family());
                     get_input(this).enable_blink(get_blink, cx);
                     get_input(this).pause_and_show(get_blink, cx);
                     cx.notify();
@@ -2879,28 +3316,117 @@ impl SettingsView {
         )
     }
 
-    /// Renders the daily-note folder field.
-    pub(super) fn render_daily_folder_input(
+    /// Renders the inline format editor for template `{{date}}` / `{{time}}` defaults.
+    pub(super) fn render_template_format_input(
         &self,
+        field: super::TemplateFormatField,
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        self.render_inline_text_input(
-            "daily-folder-input",
-            &self.daily_folder_input,
-            &self.daily_folder_focus_handle,
-            240.0,
-            window,
-            cx,
-            |s| &mut s.daily_folder_input,
-            |s| &mut s.daily_folder_input.blink,
-            |s: &mut SettingsView, _cx: &mut Context<SettingsView>| {
-                s.daily_folder_editing = true;
-                s.daily_folder_edit_origin = s.config.daily_notes.folder.clone();
-            },
-            |s: &mut SettingsView, cx: &mut Context<SettingsView>| s.commit_daily_folder(cx),
-            |s: &mut SettingsView, cx: &mut Context<SettingsView>| s.cancel_daily_folder(cx),
-        )
+        match field {
+            super::TemplateFormatField::Date => self.render_inline_text_input(
+                "template-date-format-input",
+                &self.template_date_format.input,
+                &self.template_date_format.focus_handle,
+                240.0,
+                window,
+                cx,
+                |s| &mut s.template_date_format.input,
+                |s| &mut s.template_date_format.input.blink,
+                |s: &mut SettingsView, _cx: &mut Context<SettingsView>| {
+                    s.template_date_format.editing = true;
+                    s.template_date_format.edit_origin = s.config.templates.date_format.clone();
+                },
+                |s: &mut SettingsView, cx: &mut Context<SettingsView>| {
+                    s.commit_template_format(super::TemplateFormatField::Date, cx);
+                },
+                |s: &mut SettingsView, cx: &mut Context<SettingsView>| {
+                    s.cancel_template_format(super::TemplateFormatField::Date, cx);
+                },
+            ),
+            super::TemplateFormatField::Time => self.render_inline_text_input(
+                "template-time-format-input",
+                &self.template_time_format.input,
+                &self.template_time_format.focus_handle,
+                240.0,
+                window,
+                cx,
+                |s| &mut s.template_time_format.input,
+                |s| &mut s.template_time_format.input.blink,
+                |s: &mut SettingsView, _cx: &mut Context<SettingsView>| {
+                    s.template_time_format.editing = true;
+                    s.template_time_format.edit_origin = s.config.templates.time_format.clone();
+                },
+                |s: &mut SettingsView, cx: &mut Context<SettingsView>| {
+                    s.commit_template_format(super::TemplateFormatField::Time, cx);
+                },
+                |s: &mut SettingsView, cx: &mut Context<SettingsView>| {
+                    s.cancel_template_format(super::TemplateFormatField::Time, cx);
+                },
+            ),
+        }
+    }
+
+    fn commit_template_format(
+        &mut self,
+        field: super::TemplateFormatField,
+        cx: &mut Context<Self>,
+    ) {
+        let (state, target_cfg) = match field {
+            super::TemplateFormatField::Date => (
+                &mut self.template_date_format,
+                &mut self.config.templates.date_format,
+            ),
+            super::TemplateFormatField::Time => (
+                &mut self.template_time_format,
+                &mut self.config.templates.time_format,
+            ),
+        };
+        state.editing = false;
+        state.input.selection_anchor = None;
+        state.input.is_mouse_selecting = false;
+        state.input.disable_blink(cx);
+        let value = state.input.text().trim().to_string();
+        if value.is_empty() {
+            state.input.set_text(target_cfg.clone());
+            cx.notify();
+            return;
+        }
+        let changed = *target_cfg != value;
+        if changed {
+            *target_cfg = value.clone();
+        }
+        state.input.set_text(value);
+        if changed {
+            self.save_settings(cx);
+        }
+        cx.notify();
+    }
+
+    fn cancel_template_format(
+        &mut self,
+        field: super::TemplateFormatField,
+        cx: &mut Context<Self>,
+    ) {
+        let (state, target_cfg) = match field {
+            super::TemplateFormatField::Date => (
+                &mut self.template_date_format,
+                &mut self.config.templates.date_format,
+            ),
+            super::TemplateFormatField::Time => (
+                &mut self.template_time_format,
+                &mut self.config.templates.time_format,
+            ),
+        };
+        let origin = state.edit_origin.clone();
+        *target_cfg = origin.clone();
+        state.input.set_text(origin);
+        state.input.selection_anchor = None;
+        state.input.is_mouse_selecting = false;
+        state.input.disable_blink(cx);
+        state.editing = false;
+        self.save_settings(cx);
+        cx.notify();
     }
 
     /// A folder name must be a single, non-empty path segment.
@@ -2920,8 +3446,14 @@ impl SettingsView {
         if self.daily_format_editing {
             self.commit_daily_format(cx);
         }
-        if self.daily_folder_editing {
-            self.commit_daily_folder(cx);
+        if self.template_date_format.editing {
+            self.commit_template_format(super::TemplateFormatField::Date, cx);
+        }
+        if self.template_time_format.editing {
+            self.commit_template_format(super::TemplateFormatField::Time, cx);
+        }
+        if self.folder_hierarchy_exclude_input.editing {
+            self.commit_folder_hierarchy_exclusions(cx);
         }
     }
 
@@ -2974,35 +3506,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Commits the daily-note folder. Empty means the vault root.
-    pub(super) fn commit_daily_folder(&mut self, cx: &mut Context<Self>) {
-        self.daily_folder_editing = false;
-        self.daily_folder_input.selection_anchor = None;
-        self.daily_folder_input.is_mouse_selecting = false;
-        self.daily_folder_input.disable_blink(cx);
-        let folder = self.daily_folder_input.text().trim().to_string();
-
-        if self.config.daily_notes.folder != folder {
-            self.config.daily_notes.folder = folder.clone();
-            self.save_settings(cx);
-        }
-        self.daily_folder_input.set_text(folder);
-        cx.notify();
-    }
-
-    /// Restores the daily-note folder saved before editing started.
-    pub(super) fn cancel_daily_folder(&mut self, cx: &mut Context<Self>) {
-        let origin = self.daily_folder_edit_origin.clone();
-        self.config.daily_notes.folder = origin.clone();
-        self.daily_folder_input.set_text(origin);
-        self.daily_folder_input.selection_anchor = None;
-        self.daily_folder_input.is_mouse_selecting = false;
-        self.daily_folder_input.disable_blink(cx);
-        self.daily_folder_editing = false;
-        self.save_settings(cx);
-        cx.notify();
-    }
-
     /// Commits the folder-name input. Invalid names fall back to the saved value.
     pub(super) fn commit_files_folder(&mut self, cx: &mut Context<Self>) {
         self.files_folder_editing = false;
@@ -3038,29 +3541,7 @@ impl SettingsView {
     }
 
     pub(super) fn render_toggle_switch(&self, checked: bool) -> gpui::Div {
-        let theme = &self.theme;
-        let track_bg = if checked { theme.accent } else { theme.border };
-        let knob_left = if checked { px(21.0) } else { px(3.0) };
-
-        div()
-            .flex_none()
-            .relative()
-            .w(px(40.0))
-            .h(px(22.0))
-            .rounded_full()
-            .bg(track_bg)
-            .cursor_pointer()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(3.0))
-                    .left(knob_left)
-                    .w(px(16.0))
-                    .h(px(16.0))
-                    .rounded_full()
-                    .bg(gpui::white())
-                    .shadow_sm(),
-            )
+        render_toggle_switch_with_theme(checked, &self.theme)
     }
 
     /// Renders a numeric increment/decrement stepper control.
@@ -3076,60 +3557,7 @@ impl SettingsView {
         F1: Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
         F2: Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
     {
-        let theme = &self.theme;
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .bg(theme.bg_sidebar)
-            .border_1()
-            .border_color(theme.border)
-            .rounded_md()
-            .p_0p5()
-            .child(
-                div()
-                    .id(gpui::ElementId::from((id, 0usize)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(|h| h.bg(theme.bg_hover))
-                    .child(div().text_sm().text_color(theme.text_secondary).child("−"))
-                    .on_click(cx.listener(move |this: &mut SettingsView, _, _, cx| {
-                        on_dec(this, cx);
-                    })),
-            )
-            .child(
-                div()
-                    .w(px(56.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(value_display.to_string()),
-            )
-            .child(
-                div()
-                    .id(gpui::ElementId::from((id, 1usize)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(|h| h.bg(theme.bg_hover))
-                    .child(div().text_sm().text_color(theme.text_secondary).child("+"))
-                    .on_click(cx.listener(move |this: &mut SettingsView, _, _, cx| {
-                        on_inc(this, cx);
-                    })),
-            )
+        render_stepper_control(id, value_display, &self.theme, cx, on_dec, on_inc)
     }
 
     /// Renders bold (B) and italic (I) toggle buttons for a heading level.
@@ -3227,7 +3655,11 @@ impl SettingsView {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let is_open = self.active_color_picker == Some(picker_id);
-        let current_color_rgb = crate::markdown::heading_color_to_rgb(active_color);
+        let current_color_rgb = if picker_id == "ui-primary-color" {
+            self.theme.accent
+        } else {
+            crate::markdown::heading_color_to_rgb(active_color)
+        };
 
         div()
             .relative()
@@ -3248,16 +3680,36 @@ impl SettingsView {
                             this.active_color_picker = Some(picker_id);
                             this.hex_is_focused = true;
                             this.reset_hex_cursor_blink(cx);
-                            let curr = match picker_id {
-                                "h1-color" => this.config.editor.headings.h1.color_name.as_str(),
-                                "h2-color" => this.config.editor.headings.h2.color_name.as_str(),
-                                "h3-color" => this.config.editor.headings.h3.color_name.as_str(),
-                                "h4-color" => this.config.editor.headings.h4.color_name.as_str(),
-                                "h5-color" => this.config.editor.headings.h5.color_name.as_str(),
-                                "h6-color" => this.config.editor.headings.h6.color_name.as_str(),
-                                _ => "blue",
-                            };
-                            this.custom_hex_input = crate::markdown::heading_color_to_hex(curr);
+                            if picker_id == "ui-primary-color" {
+                                let a = this.theme.accent;
+                                this.custom_hex_input = if let Some(parsed) = crate::theme::parse_hex_color(&this.config.ui.primary_color) {
+                                    format!(
+                                        "#{:02X}{:02X}{:02X}",
+                                        (parsed.r * 255.0).round() as u8,
+                                        (parsed.g * 255.0).round() as u8,
+                                        (parsed.b * 255.0).round() as u8
+                                    )
+                                } else {
+                                    format!(
+                                        "#{:02X}{:02X}{:02X}",
+                                        (a.r * 255.0).round() as u8,
+                                        (a.g * 255.0).round() as u8,
+                                        (a.b * 255.0).round() as u8
+                                    )
+                                };
+                            } else {
+                                let curr = match picker_id {
+                                    "h1-color" => this.config.editor.headings.h1.color_name.as_str(),
+                                    "h2-color" => this.config.editor.headings.h2.color_name.as_str(),
+                                    "h3-color" => this.config.editor.headings.h3.color_name.as_str(),
+                                    "h4-color" => this.config.editor.headings.h4.color_name.as_str(),
+                                    "h5-color" => this.config.editor.headings.h5.color_name.as_str(),
+                                    "h6-color" => this.config.editor.headings.h6.color_name.as_str(),
+                                    "title-color" => this.config.editor.title_color.as_str(),
+                                    _ => "blue",
+                                };
+                                this.custom_hex_input = crate::markdown::heading_color_to_hex(curr);
+                            }
                             this.hex_selection_anchor = None;
                             this.hex_cursor_pos = this.custom_hex_input.chars().count();
                             window.focus(&this.custom_hex_focus_handle);
@@ -3283,7 +3735,13 @@ impl SettingsView {
     ) -> gpui::Stateful<gpui::Div> {
         let theme = &self.theme;
         let preview_rgb = crate::markdown::parse_hex_color(&self.custom_hex_input)
-            .unwrap_or_else(|| crate::markdown::heading_color_to_rgb(active_color));
+            .unwrap_or_else(|| {
+                if picker_id == "ui-primary-color" {
+                    theme.accent
+                } else {
+                    crate::markdown::heading_color_to_rgb(active_color)
+                }
+            });
         let font_id = cx.text_system().resolve_font(&gpui::font("Consolas"));
         let char_w = cx
             .text_system()
@@ -3318,6 +3776,61 @@ impl SettingsView {
                 this.hex_is_focused = false;
                 cx.notify();
             }))
+            // 0. Theme default accent option (only for ui-primary-color)
+            .when(picker_id == "ui-primary-color", |d| {
+                let base_accent = crate::theme::Theme::from_ui(
+                    &crate::settings::UiSettings {
+                        primary_color: String::new(),
+                        ..self.config.ui.clone()
+                    },
+                    None,
+                )
+                .accent;
+                let base_lum = 0.2126 * base_accent.r + 0.7152 * base_accent.g + 0.0722 * base_accent.b;
+                let check_color = if base_lum > 0.55 { gpui::rgb(0x11111b) } else { gpui::rgb(0xffffff) };
+                let is_theme_default = active_color.trim().is_empty()
+                    || active_color.trim().eq_ignore_ascii_case("theme");
+
+                d.child(
+                    div()
+                        .id(gpui::ElementId::from((picker_id, 2usize)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_1p5()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|h| h.bg(theme.bg_hover))
+                        .on_click(cx.listener(|this: &mut SettingsView, _, _, cx| {
+                            this.active_color_picker = None;
+                            this.hex_is_focused = false;
+                            this.config.ui.primary_color = String::new();
+                            this.save_settings(cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .w(px(20.0))
+                                .h(px(20.0))
+                                .rounded_full()
+                                .bg(base_accent)
+                                .when(is_theme_default, |s| {
+                                    s.flex().items_center().justify_center().child(
+                                        icons::icon(icons::ICON_CHECK, 12.0, check_color),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_primary)
+                                .child(self.t("editor.image.default")),
+                        ),
+                )
+                .child(div().h_px().w_full().bg(theme.border_subtle))
+            })
             // 1. Okabe-Ito colors matrix in a row (no borders!)
             .child(
                 div()
@@ -3353,6 +3866,8 @@ impl SettingsView {
                                     "h4-color" => this.config.editor.headings.h4.color_name = pid.to_string(),
                                     "h5-color" => this.config.editor.headings.h5.color_name = pid.to_string(),
                                     "h6-color" => this.config.editor.headings.h6.color_name = pid.to_string(),
+                                    "title-color" => this.config.editor.title_color = phex.to_string(),
+                                    "ui-primary-color" => this.config.ui.primary_color = phex.to_string(),
                                     _ => {}
                                 }
                                 this.save_settings(cx);
@@ -3524,12 +4039,24 @@ impl SettingsView {
                             .cursor_pointer()
                             .hover(|h| h.bg(theme.bg_hover))
                             .child(icons::icon(icons::ICON_PIPETTE, 13.0, theme.text_secondary))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(chosen_hex) = crate::markdown::open_system_color_picker(&this.custom_hex_input) {
-                                    this.custom_hex_input = chosen_hex;
-                                    this.apply_custom_hex_if_valid(cx);
-                                    cx.notify();
-                                }
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let initial_hex = this.custom_hex_input.clone();
+                                cx.spawn(async move |this, cx| {
+                                    let chosen = cx
+                                        .background_executor()
+                                        .spawn(async move {
+                                            crate::markdown::open_system_color_picker(&initial_hex)
+                                        })
+                                        .await;
+                                    if let Some(chosen_hex) = chosen {
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.custom_hex_input = chosen_hex;
+                                            this.apply_custom_hex_for_picker(picker_id, cx);
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .detach();
                             }))
                             .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
                                 if let Some(sampled_hex) = crate::markdown::sample_screen_color_at_cursor() {
@@ -3565,4 +4092,95 @@ pub fn render_select_pill_styled(label: &str, theme: &crate::theme::Theme) -> gp
         .text_color(theme.text_primary)
         .child(label.to_string())
         .child(icons::icon(icons::ICON_CHEVRON_DOWN, 12.0, theme.text_muted))
+}
+
+/// Renders a numeric increment/decrement stepper control for any view.
+pub(crate) fn render_stepper_control<V: 'static>(
+    id: &str,
+    value_display: &str,
+    theme: &Theme,
+    cx: &Context<V>,
+    on_dec: impl Fn(&mut V, &mut Context<V>) + 'static,
+    on_inc: impl Fn(&mut V, &mut Context<V>) + 'static,
+) -> gpui::Div {
+    let dec_id = format!("{id}-dec");
+    let inc_id = format!("{id}-inc");
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .bg(theme.bg_sidebar)
+        .border_1()
+        .border_color(theme.border)
+        .rounded_md()
+        .p_0p5()
+        .child(
+            div()
+                .id(gpui::ElementId::Name(dec_id.into()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|h| h.bg(theme.bg_hover))
+                .child(div().text_sm().text_color(theme.text_secondary).child("−"))
+                .on_click(cx.listener(move |this: &mut V, _, _, cx| {
+                    on_dec(this, cx);
+                })),
+        )
+        .child(
+            div()
+                .w(px(56.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .child(value_display.to_string()),
+        )
+        .child(
+            div()
+                .id(gpui::ElementId::Name(inc_id.into()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|h| h.bg(theme.bg_hover))
+                .child(div().text_sm().text_color(theme.text_secondary).child("+"))
+                .on_click(cx.listener(move |this: &mut V, _, _, cx| {
+                    on_inc(this, cx);
+                })),
+        )
+}
+
+pub(crate) fn render_toggle_switch_with_theme(checked: bool, theme: &Theme) -> gpui::Div {
+    let track_bg = if checked { theme.accent } else { theme.border };
+    let knob_left = if checked { px(21.0) } else { px(3.0) };
+
+    div()
+        .flex_none()
+        .relative()
+        .w(px(40.0))
+        .h(px(22.0))
+        .rounded_full()
+        .bg(track_bg)
+        .cursor_pointer()
+        .child(
+            div()
+                .absolute()
+                .top(px(3.0))
+                .left(knob_left)
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded_full()
+                .bg(gpui::white())
+                .shadow_sm(),
+        )
 }

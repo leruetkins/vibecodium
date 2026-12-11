@@ -2,10 +2,46 @@ use super::*;
 
 use gpui::AnimationExt;
 
+impl AppView {
+    /// Tracks Ctrl and Ctrl+Shift for link affordances: the hover icon and
+    /// whether a link opens a card or follows normally.
+    pub(crate) fn update_modifier_state(
+        &mut self,
+        modifiers: &gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let ctrl = modifiers.control || modifiers.platform;
+        let ctrl_shift = ctrl && modifiers.shift;
+        if self.ctrl_held != ctrl || self.ctrl_shift_held != ctrl_shift {
+            self.ctrl_held = ctrl;
+            self.ctrl_shift_held = ctrl_shift;
+            cx.notify();
+        }
+    }
+}
+
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::window_ops::sync_window_shadow(
+            window,
+            &mut self.applied_window_shadow,
+            self.config.ui.window_shadow,
+        );
         log_fps_tick();
+        let reclaim_frames = self.pending_memory_reclaim.get();
+        if reclaim_frames > 0 {
+            let next = reclaim_frames - 1;
+            self.pending_memory_reclaim.set(next);
+            if next > 0 {
+                window.request_animation_frame();
+            } else {
+                cx.defer(|_| crate::perf::trim_process_memory());
+            }
+        }
         self.window_width_px = f32::from(window.viewport_size().width);
+        if self.note_preview.is_some() {
+            self.prepare_note_preview(window, cx);
+        }
         self.refresh_monitor_width(window, cx);
         self.ensure_inactive_views_built(window, cx);
 
@@ -251,6 +287,7 @@ if let Some(new_scroll) = new_active_scroll {
         if self.need_reveal_cursor {
             self.need_reveal_cursor = false;
             self.scroll_cursor_into_view();
+            self.scroll_cursor_horizontally_into_view(window.text_system());
         }
 
         self.theme = Theme::from_ui(&self.config.ui, Some(window.appearance()));
@@ -298,8 +335,12 @@ if let Some(new_scroll) = new_active_scroll {
             }
         }
 
+        let line_px = crate::snap::frame_border_px(window.scale_factor());
         let is_resizer_active = self.is_resizing_sidebar || self.is_hovering_resizer;
         let resizer_color = if is_resizer_active { theme.accent } else { theme.border };
+        let active_frame = self.active_leaf_frame_metrics(window);
+        let active_left_corner = active_frame.as_ref().is_some_and(|m| m.touches_left && m.in_titlebar);
+        let active_right_corner = active_frame.as_ref().is_some_and(|m| m.touches_right && m.in_titlebar);
         div()
             .flex()
             .flex_col()
@@ -307,7 +348,24 @@ if let Some(new_scroll) = new_active_scroll {
             .size_full()
             .overflow_hidden()
             .bg(theme.bg_app)
+            .font_family(crate::fonts::ui_font_family())
             .text_color(theme.text_primary)
+            // The root tracks the app focus handle so keyboard shortcuts still
+            // reach this element on tabs without an editor (e.g. the graph).
+            .track_focus(&self.focus_handle)
+            // Clear tab-drop geometry at the start of prepaint (after render has read the
+            // previous frame's layout, and before tab strips/leaves record fresh bounds).
+            .child({
+                let layout = self.tab_drop_layout.clone();
+                gpui::canvas(
+                    move |_, _, _| {
+                        layout.borrow_mut().clear();
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_0()
+            })
             // A click anywhere outside the inline rename field commits it. The
             // field stops its own mouse-down, so this only sees outside clicks.
             // Committing on the press (not the release) keeps a menu action that
@@ -316,33 +374,27 @@ if let Some(new_scroll) = new_active_scroll {
                 if this.bookmark_rename.is_some() {
                     this.commit_bookmark_rename(cx);
                 }
-            }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let ctrl_held = event.modifiers.control || event.modifiers.platform;
-                if this.ctrl_held != ctrl_held {
-                    this.ctrl_held = ctrl_held;
+                if this.properties_state.link_tooltip.take().is_some() {
                     cx.notify();
                 }
-                if this.is_resizing_sidebar {
-                    let x: f32 = event.position.x.into();
-                    if x < 100.0 {
-                        this.sidebar_collapsed = true;
-                    } else {
-                        this.sidebar_collapsed = false;
-                        this.sidebar_width = x.clamp(160.0, 600.0);
+                if let Some(modal) = this.active_folder_hierarchy_state_mut() {
+                    if modal.preview_tooltip.take().is_some() {
+                        cx.notify();
                     }
-                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.update_modifier_state(&event.modifiers, cx);
+                if this.is_resizing_sidebar {
+                    let win_w: f32 = window.viewport_size().width.into();
+                    if this.resize_left_sidebar_to(event.position.x.into(), win_w, window.scale_factor()) {
+                        cx.notify();
+                    }
                 } else if this.is_resizing_right_sidebar {
                     let win_w: f32 = window.viewport_size().width.into();
-                    let x: f32 = event.position.x.into();
-                    let right_w = win_w - x;
-                    if right_w < 100.0 {
-                        this.right_sidebar_collapsed = true;
-                    } else {
-                        this.right_sidebar_collapsed = false;
-                        this.right_sidebar_width = right_w.clamp(160.0, 600.0);
+                    if this.resize_right_sidebar_to(event.position.x.into(), win_w, window.scale_factor()) {
+                        cx.notify();
                     }
-                    cx.notify();
                 } else if let Some(ref drag) = this.split_drag_state.clone() {
                     let current_pos = match drag.direction {
                         crate::workspace::SplitDirection::Row => f32::from(event.position.x),
@@ -351,11 +403,22 @@ if let Some(new_scroll) = new_active_scroll {
                     let delta = current_pos - drag.start_pos;
                     let ratio_delta = if drag.span > 1.0 { delta / drag.span } else { 0.0 };
                     let new_ratio = drag.initial_ratio + ratio_delta;
-                    this.state.workspace.set_split_ratio_at(&drag.path, drag.divider_index, new_ratio);
+                    let (min_left, min_right) = this.split_ratio_bounds(
+                        &drag.path,
+                        drag.divider_index,
+                        drag.direction,
+                        drag.span,
+                    );
+                    this.state.workspace.set_split_ratio_at_bounded(
+                        &drag.path,
+                        drag.divider_index,
+                        new_ratio,
+                        min_left,
+                        min_right,
+                    );
                     let win_w: f32 = window.bounds().size.width.into();
                     let win_h: f32 = window.bounds().size.height.into();
-                    let left_w = if this.sidebar_collapsed { 44.0 } else { this.sidebar_width + 1.0 };
-                    let right_w = if this.right_sidebar_collapsed { 0.0 } else { this.right_sidebar_width + 1.0 };
+                    let (left_w, right_w) = this.effective_editor_side_widths(win_w);
                     this.state.update_leaf_bounds_from_layout(win_w, win_h, left_w, right_w);
                     cx.notify();
                 } else if this.sidebar_middle_active {
@@ -375,6 +438,9 @@ if let Some(new_scroll) = new_active_scroll {
                 } else if this.is_dragging_scrollbar {
                     let y: f32 = event.position.y.into();
                     this.handle_scrollbar_drag(y, window, cx);
+                } else if this.is_dragging_h_scrollbar {
+                    let x: f32 = event.position.x.into();
+                    this.handle_h_scrollbar_drag(x, cx);
                 } else if this.sidebar_scrollbar_drag.active {
                     let y: f32 = event.position.y.into();
                     this.handle_sidebar_scrollbar_drag(y, cx);
@@ -384,12 +450,14 @@ if let Some(new_scroll) = new_active_scroll {
                 } else if this.plugin_modal_scrollbar_drag.active {
                     let y: f32 = event.position.y.into();
                     this.handle_plugin_modal_scrollbar_drag(y, cx);
+                } else if this.note_preview_scrollbar_drag.active {
+                    let y: f32 = event.position.y.into();
+                    this.handle_note_preview_scrollbar_drag(y, window, cx);
                 } else if this.state.active_view().and_then(|v| v.title_input.as_ref()).map(|ti| ti.is_mouse_selecting).unwrap_or(false) {
                     let x: f32 = event.position.x.into();
-                    let editor_left_x = if this.sidebar_collapsed { 44.0 } else { this.sidebar_width + 1.0 };
-                    let editor_right_x = if this.right_sidebar_collapsed { 0.0 } else { this.right_sidebar_width + 1.0 };
-                    let leaf_ratio = this.state.workspace.horizontal_ratio_of_leaf(this.state.workspace.active_leaf);
                     let window_w: f32 = window.bounds().size.width.into();
+                    let (editor_left_x, editor_right_x) = this.effective_editor_side_widths(window_w);
+                    let leaf_ratio = this.state.workspace.horizontal_ratio_of_leaf(this.state.workspace.active_leaf);
                     let workspace_w = (window_w - editor_left_x - editor_right_x).max(100.0);
                     let active_lid = Some(this.state.workspace.active_leaf);
                     let title_text_w = this.state.active_view()
@@ -397,7 +465,7 @@ if let Some(new_scroll) = new_active_scroll {
                         .map(|ti| {
                             let run = gpui::TextRun {
                                 len: ti.text.len(),
-                                font: gpui::font("Segoe UI").bold(),
+                                font: gpui::font(crate::fonts::ui_font_family()).bold(),
                                 color: Default::default(),
                                 underline: Default::default(),
                                 strikethrough: None,
@@ -405,7 +473,7 @@ if let Some(new_scroll) = new_active_scroll {
                             };
                             let shaped = window.text_system().shape_line(
                                 SharedString::from(ti.text.clone()),
-                                px(28.0),
+                                px(this.config.editor.title_font_size.clamp(14, 48) as f32),
                                 &[run],
                                 None,
                             );
@@ -415,6 +483,7 @@ if let Some(new_scroll) = new_active_scroll {
                     let title_left_offset = this.note_title_offset_for_leaf(active_lid, window_w, title_text_w);
                     let title_left_x = editor_left_x + leaf_ratio * workspace_w + title_left_offset;
                     let rel_x = (x - title_left_x).max(0.0);
+                    let title_font_size = this.config.editor.title_font_size.clamp(14, 48) as f32;
                     if let Some(view) = this.state.active_view_mut() {
                         if let Some(ref mut input) = view.title_input {
                             let new_pos = if input.text.is_empty() {
@@ -422,7 +491,7 @@ if let Some(new_scroll) = new_active_scroll {
                             } else {
                                 let run = gpui::TextRun {
                                     len: input.text.len(),
-                                    font: gpui::font("Segoe UI").bold(),
+                                    font: gpui::font(crate::fonts::ui_font_family()).bold(),
                                     color: Default::default(),
                                     underline: Default::default(),
                                     strikethrough: None,
@@ -430,7 +499,7 @@ if let Some(new_scroll) = new_active_scroll {
                                 };
                                 let shaped = window.text_system().shape_line(
                                     SharedString::from(input.text.clone()),
-                                    px(28.0),
+                                    px(title_font_size),
                                     &[run],
                                     None,
                                 );
@@ -445,12 +514,27 @@ if let Some(new_scroll) = new_active_scroll {
                         }
                     }
                 } else if this
+                    .properties_state
+                    .editing
+                    .as_ref()
+                    .is_some_and(|s| s.input.is_mouse_selecting)
+                {
+                    if let Some(session) = this.properties_state.editing.as_mut() {
+                        session.input.handle_mouse_move(
+                            event,
+                            window,
+                            13.0,
+                            crate::fonts::ui_font_family(),
+                        );
+                    }
+                    cx.notify();
+                } else if this
                     .caption_editor
                     .as_ref()
                     .is_some_and(|state| state.input.is_mouse_selecting)
                 {
                     if let Some(state) = this.caption_editor.as_mut() {
-                        state.input.handle_mouse_move(event, window, 12.0, "Segoe UI");
+                        state.input.handle_mouse_move(event, window, 12.0, crate::fonts::ui_font_family());
                     }
                     cx.notify();
                 } else if this.quick_filter.is_mouse_selecting {
@@ -461,7 +545,7 @@ if let Some(new_scroll) = new_active_scroll {
                     .is_some_and(|state| state.input.is_mouse_selecting)
                 {
                     if let Some(state) = this.bookmark_rename.as_mut() {
-                        state.input.handle_mouse_move(event, window, 12.0, "Segoe UI");
+                        state.input.handle_mouse_move(event, window, 12.0, crate::fonts::ui_font_family());
                     }
                     cx.notify();
                 } else if this.panel_scrollbar_drag.active {
@@ -470,6 +554,19 @@ if let Some(new_scroll) = new_active_scroll {
                 } else if this.recent_files_scrollbar_drag.active {
                     let y: f32 = event.position.y.into();
                     this.handle_recent_files_scrollbar_drag(y, cx);
+                } else if this.handshake_scrollbar_drag.active {
+                    let y: f32 = event.position.y.into();
+                    this.handle_handshake_scrollbar_drag(y, cx);
+                } else if this.right_sidebar_scrollbar_drag.active {
+                    let y: f32 = event.position.y.into();
+                    this.handle_right_sidebar_scrollbar_drag(y, cx);
+                } else if this.rename_links_scrollbar_drag.active {
+                    let y: f32 = event.position.y.into();
+                    this.handle_rename_links_scrollbar_drag(y, cx);
+                } else if this.folder_hierarchy_modal.is_some()
+                    || this.active_tab_is_folder_hierarchy()
+                {
+                    this.handle_folder_hierarchy_mouse_move(event, window, cx);
                 } else if this.sidebar_search.is_mouse_selecting {
                     this.handle_panel_mouse_move(event, window, cx);
                 } else if this.catalog_scrollbar_drag.active {
@@ -492,9 +589,21 @@ if let Some(new_scroll) = new_active_scroll {
                     const TRACK_W: f32 = 120.0;
                     let new_pct = ((rel_x / TRACK_W) * 100.0).round().clamp(0.0, 100.0) as u32;
                     this.set_editor_width_pct(new_pct, window, cx);
+                } else if this.sidebar_tree_drag.is_some() {
+                    this.update_sidebar_tree_drag_pointer(
+                        event.position.x.into(),
+                        event.position.y.into(),
+                        cx,
+                    );
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                if let Some(session) = this.properties_state.editing.as_mut() {
+                    if session.input.is_mouse_selecting {
+                        session.input.handle_mouse_up();
+                        cx.notify();
+                    }
+                }
                 if let Some(state) = this.caption_editor.as_mut() {
                     if state.input.is_mouse_selecting {
                         state.input.handle_mouse_up();
@@ -508,6 +617,11 @@ if let Some(new_scroll) = new_active_scroll {
                 this.handle_panel_mouse_up(cx);
                 this.panel_scrollbar_drag.end();
                 this.recent_files_scrollbar_drag.end();
+                this.handshake_scrollbar_drag.end();
+                this.right_sidebar_scrollbar_drag.end();
+                this.rename_links_scrollbar_drag.end();
+                this.handle_folder_hierarchy_mouse_up(window, cx);
+                this.note_preview_scrollbar_drag.end();
                 if this.is_resizing_sidebar {
                     // Persist the dragged width right away (crash-safe;
                     // exit save refreshes it again).
@@ -533,13 +647,16 @@ if let Some(new_scroll) = new_active_scroll {
                 this.mouse_drag_started = false;
                 this.mouse_down_pos = None;
                 this.is_dragging_scrollbar = false;
+                this.is_dragging_h_scrollbar = false;
                 if this.is_dragging_note_width_slider {
                     this.is_dragging_note_width_slider = false;
                     this.save_settings(cx);
                 }
                 this.sidebar_scrollbar_drag.end();
                 this.recent_files_scrollbar_drag.end();
+                this.handshake_scrollbar_drag.end();
                 this.plugin_modal_scrollbar_drag.end();
+                this.sidebar_tree_drag = None;
                 if let Some(view) = this.state.active_view_mut() {
                     if !view.drag_revealed_tables.is_empty()
                         || !view.drag_revealed_images.is_empty()
@@ -554,7 +671,7 @@ if let Some(new_scroll) = new_active_scroll {
                 }
                 cx.notify();
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 if let Some(state) = this.caption_editor.as_mut() {
                     if state.input.is_mouse_selecting {
                         state.input.handle_mouse_up();
@@ -567,6 +684,10 @@ if let Some(new_scroll) = new_active_scroll {
                 this.handle_panel_mouse_up(cx);
                 this.panel_scrollbar_drag.end();
                 this.recent_files_scrollbar_drag.end();
+                this.handshake_scrollbar_drag.end();
+                this.right_sidebar_scrollbar_drag.end();
+                this.rename_links_scrollbar_drag.end();
+                this.handle_folder_hierarchy_mouse_up(window, cx);
                 if let Some(view) = this.state.active_view_mut() {
                     if let Some(ref mut input) = view.title_input {
                         if input.is_mouse_selecting {
@@ -588,13 +709,16 @@ if let Some(new_scroll) = new_active_scroll {
                 this.mouse_drag_started = false;
                 this.mouse_down_pos = None;
                 this.is_dragging_scrollbar = false;
+                this.is_dragging_h_scrollbar = false;
                 if this.is_dragging_note_width_slider {
                     this.is_dragging_note_width_slider = false;
                     this.save_settings(cx);
                 }
                 this.sidebar_scrollbar_drag.end();
                 this.recent_files_scrollbar_drag.end();
+                this.handshake_scrollbar_drag.end();
                 this.plugin_modal_scrollbar_drag.end();
+                this.sidebar_tree_drag = None;
                 if let Some(view) = this.state.active_view_mut() {
                     if !view.drag_revealed_tables.is_empty()
                         || !view.drag_revealed_images.is_empty()
@@ -623,16 +747,32 @@ if let Some(new_scroll) = new_active_scroll {
                 this.stop_plugin_modal_middle_scroll(cx);
             }))
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _window, cx| {
-                let ctrl_held = event.modifiers.control || event.modifiers.platform;
-                if this.ctrl_held != ctrl_held {
-                    this.ctrl_held = ctrl_held;
-                    cx.notify();
-                }
+                this.update_modifier_state(&event.modifiers, cx);
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
                 let key_lower = keystroke.key.to_lowercase();
                 if this.handle_toolbar_dropdown_key(&key_lower, window, cx) {
+                    return;
+                }
+                // The editor's own key handler is only mounted for document
+                // tabs, so graph shortcuts are dispatched here. Escape must
+                // work even when GPUI focus is a stale handle left over from
+                // a closed editor/title input; zoom keys stay focus-gated so
+                // they never steal digits from a text field.
+                if this.active_tab_is_graph() {
+                    let is_escape = keystroke.key == "escape";
+                    if (is_escape || this.focus_handle.is_focused(window))
+                        && this.handle_graph_key(event, window, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                if (this.folder_hierarchy_modal.is_some() || this.active_tab_is_folder_hierarchy())
+                    && this.handle_folder_hierarchy_key_down(event, window, cx)
+                {
+                    cx.stop_propagation();
                     return;
                 }
                 // F2 renames the selected explorer item: the highlighted folder, or
@@ -755,12 +895,14 @@ if let Some(new_scroll) = new_active_scroll {
                     .bg(theme.bg_sidebar)
                     // Left area: Sidebar header column in titlebar (width matches sidebar)
                     .when(!self.sidebar_collapsed, |s| {
+                        let (left_sb_w, _) = self.effective_sidebar_widths(f32::from(window.viewport_size().width));
                         s.child(
                             div()
+                                .relative()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .w(px(self.sidebar_width))
+                                .w(px(left_sb_w))
                                 .flex_shrink_0()
                                 .h_full()
                                 // The header row's min-content (badge + view buttons) can
@@ -769,19 +911,37 @@ if let Some(new_scroll) = new_active_scroll {
                                 // paint over nor take clicks from the tab strip.
                                 .overflow_hidden()
                                 .bg(theme.bg_sidebar)
-                                .border_b_1()
-                                .border_color(theme.border)
+                                .pb(px(line_px))
+                                .child(
+                                    div()
+                                        .id("titlebar-left-header-bottom-border")
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(line_px))
+                                        .bg(theme.border),
+                                )
                                 // 1. Rail header cell (44px) matching the rail below
                                 .child(
                                     div()
+                                        .relative()
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .w(px(44.0))
                                         .h_full()
                                         .flex_shrink_0()
-                                        .border_r_1()
-                                        .border_color(theme.border)
+                                        .pr(px(line_px))
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .bottom_0()
+                                                .right_0()
+                                                .w(px(line_px))
+                                                .bg(theme.border),
+                                        )
                                         .child(
                                             self.render_sidebar_toggle_button(
                                                 theme.accent,
@@ -816,6 +976,10 @@ if let Some(new_scroll) = new_active_scroll {
                                                 // dragging it moves the window, like the empty
                                                 // header space to its right.
                                                 .window_control_area(WindowControlArea::Drag)
+                                                // `occlude()` keeps the tracked root out of the hit
+                                                // test here; otherwise its `prevent_default` on
+                                                // mouse-down cancels the native window move.
+                                                .occlude()
                                                 .child("VIBECODIUM")
                                                 .child(
                                                     div()
@@ -994,7 +1158,11 @@ if let Some(new_scroll) = new_active_scroll {
                                                 .id("sidebar-titlebar-drag-region")
                                                 .flex_1()
                                                 .h_full()
-                                                .window_control_area(WindowControlArea::Drag),
+                                                .window_control_area(WindowControlArea::Drag)
+                                                // `occlude()` keeps the tracked root out of the hit
+                                                // test here; otherwise its `prevent_default` on
+                                                // mouse-down cancels the native window move.
+                                                .occlude(),
                                         ),
                                 ),
                         )
@@ -1002,16 +1170,45 @@ if let Some(new_scroll) = new_active_scroll {
                     .when(self.sidebar_collapsed, |s| {
                         s.child(
                             div()
+                                .relative()
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .w(px(44.0))
                                 .h_full()
                                 .flex_shrink_0()
-                                .border_r_1()
-                                .border_b_1()
-                                .border_color(theme.border)
+                                .pr(px(line_px))
+                                .pb(px(line_px))
                                 .bg(theme.bg_sidebar)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .right_0()
+                                        .w(px(line_px))
+                                        .bg(theme.border),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(line_px))
+                                        .bg(theme.border),
+                                )
+                                .when(active_left_corner, |d| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .bottom_0()
+                                            .right_0()
+                                            .w(px(line_px))
+                                            .h(px(line_px))
+                                            .bg(theme.accent),
+                                    )
+                                })
                                 .child(
                                     self.render_sidebar_toggle_button(
                                         theme.text_muted,
@@ -1027,15 +1224,26 @@ if let Some(new_scroll) = new_active_scroll {
                             div()
                                 .id("titlebar-resizer-divider")
                                 .relative()
-                                .w(px(1.0))
+                                .w(px(line_px))
                                 .h_full()
                                 .flex_shrink_0()
                                 .bg(resizer_color)
-                                .border_b_1()
                                 // Match the vertical line so the accent color reaches the
                                 // titlebar's bottom edge instead of stopping one pixel short
                                 // under the horizontal border.
-                                .border_color(resizer_color)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(line_px))
+                                        .bg(if is_resizer_active || active_left_corner {
+                                            theme.accent
+                                        } else {
+                                            resizer_color
+                                        }),
+                                )
                                 .child(
                                     div()
                                         .id("titlebar-resizer-hitbox")
@@ -1045,15 +1253,20 @@ if let Some(new_scroll) = new_active_scroll {
                                         .left(px(-3.0))
                                         .w(px(7.0))
                                         .cursor(gpui::CursorStyle::ResizeColumn)
+                                        // Occlude the adjacent titlebar drag region so WM_NCHITTEST
+                                        // reports HTCLIENT instead of HTCAPTION on the resizer edge.
+                                        .occlude()
                                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                             this.is_hovering_resizer = *hovered;
                                             cx.notify();
                                         }))
-                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                            cx.stop_propagation();
                                             if event.click_count == 2 {
                                                 this.toggle_sidebar(cx);
                                             } else {
                                                 this.is_resizing_sidebar = true;
+                                                window.set_custom_drag_cursor_style(Some(gpui::CursorStyle::ResizeColumn), cx);
                                                 cx.notify();
                                             }
                                         })),
@@ -1076,12 +1289,23 @@ if let Some(new_scroll) = new_active_scroll {
                             div()
                                 .id("titlebar-right-resizer-divider")
                                 .relative()
-                                .w(px(1.0))
+                                .w(px(line_px))
                                 .h_full()
                                 .flex_shrink_0()
                                 .bg(right_resizer_color)
-                                .border_b_1()
-                                .border_color(right_resizer_color)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(line_px))
+                                        .bg(if is_right_resizer_active || active_right_corner {
+                                            theme.accent
+                                        } else {
+                                            right_resizer_color
+                                        }),
+                                )
                                 .child(
                                     div()
                                         .id("titlebar-right-resizer-hitbox")
@@ -1091,15 +1315,18 @@ if let Some(new_scroll) = new_active_scroll {
                                         .right(px(-3.0))
                                         .w(px(7.0))
                                         .cursor(gpui::CursorStyle::ResizeColumn)
+                                        .occlude()
                                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                             this.is_hovering_right_resizer = *hovered;
                                             cx.notify();
                                         }))
-                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                            cx.stop_propagation();
                                             if event.click_count == 2 {
                                                 this.toggle_right_sidebar(cx);
                                             } else {
                                                 this.is_resizing_right_sidebar = true;
+                                                window.set_custom_drag_cursor_style(Some(gpui::CursorStyle::ResizeColumn), cx);
                                                 cx.notify();
                                             }
                                         })),
@@ -1110,6 +1337,7 @@ if let Some(new_scroll) = new_active_scroll {
                     // mirror of the left sidebar header column). Keeps the window controls glued
                     // to the right window edge while the tab strip ends at the divider.
                     .when(!self.right_sidebar_collapsed, |s| {
+                        let (_, right_sb_w) = self.effective_sidebar_widths(f32::from(window.viewport_size().width));
                         s.child(
                             div()
                                 .id("titlebar-right-header")
@@ -1117,7 +1345,7 @@ if let Some(new_scroll) = new_active_scroll {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .w(px(self.right_sidebar_width))
+                                .w(px(right_sb_w))
                                 .flex_shrink_0()
                                 .h_full()
                                 .bg(theme.bg_sidebar)
@@ -1132,7 +1360,7 @@ if let Some(new_scroll) = new_active_scroll {
                                         .bottom_0()
                                         .left_0()
                                         .right_0()
-                                        .h(px(1.0))
+                                        .h(px(line_px))
                                         .bg(theme.border),
                                 )
                                 .child(
@@ -1140,8 +1368,13 @@ if let Some(new_scroll) = new_active_scroll {
                                         .id("titlebar-right-header-drag-region")
                                         .flex_1()
                                         .min_w_0()
+                                        .ml(px(3.0))
                                         .h_full()
-                                        .window_control_area(WindowControlArea::Drag),
+                                        .window_control_area(WindowControlArea::Drag)
+                                        // `occlude()` keeps the tracked root out of the hit test
+                                        // here; otherwise its `prevent_default` on mouse-down
+                                        // cancels the native window move.
+                                        .occlude(),
                                 )
                                 .child(self.render_window_control_buttons(theme, is_maximized, cx)),
                         )
@@ -1158,14 +1391,15 @@ if let Some(new_scroll) = new_active_scroll {
                     .min_h_0()
                     .overflow_hidden()
                     // ----- Left Action Rail / Ribbon (Obsidian-style) -----
-                    .child(self.render_ribbon_rail(theme, cx))
+                    .child(self.render_ribbon_rail(theme, window, cx))
                     // ----- File sidebar (Directory tree) -----
                     .when(!self.sidebar_collapsed, |s| {
+                        let (left_sb_w, _) = self.effective_sidebar_widths(f32::from(window.viewport_size().width));
                         s.child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .w(px((self.sidebar_width - 44.0).max(100.0)))
+                                .w(px((left_sb_w - 44.0).max(0.0)))
                                 .flex_shrink_0()
                                 .overflow_hidden()
                                 .h_full()
@@ -1174,16 +1408,12 @@ if let Some(new_scroll) = new_active_scroll {
                                 .px_2()
                                 .pb_0()
                                 .gap_2()
-                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                                     if this.is_resizing_sidebar {
-                                        let x: f32 = event.position.x.into();
-                                        if x < 100.0 {
-                                            this.sidebar_collapsed = true;
-                                        } else {
-                                            this.sidebar_collapsed = false;
-                                            this.sidebar_width = x.clamp(160.0, 600.0);
+                                        let win_w: f32 = window.viewport_size().width.into();
+                                        if this.resize_left_sidebar_to(event.position.x.into(), win_w, window.scale_factor()) {
+                                            cx.notify();
                                         }
-                                        cx.notify();
                                     }
                                 }))
                                 .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -1430,7 +1660,7 @@ if let Some(new_scroll) = new_active_scroll {
                                     .justify_between()
                                     .px_2()
                                     .py_1p5()
-                                    .border_t_1()
+                                    .border_t(px(line_px))
                                     .border_color(theme.border_subtle);
 
                                 if has_workspace {
@@ -1524,9 +1754,22 @@ if let Some(new_scroll) = new_active_scroll {
                                 .id("sidebar-resizer")
                                 .relative()
                                 .flex_shrink_0()
-                                .w(px(1.0))
+                                .w(px(line_px))
                                 .h_full()
                                 .bg(resizer_color)
+                                .when_some(
+                                    (!is_resizer_active)
+                                        .then(|| active_frame)
+                                        .flatten()
+                                        .filter(|m| m.touches_left),
+                                    |d, m| {
+                                        d.child(m.render_vertical_edge_stripe(
+                                            "left-resizer-active-border",
+                                            None,
+                                            theme.accent,
+                                        ))
+                                    },
+                                )
                                 .child(
                                     div()
                                         .id("sidebar-resizer-hitbox")
@@ -1543,7 +1786,7 @@ if let Some(new_scroll) = new_active_scroll {
                                                 *hovered && !this.sidebar_scrollbar_drag.active;
                                             cx.notify();
                                         }))
-                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
                                             // One gesture at a time: the scrollbar already
                                             // owns the pointer, so the border must not steal it.
                                             if this.sidebar_scrollbar_drag.active {
@@ -1553,6 +1796,7 @@ if let Some(new_scroll) = new_active_scroll {
                                                 this.toggle_sidebar(cx);
                                             } else {
                                                 this.is_resizing_sidebar = true;
+                                                window.set_custom_drag_cursor_style(Some(gpui::CursorStyle::ResizeColumn), cx);
                                                 cx.notify();
                                             }
                                         })),
@@ -1563,15 +1807,14 @@ if let Some(new_scroll) = new_active_scroll {
                     .child({
                         let win_w: f32 = window.bounds().size.width.into();
                         let win_h: f32 = window.bounds().size.height.into();
-                        let left_w = if self.sidebar_collapsed { 44.0 } else { self.sidebar_width + 1.0 };
-                        let right_w = if self.right_sidebar_collapsed { 0.0 } else { self.right_sidebar_width + 1.0 };
+                        let (left_w, right_w) = self.effective_editor_side_widths(win_w);
                         let avail_w = (win_w - left_w - right_w).max(100.0);
                         let avail_h = (win_h - 66.0).max(100.0);
                         self.render_workspace_node(&self.state.workspace.root, &[], avail_w, avail_h, theme, window, cx)
                     })
                     // ----- Right Sidebar Resizer & Right Sidebar -----
                     .when(!self.right_sidebar_collapsed, |s| {
-                        s.child(self.render_right_resizer(theme, cx))
+                        s.child(self.render_right_resizer(theme, window, cx))
                             .child(self.render_right_sidebar(theme, window, cx))
                     }),
             )
@@ -1579,6 +1822,7 @@ if let Some(new_scroll) = new_active_scroll {
             .child(
                 div()
                     .id("app-status-bar")
+                    .relative()
                     .flex()
                     .flex_shrink_0()
                     .flex_row()
@@ -1588,18 +1832,54 @@ if let Some(new_scroll) = new_active_scroll {
                     .w_full()
                     .min_w_0()
                     .overflow_hidden()
+                    .pt(px(line_px))
                     .px_4()
                     .bg(theme.bg_sidebar)
-                    .border_t_1()
-                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .id("status-bar-top-border")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(line_px))
+                            .bg(theme.border),
+                    )
+                    .when_some(active_frame.filter(|m| m.touches_bottom), |d, m| {
+                        let has_left_edge = !m.touches_left
+                            || !self.sidebar_collapsed
+                            || self.state.session.ribbon_visible;
+                        let seg_left = if has_left_edge {
+                            (m.left_w + m.x0 - m.div_len).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        let seg_right = if !m.touches_right || !self.right_sidebar_collapsed {
+                            (m.left_w + m.x1 + m.div_len).min(m.win_w)
+                        } else {
+                            m.win_w
+                        };
+                        d.child(
+                            div()
+                                .id("status-bar-active-border")
+                                .absolute()
+                                .top_0()
+                                .left(px(seg_left))
+                                .w(px((seg_right - seg_left).max(0.0)))
+                                .h(px(line_px))
+                                .bg(theme.accent),
+                        )
+                    })
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .child(
+                    .child({
+                        let dictation = self.dictation_status_text();
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(self.state.status_text.clone()),
-                    )
+                            .text_color(if dictation.is_some() { theme.accent } else { theme.text_muted })
+                            .child(dictation.unwrap_or_else(|| self.state.status_text.clone()))
+                    })
                     .child(
                         div()
                             .flex()
@@ -1609,16 +1889,26 @@ if let Some(new_scroll) = new_active_scroll {
                             // Live sync pass sits before the index chip: the
                             // user sees what the toolbar button started, and
                             // the spinner disappears when the pass settles.
-                            .when_some(self.sync_status_bar(), |s, (icon, label)| {
-                                let icon = icons::icon(icon, 12.0, theme.text_muted).with_animation(
-                                    SharedString::from("sync-status-spinner"),
-                                    gpui::Animation::new(Duration::from_millis(900)).repeat(),
-                                    |icon, delta| {
-                                        icon.with_transformation(gpui::Transformation::rotate(
-                                            gpui::radians(delta * std::f32::consts::TAU),
-                                        ))
-                                    },
-                                );
+                            .when_some(self.sync_status_bar(), |s, (icon, label, spinning)| {
+                                let icon = icons::icon(icon, 12.0, theme.text_muted);
+                                // Only a running pass spins. Static states (offline,
+                                // failed, unsynced, login) keep a still icon: a spinning
+                                // warning triangle reads as "still working" and forced a
+                                // full-window redraw for as long as the state lasted.
+                                let icon = if spinning {
+                                    icon.with_animation(
+                                        SharedString::from("sync-status-spinner"),
+                                        gpui::Animation::new(Duration::from_millis(900)).repeat(),
+                                        |icon, delta| {
+                                            icon.with_transformation(gpui::Transformation::rotate(
+                                                gpui::radians(delta * std::f32::consts::TAU),
+                                            ))
+                                        },
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    icon.into_any_element()
+                                };
                                 s.child(
                                     div()
                                         .id("status-sync")
@@ -1744,7 +2034,7 @@ if let Some(new_scroll) = new_active_scroll {
                     let popup_right = if self.right_sidebar_collapsed {
                         crate::views::tab_list::POPUP_RIGHT_OFFSET
                     } else {
-                        self.right_sidebar_width + 1.0 + 4.0 + 32.0 + 4.0
+                        self.effective_sidebar_widths(window_w).1 + 1.0 + 4.0 + 32.0 + 4.0
                     };
                     let l = (window_w - popup_right - 280.0).max(8.0);
                     let t = crate::views::tab_list::WINDOW_ANCHOR_TOP + crate::views::tab_list::POPUP_GAP;
@@ -1763,6 +2053,12 @@ if let Some(new_scroll) = new_active_scroll {
                     .with_priority(999),
                 )
             })
+            // ================= LINK TARGET PICKER =================
+            .children(self.render_link_picker(window))
+            // ================= PROPERTY LINK/TAG SUGGEST =================
+            .children(self.render_property_suggest(window))
+            // ================= TEMPLATE PICKER MODAL =================
+            .children(self.render_template_picker(cx))
             // ================= COMMAND PALETTE MODAL =================
             .when(self.command_palette.is_open, |d| {
                 d.child(self.render_command_palette(theme, window, cx))
@@ -1802,13 +2098,31 @@ if let Some(new_scroll) = new_active_scroll {
             .when_some(self.render_toolbar_drag_ghost(theme), |d, ghost| {
                 d.child(ghost)
             })
+            // ================= TAB DRAG DROP ZONE, INSERTION LINE & GHOST =================
+            .when_some(self.render_tab_leaf_drop_overlay(theme), |d, overlay| {
+                d.child(gpui::deferred(overlay).with_priority(998))
+            })
+            .when_some(self.render_tab_insertion_line(theme), |d, line| {
+                d.child(gpui::deferred(line).with_priority(1000))
+            })
+            .when_some(self.render_tab_drag_ghost(theme), |d, ghost| {
+                d.child(gpui::deferred(ghost).with_priority(1001))
+            })
             // ================= TAB CONTEXT MENU (Obsidian-style) =================
             .when(self.tab_context_menu.is_open, |d| {
                 d.child(self.render_tab_context_menu(theme, window, cx))
             })
+            // ================= GRAPH NODE CONTEXT MENU =================
+            .when(self.graph_context_menu.is_open, |d| {
+                d.child(self.render_graph_context_menu(theme, window, cx))
+            })
             // ================= MORE OPTIONS CONTEXT MENU (Obsidian-style 3-dots) =================
             .when(self.more_options_menu.is_open, |d| {
                 d.child(self.render_more_options_menu(theme, window, cx))
+            })
+            // ================= NOTIFICATION HISTORY PANEL (titlebar bell) =================
+            .when(self.notification_panel.is_open, |d| {
+                d.child(self.render_notification_panel(theme, window, cx))
             })
             // ================= RIBBON CONTEXT MENU (Obsidian-style) =================
             .when(self.ribbon_context_menu.is_open, |d| {
@@ -1840,9 +2154,29 @@ if let Some(new_scroll) = new_active_scroll {
             .when(self.export_dialog.is_some(), |d| {
                 d.child(self.render_export_dialog(theme, cx))
             })
+            // ================= LINK NOTE PREVIEW (Ctrl+Shift) =================
+            .when(self.note_preview.is_some(), |d| {
+                d.child(self.render_note_preview(theme, window, cx))
+            })
             // ================= UNUSED ATTACHMENTS =================
             .when(self.unused_attachments.is_some(), |d| {
                 d.child(self.render_unused_attachments(theme, cx))
+            })
+            // ================= RENAME BACKLINKS MODAL =================
+            .when(self.rename_links_modal.is_some(), |d| {
+                d.child(self.render_rename_links_modal(theme, cx))
+            })
+            // ================= FOLDER HIERARCHY MODAL =================
+            .when(self.folder_hierarchy_modal.is_some(), |d| {
+                d.child(self.render_folder_hierarchy_modal(theme, window, cx))
+            })
+            // ================= DELETE IMAGE MODAL =================
+            .when(self.delete_image_modal.is_some(), |d| {
+                d.child(self.render_delete_image_modal(theme, cx))
+            })
+            // ================= PROPERTY TYPE MENU =================
+            .when(self.properties_state.menu.is_some(), |d| {
+                d.child(self.render_property_type_menu(theme, window, cx))
             })
             // ================= EDITOR CONTEXT MENU =================
             .when(self.editor_context_menu.is_open, |d| {
@@ -1864,6 +2198,30 @@ if let Some(new_scroll) = new_active_scroll {
                     d
                 }
             })
+            // ================= PROPERTIES LINK HOVER TOOLTIP =================
+            .when(self.properties_state.link_tooltip.is_some(), |d| {
+                if let Some(tip_overlay) =
+                    self.render_property_link_tooltip_overlay(theme, window)
+                {
+                    d.child(tip_overlay)
+                } else {
+                    d
+                }
+            })
+            // ================= FOLDER HIERARCHY PREVIEW CARD TOOLTIP =================
+            .when(
+                self.active_folder_hierarchy_state()
+                    .is_some_and(|s| s.preview_tooltip.is_some()),
+                |d| {
+                    if let Some(tip_overlay) =
+                        self.render_folder_hierarchy_preview_tooltip(theme, window)
+                    {
+                        d.child(tip_overlay)
+                    } else {
+                        d
+                    }
+                },
+            )
             // ================= GO TO FILE DIALOG =================
             .when(self.search_dialog.is_open, |d| {
                 d.child(self.render_search_dialog(theme, window, cx))
@@ -1889,9 +2247,12 @@ if let Some(new_scroll) = new_active_scroll {
                 d.child(self.render_image_viewer(theme, window, cx))
             })
             // ================= TOAST NOTIFICATIONS OVERLAY =================
-            .when(!self.state.notifications.all().is_empty(), |d| {
-                d.child(self.render_notifications(theme, window, cx))
-            })
+            // The history panel and the toast stack share the top-right corner,
+            // so the stack yields while the panel is open.
+            .when(
+                !self.state.notifications.all().is_empty() && !self.notification_panel.is_open,
+                |d| d.child(self.render_notifications(theme, window, cx)),
+            )
             // ================= MIDDLE-BUTTON SMART SCROLL HINT (editor) =================
             .when(self.editor_middle_active, |d| {
                 d.child(
@@ -1909,10 +2270,179 @@ if let Some(new_scroll) = new_active_scroll {
                             .border_color(theme.border)
                             .text_xs()
                             .text_color(theme.text_muted)
-                            .child("⇅ СКМ-скролл — двигайте мышь, отпустите СКМ"),
+                            .child(crate::i18n::t(
+                                "app.middle_scroll_hint",
+                                &self.config.ui.language,
+                            )),
                     )
                     .with_priority(1000),
                 )
+            })
+            // Keep driving scrollbar and sidebar-resizer drags in capture phase so
+            // `.occlude()` titlebar drag regions and leaving OS window bounds never
+            // stall `on_mouse_move`.
+            .when(
+                self.is_dragging_scrollbar
+                    || self.is_dragging_h_scrollbar
+                    || self.is_resizing_sidebar
+                    || self.is_resizing_right_sidebar,
+                |d| {
+                let entity = cx.entity();
+                d.child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let entity = entity.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, window, cx| {
+                                    if phase != gpui::DispatchPhase::Capture {
+                                        return;
+                                    }
+                                    if event.pressed_button != Some(MouseButton::Left) {
+                                        entity.update(cx, |this, cx| {
+                                            if this.is_dragging_scrollbar
+                                                || this.is_dragging_h_scrollbar
+                                                || this.is_resizing_sidebar
+                                                || this.is_resizing_right_sidebar
+                                            {
+                                                this.is_dragging_scrollbar = false;
+                                                this.is_dragging_h_scrollbar = false;
+                                                this.is_resizing_sidebar = false;
+                                                this.is_resizing_right_sidebar = false;
+                                                cx.notify();
+                                            }
+                                        });
+                                        return;
+                                    }
+                                    let pos = event.position;
+                                    let win_w: f32 = window.viewport_size().width.into();
+                                    let scale = window.scale_factor();
+                                    let handled = entity.update(cx, |this, cx| {
+                                        this.update_modifier_state(&event.modifiers, cx);
+                                        if this.is_dragging_scrollbar {
+                                            this.handle_scrollbar_drag(f32::from(pos.y), window, cx);
+                                            true
+                                        } else if this.is_dragging_h_scrollbar {
+                                            this.handle_h_scrollbar_drag(f32::from(pos.x), cx);
+                                            true
+                                        } else if this.is_resizing_sidebar {
+                                            if this.resize_left_sidebar_to(f32::from(pos.x), win_w, scale) {
+                                                cx.notify();
+                                            }
+                                            true
+                                        } else if this.is_resizing_right_sidebar {
+                                            if this.resize_right_sidebar_to(f32::from(pos.x), win_w, scale) {
+                                                cx.notify();
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    });
+                                    if handled {
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
+            // Capture mouse move/up during a tab drag regardless of occluded titlebar drag areas.
+            .child({
+                let entity = cx.entity();
+                let armed = self.tab_drag_armed.clone();
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let entity_move = entity.clone();
+                        let armed_move = armed.clone();
+                        window.on_mouse_event(
+                            move |event: &MouseMoveEvent, phase, window, cx| {
+                                if phase != gpui::DispatchPhase::Capture || !armed_move.get() {
+                                    return;
+                                }
+                                if event.pressed_button != Some(MouseButton::Left) {
+                                    entity_move.update(cx, |this, cx| {
+                                        this.cancel_tab_drag(Some(window), cx);
+                                    });
+                                    return;
+                                }
+                                let x = f32::from(event.position.x);
+                                let y = f32::from(event.position.y);
+                                let handled = entity_move.update(cx, |this, cx| {
+                                    this.update_tab_drag_pointer(x, y, window, cx)
+                                });
+                                if handled {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        );
+                        let entity_up = entity.clone();
+                        let armed_up = armed.clone();
+                        window.on_mouse_event(
+                            move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                                if phase != gpui::DispatchPhase::Capture
+                                    || !armed_up.get()
+                                    || event.button != MouseButton::Left
+                                {
+                                    return;
+                                }
+                                let x = f32::from(event.position.x);
+                                let y = f32::from(event.position.y);
+                                let committed = entity_up.update(cx, |this, cx| {
+                                    this.finish_tab_drag(x, y, window, cx)
+                                });
+                                if committed {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        );
+                    },
+                )
+                .absolute()
+                .size_0()
+            })
+            // The client area covers the whole window, so a restored window has
+            // no visible edge against the desktop. One hairline frame marks the
+            // boundary the resize bands already use.
+            .when(!is_maximized && self.config.ui.window_border, |d| {
+                d.child(crate::window_ops::window_border_overlay(theme.border, line_px))
+            })
+            .when_some(active_frame, |mut d, m| {
+                let edges = [
+                    (
+                        "window-active-edge-right",
+                        true,
+                        self.right_sidebar_collapsed && m.touches_right,
+                    ),
+                    (
+                        "window-active-edge-left",
+                        false,
+                        self.sidebar_collapsed && !self.state.session.ribbon_visible && m.touches_left,
+                    ),
+                ];
+                let top_y = if m.in_titlebar {
+                    (38.0 - m.div_len).max(0.0)
+                } else {
+                    38.0 + m.body_y0
+                };
+                for (id, is_right, enabled) in edges {
+                    if !enabled {
+                        continue;
+                    }
+                    let mut stripe = div().id(id).absolute().w(px(line_px)).top(px(top_y)).bg(theme.accent);
+                    stripe = if is_right { stripe.right_0() } else { stripe.left_0() };
+                    stripe = if m.touches_bottom {
+                        stripe.bottom(px((28.0 - m.div_len).max(0.0)))
+                    } else {
+                        stripe.h(px((38.0 + m.body_y1 + m.div_len - top_y).max(0.0)))
+                    };
+                    d = d.child(stripe);
+                }
+                d
             })
     }
 }

@@ -111,7 +111,7 @@ impl QuickFilterState {
         } else {
             let run = gpui::TextRun {
                 len: query.len(),
-                font: gpui::font("Segoe UI"),
+                font: gpui::font(crate::fonts::ui_font_family()),
                 color: Default::default(),
                 underline: Default::default(),
                 strikethrough: None,
@@ -217,10 +217,7 @@ impl AppView {
         if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                        .collect();
+                    let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                     if !filtered.is_empty() {
                         let mut chars: Vec<char> = self.state.search_query.chars().collect();
                         let pos = if let Some((s_start, s_end)) = self.quick_filter.selection_range() {
@@ -441,7 +438,7 @@ impl AppView {
                 } else {
                     let run = gpui::TextRun {
                         len: this.state.search_query.len(),
-                        font: gpui::font("Segoe UI"),
+                        font: gpui::font(crate::fonts::ui_font_family()),
                         color: Default::default(),
                         underline: Default::default(),
                         strikethrough: None,
@@ -505,7 +502,7 @@ impl AppView {
 
                 let run = gpui::TextRun {
                     len: query.len(),
-                    font: gpui::font("Segoe UI"),
+                    font: gpui::font(crate::fonts::ui_font_family()),
                     color: Default::default(),
                     underline: Default::default(),
                     strikethrough: None,
@@ -619,7 +616,7 @@ impl AppView {
                     .child(
                         if query.is_empty() {
                             div()
-                                .font_family("Segoe UI")
+                                .font_family(crate::fonts::ui_font_family())
                                 .text_xs()
                                 .line_height(px(16.0))
                                 .text_color(theme.text_muted)
@@ -629,7 +626,7 @@ impl AppView {
                                 .child("Quick filter...")
                         } else {
                             div()
-                                .font_family("Segoe UI")
+                                .font_family(crate::fonts::ui_font_family())
                                 .text_xs()
                                 .line_height(px(16.0))
                                 .text_color(theme.text_primary)
@@ -723,8 +720,8 @@ pub fn highlight_matches(
         return StyledText::new(text.to_string());
     }
 
-    let reg_font = gpui::font("Segoe UI");
-    let match_font = gpui::font("Segoe UI").bold();
+    let reg_font = gpui::font(crate::fonts::ui_font_family());
+    let match_font = gpui::font(crate::fonts::ui_font_family()).bold();
     let hl_bg = Rgba {
         r: theme.accent.r,
         g: theme.accent.g,

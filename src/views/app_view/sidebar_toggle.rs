@@ -28,6 +28,10 @@ impl AppView {
             .p_1()
             .rounded_md()
             .cursor_pointer()
+            // `occlude()` keeps the tracked root out of the hit test here;
+            // otherwise its `prevent_default` on the mouse-down that
+            // `start_window_drag` posts cancels the native window move.
+            .occlude()
             .when(pinned, |b| {
                 b.bg(theme.accent).hover(|h| h.bg(theme.accent_hover))
             })

@@ -1,14 +1,14 @@
 use super::*;
 
 impl AppView {
-    pub(crate) fn commit_title_rename_internal(&mut self) -> bool {
+    fn commit_title_rename_impl(&mut self, allow_modal: bool) -> bool {
         let Some((view, doc)) = self.state.active_view_and_doc_mut() else {
             return false;
         };
         let Some(input) = view.title_input.take() else {
             return false;
         };
-        let new_title = input.text.trim();
+        let new_title = input.text.trim().to_string();
         let current_path = doc.path.clone();
         let current_title = doc.title.clone();
 
@@ -16,8 +16,33 @@ impl AppView {
             return false;
         }
 
-        match self.state.rename_note(&current_path, new_title) {
-            Ok(_) => true,
+        let (trimmed, new_path) = match self.state.validate_note_rename(&current_path, &new_title) {
+            Ok(pair) => pair,
+            Err(err) => {
+                if let Some(view) = self.state.active_view_mut() {
+                    view.title_input = Some(input);
+                }
+                self.state.status_text = format!("Rename failed: {}", err);
+                return false;
+            }
+        };
+        if new_path == current_path {
+            return false;
+        }
+
+        if allow_modal {
+            let backlinks = self.state.wiki_index.all_backlinks(&current_path);
+            if !backlinks.is_empty() {
+                self.open_rename_links_modal(current_path, new_path, trimmed, false, backlinks);
+                return true;
+            }
+        }
+
+        match self.state.rename_note(&current_path, &trimmed) {
+            Ok(_) => {
+                *self.outline.links.borrow_mut() = None;
+                true
+            }
             Err(err) => {
                 if let Some(view) = self.state.active_view_mut() {
                     view.title_input = Some(input);
@@ -26,6 +51,14 @@ impl AppView {
                 false
             }
         }
+    }
+
+    pub(crate) fn commit_title_rename_internal(&mut self) -> bool {
+        self.commit_title_rename_impl(true)
+    }
+
+    pub(crate) fn commit_title_rename_immediate(&mut self) -> bool {
+        self.commit_title_rename_impl(false)
     }
 
     pub fn commit_title_rename(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -113,9 +146,9 @@ impl AppView {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
                     let invalid_chars = ['<', '>', ':', '"', '/', '\\', '|', '?', '*', '\n', '\r', '\t'];
-                    let filtered: String = text
+                    let filtered: String = crate::document_buffer::sanitize_single_line_paste(&text)
                         .chars()
-                        .filter(|c| !invalid_chars.contains(c) && !c.is_control())
+                        .filter(|c| !invalid_chars.contains(c))
                         .collect();
                     if !filtered.is_empty() {
                         input.insert_text(&filtered);

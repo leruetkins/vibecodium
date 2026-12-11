@@ -222,10 +222,11 @@ impl UiSink for SettingsView {
         } else if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
+                    let normalized = crate::document_buffer::normalize_unicode_spaces(&text);
                     let paste = if input_state.is_multiline {
-                        text
+                        normalized.into_owned()
                     } else {
-                        text.replace('\n', " ").replace('\r', "")
+                        normalized.replace('\n', " ").replace('\r', "")
                     };
                     if let Some((start, end)) = sel_range {
                         delete_selection(&mut chars, start, end);
@@ -499,6 +500,7 @@ impl SettingsView {
                         this.close_toolbar_command_popup(cx);
                         this.close_toolbar_icon_popup(cx);
                         this.toolbar_target_dropdown_id = None;
+                        this.toolbar_editing_path = None;
                         cx.notify();
                     }))
             )
@@ -521,6 +523,7 @@ impl SettingsView {
                         this.close_toolbar_command_popup(cx);
                         this.close_toolbar_icon_popup(cx);
                         this.toolbar_target_dropdown_id = None;
+                        this.toolbar_editing_path = None;
                         cx.notify();
                     }))
             )
@@ -600,7 +603,7 @@ impl SettingsView {
         );
 
         // Add Forms
-        let add_button_form = if self.toolbar_add_button_open {
+        let add_button_form = if self.toolbar_add_button_open && self.toolbar_editing_path.is_none() {
             Some(self.render_toolbar_add_button_form(window, cx))
         } else {
             None
@@ -660,7 +663,7 @@ impl SettingsView {
 
         let total_items = items.len();
         for (i, it) in items.iter().enumerate() {
-            let row = self.render_toolbar_item_row(it, &[i], i, total_items, cx);
+            let row = self.render_toolbar_item_row(it, &[i], i, total_items, window, cx);
             items_container = items_container.child(row);
         }
         let items_card = self.render_settings_card(
@@ -698,6 +701,7 @@ impl SettingsView {
         path: &[usize],
         idx: usize,
         total: usize,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
         let theme = &self.theme;
@@ -755,6 +759,20 @@ impl SettingsView {
             .when(!can_move_down, |d| d.opacity(0.3).cursor_not_allowed())
             .child("↓");
 
+        let path_edit = path_vec.clone();
+        let item_for_edit = item.clone();
+        let edit_btn = div()
+            .id(gpui::SharedString::from(format!("tb-edit-{}", item_id_str)))
+            .px_1p5()
+            .py_0p5()
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(|h| h.bg(theme.bg_hover))
+            .child(icons::icon(icons::ICON_PENCIL, 12.0, theme.text_muted))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toolbar_start_edit_item(&item_for_edit, &path_edit, cx);
+            }));
+
         let delete_btn = div()
             .id(gpui::SharedString::from(format!("tb-del-{}", item_id_str)))
             .px_2()
@@ -773,6 +791,13 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_1();
+
+        // Editing opens the same form in place, directly under the row being changed.
+        let inline_form = self
+            .toolbar_editing_path
+            .as_deref()
+            .filter(|edited| *edited == path)
+            .map(|_| self.render_toolbar_add_button_form(window, cx));
 
         match &item.kind {
             crate::toolbar::ToolbarItemKind::Separator => {
@@ -878,11 +903,15 @@ impl SettingsView {
                             .flex_row()
                             .items_center()
                             .gap_1()
+                            .child(edit_btn)
                             .child(move_up_btn)
                             .child(move_down_btn)
                             .child(delete_btn),
                     );
                 row_container = row_container.child(main_row);
+                if let Some(form) = inline_form {
+                    row_container = row_container.child(form);
+                }
             }
             crate::toolbar::ToolbarItemKind::Dropdown { icon, command, items: sub_items, .. } => {
                 let icon_asset = icons::resolve_toolbar_icon(icon);
@@ -919,6 +948,7 @@ impl SettingsView {
                         this.toolbar_selected_command = None;
                         this.toolbar_selected_icon = None;
                         this.toolbar_custom_tooltip.clear();
+                        this.toolbar_editing_path = None;
                         this.close_toolbar_command_popup(cx);
                         this.close_toolbar_icon_popup(cx);
                         cx.notify();
@@ -987,11 +1017,15 @@ impl SettingsView {
                             .items_center()
                             .gap_1()
                             .child(add_inside_btn)
+                            .child(edit_btn)
                             .child(move_up_btn)
                             .child(move_down_btn)
                             .child(delete_btn),
                     );
                 row_container = row_container.child(main_row);
+                if let Some(form) = inline_form {
+                    row_container = row_container.child(form);
+                }
 
                 // Nested child items
                 if !sub_items.is_empty() {
@@ -1012,6 +1046,7 @@ impl SettingsView {
                             &child_path,
                             c_idx,
                             sub_total,
+                            window,
                             cx,
                         );
                         sub_list = sub_list.child(child_row);
@@ -1228,6 +1263,7 @@ impl SettingsView {
     /// Renders inline form to add a new button.
     pub(super) fn render_toolbar_add_button_form(&self, _window: &Window, cx: &Context<Self>) -> gpui::Div {
         let theme = &self.theme;
+        let is_editing = self.toolbar_editing_path.is_some();
 
         let all_commands = self
             .weak_app
@@ -1535,7 +1571,8 @@ impl SettingsView {
             .child(icon_column);
 
         // ================= BOTTOM ACTIONS ROW =================
-        let can_save = self.toolbar_selected_command.is_some();
+        let can_save = self.toolbar_selected_command.is_some()
+            || (is_editing && self.toolbar_selected_icon.is_some());
 
         let actions_row = div()
             .flex()
@@ -1554,28 +1591,34 @@ impl SettingsView {
                             .hover(|h| h.bg(theme.accent_hover))
                             .text_color(theme.text_on_accent)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(cmd_id) = this.toolbar_selected_command.clone() {
-                                    let icon = this.toolbar_selected_icon.clone().unwrap_or_else(|| "inline-code".to_string());
-                                    let tooltip = if this.toolbar_custom_tooltip.is_empty() {
-                                        None
-                                    } else {
-                                        Some(this.toolbar_custom_tooltip.clone())
-                                    };
+                                let command = this.toolbar_selected_command.clone();
+                                let icon = this.toolbar_selected_icon.clone();
+                                let tooltip = if this.toolbar_custom_tooltip.is_empty() {
+                                    None
+                                } else {
+                                    Some(this.toolbar_custom_tooltip.clone())
+                                };
+                                if let Some(path) = this.toolbar_editing_path.clone() {
+                                    this.toolbar_save_edited_item(&path, command, icon, tooltip, cx);
+                                } else if let Some(cmd_id) = command {
                                     let new_btn = crate::toolbar::ToolbarItem::button(
                                         format!("tb-custom-{}", uuid::Uuid::new_v4().simple()),
                                         cmd_id,
-                                        icon,
+                                        icon.unwrap_or_else(|| "inline-code".to_string()),
                                         tooltip.as_deref(),
                                     );
                                     this.toolbar_add_item_at_target(new_btn, cx);
-                                    this.toolbar_add_button_open = false;
-                                    this.toolbar_selected_command = None;
-                                    this.toolbar_selected_icon = None;
-                                    this.toolbar_custom_tooltip.clear();
-                                    this.close_toolbar_command_popup(cx);
-                                    this.close_toolbar_icon_popup(cx);
-                                    cx.notify();
+                                } else {
+                                    return;
                                 }
+                                this.toolbar_add_button_open = false;
+                                this.toolbar_editing_path = None;
+                                this.toolbar_selected_command = None;
+                                this.toolbar_selected_icon = None;
+                                this.toolbar_custom_tooltip.clear();
+                                this.close_toolbar_command_popup(cx);
+                                this.close_toolbar_icon_popup(cx);
+                                cx.notify();
                             }))
                     })
                     .when(!can_save, |d| {
@@ -1585,7 +1628,11 @@ impl SettingsView {
                     })
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(self.t("settings.toolbar.save_button")),
+                    .child(self.t(if is_editing {
+                        "common.save"
+                    } else {
+                        "settings.toolbar.save_button"
+                    })),
             )
             .child(
                 div()
@@ -1601,6 +1648,7 @@ impl SettingsView {
                     .child(self.t("common.cancel"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toolbar_add_button_open = false;
+                        this.toolbar_editing_path = None;
                         this.toolbar_selected_command = None;
                         this.toolbar_selected_icon = None;
                         this.toolbar_custom_tooltip.clear();
@@ -1624,7 +1672,11 @@ impl SettingsView {
                     .text_sm()
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme.text_primary)
-                    .child(self.t("settings.toolbar.add_formatting_button")),
+                    .child(self.t(if is_editing {
+                        "settings.toolbar.edit_item"
+                    } else {
+                        "settings.toolbar.add_formatting_button"
+                    })),
             )
             .child(columns_row)
             .child(actions_row)
@@ -1744,8 +1796,100 @@ impl SettingsView {
             )
     }
 
+    /// Opens the item form pre-filled with an existing item so its command and icon can be changed.
+    pub(super) fn toolbar_start_edit_item(
+        &mut self,
+        item: &crate::toolbar::ToolbarItem,
+        path: &[usize],
+        cx: &mut Context<Self>,
+    ) {
+        self.toolbar_editing_path = Some(path.to_vec());
+        self.toolbar_add_button_open = true;
+        self.toolbar_add_dropdown_open = false;
+        self.toolbar_target_dropdown_id = None;
+        self.toolbar_command_dropdown_open = false;
+        self.toolbar_icon_dropdown_open = false;
+        self.toolbar_selected_command = item.command_id().map(str::to_string);
+        self.toolbar_selected_icon = item.icon().map(str::to_string);
+        self.toolbar_custom_tooltip = item.tooltip().unwrap_or_default().to_string();
+        self.close_toolbar_command_popup(cx);
+        self.close_toolbar_icon_popup(cx);
+        cx.notify();
+    }
+
+    /// Applies the form's command/icon/tooltip to the item at `path`, keeping its id and children.
+    pub(super) fn toolbar_save_edited_item(
+        &mut self,
+        path: &[usize],
+        command: Option<String>,
+        icon: Option<String>,
+        tooltip: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let vault_root = self
+            .weak_app
+            .upgrade()
+            .and_then(|a| a.read(cx).state.vault.as_ref().map(|v| v.root.clone()));
+        let mut items = crate::plugins::editor_toolbar::load_toolbar_config(vault_root.as_deref());
+
+        let Some((last, parents)) = path.split_last() else {
+            return;
+        };
+        let Some(list) = items_at_path_mut(&mut items, parents) else {
+            return;
+        };
+        let Some(target) = list.get_mut(*last) else {
+            return;
+        };
+        match &mut target.kind {
+            crate::toolbar::ToolbarItemKind::Button {
+                command_id,
+                icon: current_icon,
+                tooltip: current_tooltip,
+            } => {
+                if let Some(new_command) = command {
+                    *command_id = new_command;
+                }
+                if let Some(new_icon) = icon {
+                    *current_icon = new_icon;
+                }
+                *current_tooltip = tooltip;
+            }
+            crate::toolbar::ToolbarItemKind::Dropdown {
+                icon: current_icon,
+                tooltip: current_tooltip,
+                command: current_command,
+                ..
+            } => {
+                if let Some(new_icon) = icon {
+                    *current_icon = new_icon;
+                }
+                *current_tooltip = tooltip;
+                *current_command = command;
+            }
+            crate::toolbar::ToolbarItemKind::Separator => return,
+        }
+
+        self.toolbar_save_and_sync(items, None, cx);
+    }
+
+    /// Drops an in-progress edit when the item list is changed underneath it.
+    fn cancel_toolbar_edit(&mut self, cx: &mut Context<Self>) {
+        if self.toolbar_editing_path.is_none() {
+            return;
+        }
+        self.toolbar_editing_path = None;
+        self.toolbar_add_button_open = false;
+        self.toolbar_selected_command = None;
+        self.toolbar_selected_icon = None;
+        self.toolbar_custom_tooltip.clear();
+        self.close_toolbar_command_popup(cx);
+        self.close_toolbar_icon_popup(cx);
+    }
+
     /// Moves a toolbar item up or down at a hierarchical path.
     pub(super) fn toolbar_move_item_at_path(&mut self, path: &[usize], up: bool, cx: &mut Context<Self>) {
+        self.cancel_toolbar_edit(cx);
         let vault_root = self
             .weak_app
             .upgrade()
@@ -1782,6 +1926,7 @@ impl SettingsView {
 
     /// Deletes a toolbar item at a hierarchical path.
     pub(super) fn toolbar_delete_item_at_path(&mut self, path: &[usize], cx: &mut Context<Self>) {
+        self.cancel_toolbar_edit(cx);
         let vault_root = self
             .weak_app
             .upgrade()
@@ -1843,6 +1988,7 @@ impl SettingsView {
 
     /// Resets the toolbar configuration to defaults.
     pub(super) fn toolbar_reset_defaults(&mut self, cx: &mut Context<Self>) {
+        self.cancel_toolbar_edit(cx);
         let vault_root = self
             .weak_app
             .upgrade()
@@ -1880,6 +2026,7 @@ impl SettingsView {
 
     /// Imports toolbar configuration from JSON in clipboard.
     pub(super) fn toolbar_import_json(&mut self, cx: &mut Context<Self>) {
+        self.cancel_toolbar_edit(cx);
         let clip_text = cx.read_from_clipboard().and_then(|item| item.text());
         let Some(text) = clip_text else {
             self.toolbar_status_msg = Some(self.t("settings.toolbar.status.clipboard_empty"));
@@ -2042,6 +2189,7 @@ impl SettingsView {
         if source.is_empty() || source.len() != target.len() {
             return;
         }
+        self.cancel_toolbar_edit(cx);
         let parent_len = source.len() - 1;
         if source[..parent_len] != target[..parent_len] {
             return;

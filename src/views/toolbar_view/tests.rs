@@ -1,4 +1,7 @@
+use super::drag::drag_owner_matches;
 use super::strip::toolbar_visible_count;
+use super::ToolbarDragState;
+use crate::workspace::LeafId;
 
 /// Widths of the bundled toolbar: 32px buttons, 44px dropdowns, 11px separators.
 fn default_widths() -> Vec<f32> {
@@ -67,4 +70,33 @@ fn items_after_the_cut_never_return_to_the_strip() {
             "last icon leaked onto the strip at {available}px"
         );
     }
+}
+
+fn drag_armed_in(leaf_id: Option<LeafId>) -> ToolbarDragState {
+    ToolbarDragState {
+        leaf_id,
+        toolbar_id: "editor".into(),
+        source_id: "bold".into(),
+        start_x: 0.0,
+        pointer_x: 0.0,
+        pointer_y: 0.0,
+        is_dragging: false,
+        target_id: None,
+        can_drag: true,
+    }
+}
+
+#[test]
+fn a_toolbar_drag_belongs_only_to_the_pane_that_armed_it() {
+    // Every pane draws the same toolbar id. A release in another pane must not see
+    // (and clear) this drag, or its own click finds no armed press and does nothing.
+    let left = Some(LeafId::new());
+    let right = Some(LeafId::new());
+    let drag = drag_armed_in(left);
+
+    assert!(drag_owner_matches(&drag, left, "editor"));
+    assert!(!drag_owner_matches(&drag, right, "editor"));
+    assert!(!drag_owner_matches(&drag, None, "editor"));
+    // A pane draws more than one toolbar: the id still has to match.
+    assert!(!drag_owner_matches(&drag, left, "bottom"));
 }

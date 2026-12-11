@@ -18,11 +18,33 @@ mod close;
 mod doc_lifecycle;
 mod documents;
 mod cloud_sync;
+mod tab_move;
 
 pub fn app_data_dir() -> PathBuf {
-    dirs::data_dir()
-        .map(|d| resolve_app_data_dir(&d))
-        .unwrap_or_else(|| PathBuf::from("./data"))
+    // Unit tests build real `AppState`s (which load the session and save it on
+    // navigation). Never let them read or write the user's data directory:
+    // every test run gets a throwaway one, shared by the whole process so the
+    // app threads still see the same files.
+    #[cfg(test)]
+    {
+        use std::sync::OnceLock;
+        static TEST_DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+        TEST_DIR
+            .get_or_init(|| {
+                tempfile::Builder::new()
+                    .prefix("vibecodium-test-data-")
+                    .tempdir()
+                    .expect("create isolated test app data dir")
+            })
+            .path()
+            .to_path_buf()
+    }
+    #[cfg(not(test))]
+    {
+        dirs::data_dir()
+            .map(|d| resolve_app_data_dir(&d))
+            .unwrap_or_else(|| PathBuf::from("./data"))
+    }
 }
 
 pub fn resolve_app_data_dir(data_dir: &Path) -> PathBuf {
@@ -122,14 +144,12 @@ pub struct NoteSettings {
 }
 
 
+fn default_graph_scale() -> f32 {
+    1.0
+}
+
 fn default_ribbon_hidden() -> Vec<String> {
-    vec![
-        "ribbon-quick-switcher".to_string(),
-        "ribbon-graph".to_string(),
-        "ribbon-canvas".to_string(),
-        "ribbon-template".to_string(),
-        "ribbon-drawing".to_string(),
-    ]
+    crate::ribbon::default_hidden_items()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,6 +174,21 @@ pub struct SessionState {
     /// Open sidebar panel (file tree vs search). Defaults to files.
     #[serde(default)]
     pub sidebar_mode: crate::views::sidebar::SidebarMode,
+    /// Right-sidebar outline panel was open when the app closed.
+    #[serde(default)]
+    pub right_sidebar_outline_open: bool,
+    /// Built-in right-sidebar panel selected when the app closed.
+    #[serde(default)]
+    pub right_sidebar_panel: Option<String>,
+    /// Plugin leaf that was active in the right sidebar when the app closed.
+    #[serde(default)]
+    pub right_sidebar_leaf: Option<String>,
+    /// Right sidebar width in pixels (restored when at least 160; no upper limit).
+    #[serde(default)]
+    pub right_sidebar_width: f32,
+    /// Whether the right sidebar was expanded when the app closed.
+    #[serde(default = "default_true")]
+    pub right_sidebar_collapsed: bool,
     /// Whether the window is kept above all other windows.
     #[serde(default)]
     pub always_on_top: bool,
@@ -175,12 +210,18 @@ pub struct SessionState {
     /// Bookmarks matching Obsidian format.
     #[serde(default)]
     pub bookmarks: crate::views::sidebar::bookmarks::BookmarksData,
+    /// Expanded bookmark group titles in the sidebar bookmarks view.
+    #[serde(default)]
+    pub expanded_bookmark_groups: HashSet<String>,
     /// Recent files matching recent-files-obsidian plugin.
     #[serde(default)]
     pub recent_files: crate::views::sidebar::recent_files::RecentFilesData,
     /// Sort order of the recent files sidebar list.
     #[serde(default)]
     pub recent_files_sort_order: crate::views::sidebar::recent_files::RecentFilesSortOrder,
+    /// Last zoom scale of the Graph View, restored on reopen / relaunch.
+    #[serde(default = "default_graph_scale")]
+    pub graph_scale: f32,
 }
 
 
@@ -339,6 +380,11 @@ pub struct AppState {
     pub snapshot_plugins: Arc<arc_swap::ArcSwap<std::sync::Arc<[PluginInfo]>>>,
     pub file_tree: Vec<FileNode>,
     pub expanded_folders: HashSet<PathBuf>,
+    /// Folders collapsed by hand while the quick filter had auto-expanded them
+    /// to show the hits. Only valid for the query in `search_collapsed_query`.
+    pub search_collapsed_folders: HashSet<PathBuf>,
+    /// Query (trimmed, lowercase) the manual collapses above belong to.
+    pub search_collapsed_query: String,
     pub search_query: String,
     pub open_tabs: Vec<PathBuf>,
     /// Active empty-tab sentinel, if the current tab has no file on disk.
@@ -382,6 +428,9 @@ pub struct AppState {
     /// worker per AppState — the "Go to file" dialog and the sidebar panel
     /// both talk to it (reply ordering is per consumer via sequence numbers).
     pub search_worker: crate::search::worker::SearchWorker,
+    /// Per-vault wiki-link index: SQLite storage, queries on the UI thread,
+    /// rebuilding in the background.
+    pub(crate) wiki_index: crate::search::wiki::WikiIndex,
     /// Dropbox synchronization service. It owns its worker thread and writes
     /// remote changes to disk; the fs watcher below turns them into normal
     /// reload/close events for the UI.
@@ -497,6 +546,8 @@ impl AppState {
             snapshot_plugins,
             file_tree: Vec::new(),
             expanded_folders: session.expanded_folders.clone(),
+            search_collapsed_folders: HashSet::new(),
+            search_collapsed_query: String::new(),
             search_query: String::new(),
             open_tabs: valid_tabs,
             active_empty_tab: None,
@@ -531,6 +582,7 @@ impl AppState {
                 None,
                 settings.clone(),
             ),
+            wiki_index: crate::search::wiki::WikiIndex::spawn(None),
             sync,
             pending_file_deletions: HashMap::new(),
         };
@@ -591,6 +643,10 @@ impl AppState {
                             state.active_empty_tab = Some(empty_tab_path());
                         }
                         crate::workspace::TabContent::Plugin { .. } => {
+                            state.active_empty_tab = None;
+                        }
+                        crate::workspace::TabContent::Graph
+                        | crate::workspace::TabContent::FolderHierarchy => {
                             state.active_empty_tab = None;
                         }
                     }

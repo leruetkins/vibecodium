@@ -39,7 +39,8 @@
       "community_plugins": "सामुदायिक प्लगइन्स",
       "plugin_settings": "प्लगइन सेटिंग्स",
       "editor_toolbar": "संपादक टूलबार",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "इंटरफ़ेस सेटिंग्स",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Ctrl दबाए रखें ताकि कर्सर की स्थिति खुले टैब पॉपअप की तरह फ़ाइल सूची को चलाए। पकड़े रहने पर पहिया निष्क्रिय हो जाता है।",
       "swap_tab_bar_buttons": "टैब बार निर्माण बटन स्वैप करें",
       "swap_tab_bar_buttons_desc": "बाईं ओर नया टैब बटन '+' (सबसे बाईं ओर टैब खोलता है), और दाईं ओर नया नोट बटन (सबसे दाईं ओर टैब खोलता है)।",
+      "window_border": "विंडो बॉर्डर",
+      "window_border_desc": "जब विंडो अधिकतम न हो तो उसके चारों ओर पतली बॉर्डर बनाएं, ताकि डेस्कटॉप पर उसका किनारा दिखे।",
+      "window_shadow": "विंडो छाया",
+      "window_shadow_desc": "Windows पर विंडो के चारों ओर सिस्टम ड्रॉप शैडो दिखाएँ। बिना छाया वाले सपाट बॉर्डर के लिए बंद करें।",
+      "combine_right_sidebar_links": "लिंक और बैकलिंक संयोजित करें",
+      "combine_right_sidebar_links_desc": "दाएं साइडबार के एक ही पैनल में संकुचित की जा सकने वाली सूचियों के साथ बैकलिंक और आउटगोइंग लिंक एक साथ दिखाएं।",
+      "hide_empty_link_sections": "खाली लिंक अनुभाग छिपाएँ",
+      "hide_empty_link_sections_desc": "संयुक्त लिंक पैनल में बिना प्रविष्टियों वाले बैकलिंक, आउटगोइंग लिंक और छवि लिंक अनुभागों को छिपाता है।",
+      "graph_animate_common_links": "ग्राफ़ में साझा लिंक एनिमेट करें",
+      "graph_animate_common_links_desc": "ग्राफ़ व्यू में, दोनों सिरों के साझा नोड्स से गुजरने वाले लिंक (जैसे Shift से लिंक खींचते समय) एनिमेटेड डैश लाइनों के रूप में बनाए जाते हैं।",
+      "graph_link_direction_markers": "ग्राफ़ पर लिंक की दिशा",
+      "graph_link_direction_markers_desc": "चयनित नोट के लिंक की दिशा किनारे के बगल में एक छोटे तीर से दिखाएं: बाहर जाने वाले बाहर की ओर, अंदर आने वाले नोट की ओर। दो-तरफ़ा लिंक के तीर के दोनों सिरों पर नोक होती है।",
       "font_weight_semibold": "सेमीबोल्ड",
-      "font_weight_regular": "नियमित"
+      "font_weight_regular": "नियमित",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D ग्राफ़ मोड",
+      "graph_3d_mode_desc": "नोट ग्राफ़ को 3D परिप्रेक्ष्य में दिखाएं। घुमाने के लिए खाली स्थान खींचें, पैन करने के लिए दायाँ या मध्य बटन खींचें।"
     },
     "editor": {
       "title": "मार्कडाउन संपादक",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "नोट स्तंभ के दोनों ओर हल्के पट्टे। बंद करने पर वर्तमान पंक्ति का हाइलाइट पूरे संपादक की चौड़ाई तक फैलता है",
       "note_align": "नोट संरेखण",
       "note_align_desc": "नोट कॉलम का क्षैतिज संरेखण: केंद्र या बाएँ",
+      "properties_position": "गुण कहाँ दिखाएँ",
+      "properties_position_desc": "गुण नोट में या दाएँ साइडबार में दिखाएँ",
+      "properties_in_note": "नोट में",
+      "properties_in_sidebar": "दाएँ साइडबार में",
       "align_center": "केंद्र",
       "align_left": "बाएँ",
       "title_align": "शीर्षक संरेखण",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "विंडो के सापेक्ष फ़ाइल शीर्षक संरेखित करें: बाएँ या केंद्र",
       "title_align_editor": "शीर्षक स्थिति (संपादक की चौड़ाई)",
       "title_align_editor_desc": "नोट कॉलम के सापेक्ष फ़ाइल शीर्षक संरेखित करें: बाएँ या केंद्र",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "प्रकटीकरण पर सटीक कर्सर स्थिति",
       "exact_reveal_cursor_desc": "संक्षिप्त टैग और शीर्षकों का विस्तार करते समय कर्सर को क्लिक किए गए कॉलम पर रखें"
     },
@@ -177,7 +218,25 @@
       "daily_format": "फ़ाइल नाम प्रारूप",
       "daily_format_desc": "प्लेसहोल्डर: {{YYYY}} वर्ष, {{YY}} छोटा वर्ष, {{MM}}/{{M}} माह, {{DD}}/{{D}} दिन, {{HH}}/{{H}} घंटा, {{mm}}/{{m}} मिनट, {{ss}}/{{s}} सेकंड। बाकी पाठ जैसा है वैसा ही उपयोग होता है।",
       "daily_folder": "दैनिक नोट फ़ोल्डर",
-      "daily_folder_desc": "वॉल्ट रूट के सापेक्ष; खाली छोड़ने पर रूट उपयोग होता है"
+      "daily_folder_desc": "वॉल्ट रूट के सापेक्ष; खाली छोड़ने पर रूट उपयोग होता है",
+      "daily_enabled": "दैनिक नोट्स सक्षम करें",
+      "daily_enabled_desc": "साइडबार में दैनिक नोट बटन दिखाएँ",
+      "daily_template": "दैनिक नोट टेम्पलेट",
+      "daily_template_desc": "वॉल्ट में मौजूद Markdown नोट जो नए दैनिक नोट में कॉपी होता है",
+      "daily_presets": "दिनांक प्रारूप",
+      "daily_presets_desc": "तैयार उदाहरण; नीचे फ़ाइल नाम फ़ील्ड संपादन योग्य रहता है",
+      "daily_folder_pick": "फ़ोल्डर",
+      "daily_folder_pick_desc": "वॉल्ट से फ़ोल्डर चुनें या फ़िल्टर में नया पथ लिखें",
+      "daily_folder_root": "वॉल्ट रूट",
+      "daily_folder_search": "खोजें या फ़ोल्डर पथ लिखें",
+      "daily_folder_use": "लिखा गया पथ उपयोग करें",
+      "daily_template_none": "कोई टेम्पलेट नहीं",
+      "daily_template_search": "टेम्पलेट पथ खोजें या लिखें",
+      "daily_template_use": "लिखा गया पथ उपयोग करें",
+      "date_format": "दिनांक प्रारूप",
+      "date_format_desc": "टेम्पलेट्स में {{date}} का प्रारूप (जैसे YYYY-MM-DD)। {{date:...}}, {{yesterday}}, {{tomorrow}} समर्थित हैं।",
+      "time_format": "समय प्रारूप",
+      "time_format_desc": "टेम्पलेट्स में {{time}} का प्रारूप (जैसे HH:mm या hh:mm A)। {{time:...}} समर्थित है।"
     },
     "files": {
       "title": "फ़ाइलें और मीडिया",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "फ़ाइल पुनर्प्राप्ति",
           "desc": "डेटा हानि से बचाने के लिए स्वचालित स्थानीय स्नैपशॉटिंग"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. चिह्न:",
       "save_button": "सहेजें बटन",
       "add_formatting_button": "फ़ॉर्मेटिंग बटन जोड़ें",
+      "edit_item": "आइटम संपादित करें",
       "create_group_title": "ड्रॉपडाउन ग्रुप बनाएं",
       "select_group_icon": "समूह आइकन चुनें:",
       "create_group": "समूह बनाना",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "हल्की थीम",
-        "desc": "हल्के रूप के सक्रिय होने पर उपयोग किया जाने वाला थीम प्रीसेट"
-      },
-      "ui.darkTheme": {
-        "title": "गहरी थीम",
-        "desc": "गहरे रूप के सक्रिय होने पर उपयोग किया जाने वाला थीम प्रीसेट"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "हल्की थीम",
+          "desc": "हल्के रूप के सक्रिय होने पर उपयोग किया जाने वाला थीम प्रीसेट"
+        },
+        "darkTheme": {
+          "title": "गहरी थीम",
+          "desc": "गहरे रूप के सक्रिय होने पर उपयोग किया जाने वाला थीम प्रीसेट"
+        },
         "theme": {
           "title": "उपस्थिति थीम",
           "desc": "उपयोगकर्ता इंटरफ़ेस के लिए रंग थीम: सिस्टम, गहरा या हल्का"
@@ -401,9 +465,25 @@
           "title": "साइडबार स्मार्ट स्क्रॉल",
           "desc": "नोट्स स्विच करते समय सक्रिय फ़ाइल को स्वचालित रूप से साइडबार ट्री में केन्द्रित करें"
         },
+        "windowBorder": {
+          "title": "विंडो बॉर्डर",
+          "desc": "अधिकतम न की गई विंडो के चारों ओर पतली बॉर्डर"
+        },
+        "windowShadow": {
+          "title": "विंडो छाया",
+          "desc": "Windows पर विंडो के चारों ओर सिस्टम छाया"
+        },
         "swapTabBarButtons": {
           "title": "टैब बार निर्माण बटन स्वैप करें",
           "desc": "बाईं ओर नया टैब बटन '+' (सबसे बाईं ओर टैब खोलता है), दाईं ओर नया नोट बटन (सबसे दाईं ओर टैब खोलता है)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "लिंक और बैकलिंक संयोजित करें",
+          "desc": "दाएं साइडबार के एक ही पैनल में बैकलिंक और आउटगोइंग लिंक एक साथ दिखाएं"
+        },
+        "hideEmptyLinkSections": {
+          "title": "खाली लिंक अनुभाग छिपाएँ",
+          "desc": "दाएं साइडबार के संयुक्त पैनल में बिना प्रविष्टियों वाले लिंक अनुभागों को छिपाता है"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "नोट शीर्षक संरेखण (संपादक)",
           "desc": "नोट कॉलम के सापेक्ष फ़ाइल शीर्षक की स्थिति: बायां किनारा या मध्य"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "अनाथ फ़ाइलें ढूंढें",
     "create_folder_note": "फ़ोल्डर नोट बनाएँ",
     "move_attachments": "अनुलग्नक को उचित फ़ोल्डर में ले जाएं",
-    "no_matches": "कोई मेल नहीं"
+    "no_matches": "कोई मेल नहीं",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "टैब मोड़ें",
@@ -872,6 +983,9 @@
     "replace_all": "सभी बदलें",
     "mark_all": "सभी को चिह्नित करें",
     "delete_marked_lines": "चिह्नित पंक्तियाँ हटाएँ",
+    "code_lines_one": "{} पंक्ति",
+    "code_lines_few": "{} पंक्तियाँ",
+    "code_lines_many": "{} पंक्तियाँ",
     "prev_match": "पिछला मेल",
     "next_match": "अगला मेल",
     "close_search": "खोज बंद करें",
@@ -893,8 +1007,13 @@
     "note_width": "नोट की चौड़ाई: {} px",
     "note_width_reset": "नोट की चौड़ाई रीसेट करें (100%)",
     "context": {
+      "fold_this_block": "इस ब्लॉक को संकुचित करें",
+      "fold_all_blocks": "नोट के सभी ब्लॉक संकुचित करें",
+      "unfold_all_blocks": "नोट के सभी ब्लॉक विस्तारित करें",
       "insert_link": "लिंक डालें",
       "insert_external_link": "बाहरी लिंक डालें",
+      "insert_uri": "URI डालें",
+      "choose_link_target": "फ़ाइल या फ़ोल्डर चुनें...",
       "search_for": "निम्न को खोजें \"{}\"",
       "search": "खोज...",
       "extract_selection": "वर्तमान चयन निकालें...",
@@ -947,7 +1066,14 @@
       "table_align_right": "दाएँ संरेखित करें",
       "table_delete_row": "पंक्ति को हटाएं",
       "table_delete_column": "कॉलम हटाएं",
-      "table_delete_table": "तालिका हटाएँ"
+      "table_delete_table": "तालिका हटाएँ",
+      "grammar_subject": "कर्ता",
+      "grammar_predicate": "विधेय",
+      "grammar_definition": "विशेषण",
+      "grammar_object": "कर्म",
+      "grammar_adverbial": "क्रिया-विशेषण",
+      "grammar_address": "संबोधन",
+      "grammar_introductory": "निवेशक शब्द"
     },
     "toolbar": {
       "undo": "पूर्ववत करें",
@@ -963,7 +1089,14 @@
       "lists": "सूचियाँ",
       "alignment": "संरेखण",
       "more_actions": "अधिक क्रियाएँ",
-      "submenu": "उपमेनू"
+      "submenu": "उपमेनू",
+      "grammar": "वाक्य विश्लेषण"
+    },
+    "link_picker": {
+      "search": "फ़ाइलें और फ़ोल्डर फ़िल्टर करें...",
+      "all_folders": "सभी फ़ोल्डर",
+      "folder": "फ़ोल्डर",
+      "no_matches": "कोई मिलान नहीं मिला"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "इंडेक्स पथ कॉपी किया गया: {}"
   },
   "app": {
+    "outline": {
+      "title": "रूपरेखा",
+      "empty": "कोई शीर्षक नहीं"
+    },
+    "right_sidebar": {
+      "links": "लिंक",
+      "no_links": "कोई लिंक नहीं",
+      "no_backlinks": "कोई बैकलिंक नहीं",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "अन्य दस्तावेज़ इस फ़ाइल से लिंक हैं",
+      "subtitle": "फ़ाइल \"{old}\" को {count} दस्तावेज़ों द्वारा संदर्भित किया गया है। क्या चयनित फ़ाइलों में लिंक को \"{new}\" से अपडेट करें?",
+      "selected_count": "चयनित: {checked} / {total}",
+      "select_all": "सभी चुनें",
+      "deselect_all": "चयन हटाएं",
+      "yes": "हाँ",
+      "no": "नहीं",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "छवि फ़ाइल हटाएं?",
+      "subtitle": "आप इस नोट से \"{name}\" का लिंक हटा रहे हैं। क्या आप फ़ोल्डर से छवि फ़ाइल भी हटाना चाहते हैं?",
+      "referenced_warning": "चेतावनी: इस वॉल्ट के अन्य नोट अभी भी इस छवि का संदर्भ देते हैं।",
+      "keep_file": "केवल लिंक हटाएं",
+      "delete_file": "फ़ाइल हटाएं",
+      "delete_error": "छवि फ़ाइल हटाने में विफल: {error}"
+    },
+    "properties": {
+      "title": "गुण",
+      "no_note": "कोई सक्रिय नोट नहीं",
+      "property_type": "प्रॉपर्टी प्रकार",
+      "add_property": "गुण जोड़ें",
+      "name_placeholder": "गुण का नाम",
+      "empty_value": "खाली",
+      "add_item_placeholder": "जोड़ें...",
+      "add_tag_placeholder": "टैग जोड़ें...",
+      "delete_property": "हटाएं",
+      "type_text": "टेक्स्ट",
+      "type_list": "सूची",
+      "type_tags": "टैग",
+      "type_number": "संख्या",
+      "type_checkbox": "चेकबॉक्स",
+      "type_date": "दिनांक",
+      "type_datetime": "दिनांक और समय",
+      "add_tag_entry": "नया टैग बनाएं",
+      "add_value_entry": "मान जोड़ें"
+    },
     "search_placeholder": "त्वरित तिजोरी खोज...",
+    "middle_scroll_hint": "⇅ मध्य बटन से स्क्रॉल — माउस घुमाएँ, बटन छोड़ें",
+    "middle_scroll_hint_short": "⇅ मध्य बटन से स्क्रॉल",
     "more_options": {
       "property_added": "संपत्ति नोट में जोड़ी गई",
       "show_backlinks": "बैकलिंक दिखाएँ",
@@ -1049,8 +1234,11 @@
       "new_drawing": "नई ड्राइंग",
       "sync_reload": "सिंक/पुनः लोड करें",
       "trash": "कचरा",
-      "hide_panel": "लंबवत पैनल छिपाएँ"
-    }
+      "hide_panel": "लंबवत पैनल छिपाएँ",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "टेम्पलेट का नाम दर्ज करें...",
+    "template_picker_empty": "कोई टेम्पलेट नहीं मिला"
   },
   "command": {
     "close_tab": "टैब बंद करें",
@@ -1061,6 +1249,224 @@
     "split_down": "नीचे विभाजित करें",
     "export_pdf": "PDF में निर्यात करें",
     "unused_attachments": "अप्रयुक्त अनुलग्नक खोजें",
-    "export_markdown_zip": "नोट को Markdown (zip) में निर्यात करें"
+    "export_markdown_zip": "नोट को Markdown (zip) में निर्यात करें",
+    "open_graph": "ग्राफ़ दृश्य खोलें",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "ग्राफ़",
+    "unresolved": "अनसुलझा",
+    "link_added": "लिंक गुणों में जोड़ा गया",
+    "link_exists": "लिंक पहले से गुणों में है",
+    "link_hint": "लिंक करने के लिए नोट पर छोड़ें",
+    "link_created": "लिंक बनाया गया",
+    "undo": "पूर्ववत करें",
+    "link_removed": "लिंक हटाया गया",
+    "menu_new_link": "नया लिंक बनाएं",
+    "menu_delete_outgoing": "आउटगोइंग लिंक हटाएं",
+    "menu_delete_incoming": "इनकमिंग लिंक हटाएं",
+    "menu_delete_link": "लिंक हटाएं",
+    "links_removed": "लिंक हटाए गए: {}",
+    "links_restored": "लिंक पुनर्स्थापित किए गए",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "प्रदर्शन और बल",
+    "settings_display": "प्रदर्शन",
+    "settings_forces": "बल",
+    "settings_node_scale": "नोड आकार",
+    "settings_label_scale": "लेबल आकार",
+    "settings_depth_contrast": "3D गहराई कंट्रास्ट",
+    "settings_fade_overlapping_labels": "ओवरलैप लेबल धुंधला करें",
+    "settings_repulsion": "प्रतिकर्षण",
+    "settings_link_distance": "लिंक दूरी",
+    "settings_center_force": "केंद्र बल",
+    "menu_focus_node": "नोट पर ज़ूम करें",
+    "search_title": "खोज",
+    "search_placeholder": "नोट खोजें...",
+    "handshake_title": "हैंडशेक",
+    "handshake_routes": "मार्ग",
+    "handshake_max_handshakes": "अधिकतम हैंडशेक",
+    "handshake_max_routes": "दिखाए गए मार्ग",
+    "handshake_exclude_title": "बहिष्कृत नोट्स",
+    "handshake_exclude_placeholder": "नोट बहिष्कृत करें...",
+    "handshake_empty": "कोई अप्रत्यक्ष कनेक्शन नहीं",
+    "handshake_count_one": "{} हैंडशेक",
+    "handshake_count_few": "{} हैंडशेक",
+    "handshake_count_many": "{} हैंडशेक",
+    "menu_filter": "फ़िल्टर",
+    "menu_handshake": "हैंडशेक",
+    "menu_handshake_from": "फ़ील्ड A में जोड़ें",
+    "menu_handshake_to": "फ़ील्ड B में जोड़ें",
+    "menu_add": "जोड़ें",
+    "menu_exclude": "बहिष्कृत करें",
+    "filters_title": "फ़िल्टर",
+    "filters_include_title": "फ़िल्टर",
+    "filters_exclude_title": "उल्टा फ़िल्टर",
+    "filters_placeholder": "फ़िल्टर: path:, tag:, -...",
+    "filter_tags": "टैग",
+    "filter_attachments": "अटैचमेंट",
+    "filter_existing_only": "केवल मौजूद फ़ाइलें",
+    "filter_orphans": "अनाथ नोट्स",
+    "filter_neighbors": "जुड़े हुए नोट्स",
+    "filters_exclude_placeholder": "निकालें: नोट, path:, #टैग..."
+  },
+  "notifications": {
+    "title": "सूचनाएं",
+    "clear_all": "सभी साफ़ करें",
+    "empty": "अभी कोई सूचना नहीं"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "सभी उपकरणों",
+      "playback": "आउटपुट डिवाइस",
+      "playbackHint": "कंप्यूटर ऑडियो कहां से लिया गया है. \"सभी डिवाइस\" सबसे सुरक्षित हैं: कॉल हेडफ़ोन के माध्यम से चल सकती है, स्पीकर के माध्यम से नहीं। यदि चुने हुए को अनप्लग कर दिया जाता है, तो उसके वापस आने तक सभी को सुना जाता है।"
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "चयनित माइक्रोफ़ोन डिस्कनेक्ट हो गया है - \"{}\" का उपयोग करके।",
+      "playbackFallback": "चयनित आउटपुट डिवाइस डिस्कनेक्ट हो गया है - सभी को सुन रहा हूँ।"
+    },
+    "writingTo": "\"{}\" को लिखना"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

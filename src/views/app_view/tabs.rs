@@ -129,6 +129,7 @@ impl AppView {
                     wrap_cols,
                     Some(&typography),
                     false,
+                    &view.collapsed_code_blocks,
                     initial,
                     |line, line_text| {
                         // A background pane never reveals a cell: its grid is
@@ -212,7 +213,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_leaf_tab_internal(leaf_id, tab_index, false, window, cx);
+        self.select_leaf_tab_internal(leaf_id, tab_index, false, true, window, cx);
     }
 
     pub fn select_leaf_tab_forced(
@@ -222,7 +223,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_leaf_tab_internal(leaf_id, tab_index, true, window, cx);
+        self.select_leaf_tab_internal(leaf_id, tab_index, true, true, window, cx);
     }
 
     pub(super) fn select_leaf_tab_internal(
@@ -230,6 +231,7 @@ impl AppView {
         leaf_id: crate::workspace::LeafId,
         tab_index: usize,
         forced: bool,
+        center_in_sidebar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -245,6 +247,8 @@ impl AppView {
                     }
                     crate::workspace::TabContent::Empty => false,
                     crate::workspace::TabContent::Plugin { .. } => false,
+                    crate::workspace::TabContent::Graph => false,
+                    crate::workspace::TabContent::FolderHierarchy => false,
                 }
             } else {
                 false
@@ -254,6 +258,28 @@ impl AppView {
         };
 
         if same_tab && !forced && !active_doc_missing {
+            if center_in_sidebar {
+                if let Some(doc_path) = self
+                    .state
+                    .leaves
+                    .get(&leaf_id)
+                    .and_then(|l| l.tabs.get(tab_index))
+                    .and_then(|t| match &t.content {
+                        crate::workspace::TabContent::Document { id } => {
+                            self.state.document_path(*id).map(|p| p.to_path_buf())
+                        }
+                        _ => None,
+                    })
+                {
+                    // Clicking the active note's tab focuses its file in the
+                    // explorer, same as the file-name breadcrumb: a folder
+                    // picked in the tree must not keep the selection.
+                    self.selected_sidebar_folder = None;
+                    self.state.reveal_path_in_tree(&doc_path);
+                    self.need_scroll_sidebar_to_active.set(true);
+                    cx.notify();
+                }
+            }
             return;
         }
 
@@ -310,6 +336,8 @@ impl AppView {
         }
 
         // 3. Load incoming leaf's active tab
+        let mut center_doc_path = None;
+        let mut need_init_fh_tab = false;
         if let Some(leaf) = self.state.leaves.get(&leaf_id) {
             if let Some(tab) = leaf.active_tab() {
                 match &tab.content {
@@ -321,6 +349,7 @@ impl AppView {
                         self.last_wrap_cols = target_wrap_cols;
                         let typography = self.editor_typography();
 
+                        let mut activated_doc_path = None;
                         if let Some(doc) = self.state.documents.get_mut(&doc_id) {
                             let doc_path = doc.path.clone();
                             let lines_total = doc.line_index.lines();
@@ -347,8 +376,14 @@ impl AppView {
                             self.need_reveal_cursor = false;
                             self.layout_settle_frames.set(SCROLL_SETTLE_FRAMES);
 
+                            activated_doc_path = Some(doc_path);
+                        }
+                        if let Some(doc_path) = activated_doc_path {
                             self.state.active_empty_tab = None;
-                            self.state.session.active_note = Some(doc_path);
+                            self.state.session.active_note = Some(doc_path.clone());
+                            if center_in_sidebar {
+                                center_doc_path = Some(doc_path);
+                            }
                         }
                     }
                     crate::workspace::TabContent::Empty => {
@@ -359,6 +394,15 @@ impl AppView {
                     crate::workspace::TabContent::Plugin { view_id } => {
                         self.state.active_empty_tab = None;
                         self.active_center_leaf = Some(view_id.clone());
+                    }
+                    crate::workspace::TabContent::Graph => {
+                        self.state.active_empty_tab = None;
+                        self.active_center_leaf = None;
+                    }
+                    crate::workspace::TabContent::FolderHierarchy => {
+                        self.state.active_empty_tab = None;
+                        self.active_center_leaf = None;
+                        need_init_fh_tab = self.folder_hierarchy_tab.is_none();
                     }
                 }
             } else {
@@ -375,9 +419,39 @@ impl AppView {
             }).collect();
             self.state.session.open_tabs = self.state.open_tabs.clone();
         }
+        if need_init_fh_tab {
+            self.ensure_folder_hierarchy_tab_state(cx);
+        }
+        if let Some(doc_path) = center_doc_path {
+            self.state.reveal_path_in_tree(&doc_path);
+            self.need_scroll_sidebar_to_active.set(true);
+        }
 
         window.focus(&self.focus_handle);
         cx.notify();
+    }
+
+    /// Cycles the tabs of one pane from a wheel event over its tab strip.
+    /// Reuses the normal selection path, so the pane becomes active too.
+    pub(crate) fn cycle_leaf_tab_by_wheel(
+        &mut self,
+        leaf_id: crate::workspace::LeafId,
+        dir: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((current, count)) = self
+            .state
+            .leaves
+            .get(&leaf_id)
+            .map(|leaf| (leaf.active_tab_index, leaf.tabs.len()))
+        else {
+            return;
+        };
+        let Some(next) = super::tab_bar::wheel::next_tab_index(current, count, dir) else {
+            return;
+        };
+        self.select_leaf_tab(leaf_id, next, window, cx);
     }
 
     /// Selects a tab within a leaf by its TabId.
@@ -422,13 +496,14 @@ impl AppView {
         if self.state.finish_close_leaf_tab(leaf_id, tab_index).is_err() {
             return;
         }
+        self.prune_graph_views();
 
         let active = self.state.workspace.active_leaf;
         let active_idx = self.state.leaves.get(&active).map(|l| l.active_tab_index).unwrap_or(0);
         if was_active_tab || leaf_id != active {
             self.select_leaf_tab_forced(active, active_idx, window, cx);
         } else {
-            self.select_leaf_tab(active, active_idx, window, cx);
+            self.select_leaf_tab_internal(active, active_idx, false, false, window, cx);
         }
         self.layout_settle_frames.set(SCROLL_SETTLE_FRAMES);
         cx.notify();

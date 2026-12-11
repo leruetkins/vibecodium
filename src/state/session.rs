@@ -25,6 +25,11 @@ impl Default for SessionState {
             sidebar_scroll_top: 0.0,
             sidebar_width: 0.0,
             sidebar_mode: crate::views::sidebar::SidebarMode::default(),
+            right_sidebar_outline_open: false,
+            right_sidebar_panel: None,
+            right_sidebar_leaf: None,
+            right_sidebar_width: 0.0,
+            right_sidebar_collapsed: true,
             always_on_top: false,
             find_replace_open: false,
             known_vaults: Vec::new(),
@@ -32,8 +37,10 @@ impl Default for SessionState {
             ribbon_order: Vec::new(),
             ribbon_visible: true,
             bookmarks: crate::views::sidebar::bookmarks::BookmarksData::default(),
+            expanded_bookmark_groups: HashSet::new(),
             recent_files: crate::views::sidebar::recent_files::RecentFilesData::default(),
             recent_files_sort_order: crate::views::sidebar::recent_files::RecentFilesSortOrder::default(),
+            graph_scale: default_graph_scale(),
         }
     }
 }
@@ -48,6 +55,13 @@ impl SessionState {
         };
 
         // Populate note_states from cursor_positions if note_states is empty
+        state.graph_scale = if state.graph_scale.is_finite() {
+            state
+                .graph_scale
+                .clamp(crate::graph::ZOOM_MIN, crate::graph::ZOOM_MAX)
+        } else {
+            1.0
+        };
         for (p, &pos) in &state.cursor_positions {
             state.note_states.entry(p.clone()).or_insert_with(|| NoteSettings {
                 cursor_offset: pos,

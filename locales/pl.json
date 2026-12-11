@@ -39,7 +39,8 @@
       "community_plugins": "Wtyczki społecznościowe",
       "plugin_settings": "Ustawienia wtyczki",
       "editor_toolbar": "Pasek narzędzi edytora",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "Ustawienia interfejsu",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Przytrzymaj klawisz Ctrl, aby pozycja kursora sterowała listą plików, podobnie jak wyskakujące okienko otwartych kart. Koło jest wyłączone, gdy jest przytrzymywane.",
       "swap_tab_bar_buttons": "Zamień przyciski tworzenia paska zakładek",
       "swap_tab_bar_buttons_desc": "Przycisk nowej karty „+” po lewej stronie (otwiera kartę po lewej stronie) i przycisk nowej notatki po prawej stronie (otwiera kartę po prawej stronie).",
+      "window_border": "Obramowanie okna",
+      "window_border_desc": "Rysuje cienką ramkę wokół okna, gdy nie jest zmaksymalizowane, aby jego krawędź była widoczna na pulpicie.",
+      "window_shadow": "Cień okna",
+      "window_shadow_desc": "Rysuj cień systemowy wokół okna w systemie Windows. Wyłącz, aby uzyskać płaską ramkę bez cienia.",
+      "combine_right_sidebar_links": "Połącz linki i linki zwrotne",
+      "combine_right_sidebar_links_desc": "Pokazuj linki zwrotne i wychodzące razem w jednym panelu prawego paska bocznego ze zwijanymi listami.",
+      "hide_empty_link_sections": "Ukrywaj puste sekcje linków",
+      "hide_empty_link_sections_desc": "Ukrywa sekcje linków zwrotnych, wychodzących i linków do obrazów bez wpisów w połączonym panelu linków.",
+      "graph_animate_common_links": "Animuj wspólne połączenia na grafie",
+      "graph_animate_common_links_desc": "W widoku grafu połączenia przechodzące przez węzły wspólne dla obu końców (np. podczas przeciągania połączenia z klawiszem Shift) są rysowane jako animowane linie przerywane.",
+      "graph_link_direction_markers": "Kierunek połączeń na grafie",
+      "graph_link_direction_markers_desc": "Pokazuje kierunek połączeń zaznaczonej notatki jako małą strzałkę obok linii: wychodzące wskazują na zewnątrz, przychodzące — do notatki. Połączenie wzajemne ma groty na obu końcach.",
       "font_weight_semibold": "Półpogrubiony",
-      "font_weight_regular": "Regularny"
+      "font_weight_regular": "Regularny",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "Tryb grafu 3D",
+      "graph_3d_mode_desc": "Wyświetlaj graf notatek w perspektywie 3D. Przeciągnij tło, aby obracać, prawym lub środkowym przyciskiem, aby przesuwać."
     },
     "editor": {
       "title": "Edytor Markdownów",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "Blade pasy po obu stronach kolumny notatki. Gdy wyłączone, podświetlenie bieżącej linii rozciąga się na całą szerokość edytora",
       "note_align": "Wyrównanie notatki",
       "note_align_desc": "Wyrównanie poziome kolumny notatki: do środka lub do lewej",
+      "properties_position": "Gdzie pokazywać właściwości",
+      "properties_position_desc": "Pokazuj właściwości w notatce lub w prawym pasku bocznym",
+      "properties_in_note": "W notatce",
+      "properties_in_sidebar": "W prawym pasku bocznym",
       "align_center": "Środek",
       "align_left": "Do lewej",
       "title_align": "Wyrównanie tytułu",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "Wyrównanie tytułu dokumentu względem okna: do lewej lub wyśrodkowany",
       "title_align_editor": "Pozycja tytułu (szerokość edytora)",
       "title_align_editor_desc": "Wyrównanie tytułu dokumentu względem kolumny notatki: do lewej lub wyśrodkowany",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "Dokładne pozycjonowanie kursora przy odsłonięciu",
       "exact_reveal_cursor_desc": "Podczas rozwijania zwiniętych tagów i nagłówków trzymaj kursor w klikniętej kolumnie"
     },
@@ -177,7 +218,25 @@
       "daily_format": "Format nazwy pliku",
       "daily_format_desc": "Znaczniki: {{YYYY}} rok, {{YY}} krótki rok, {{MM}}/{{M}} miesiąc, {{DD}}/{{D}} dzień, {{HH}}/{{H}} godzina, {{mm}}/{{m}} minuta, {{ss}}/{{s}} sekunda. Pozostały tekst jest używany bez zmian.",
       "daily_folder": "Folder notatek dziennych",
-      "daily_folder_desc": "Względem katalogu głównego; pusty oznacza katalog główny"
+      "daily_folder_desc": "Względem katalogu głównego; pusty oznacza katalog główny",
+      "daily_enabled": "Włącz notatki dzienne",
+      "daily_enabled_desc": "Pokazuj przycisk notatki dziennej na pasku bocznym",
+      "daily_template": "Szablon notatki dziennej",
+      "daily_template_desc": "Notatka Markdown ze skarbca kopiowana do nowej notatki dziennej",
+      "daily_presets": "Format daty",
+      "daily_presets_desc": "Gotowe przykłady; pole nazwy pliku poniżej pozostaje edytowalne",
+      "daily_folder_pick": "Folder",
+      "daily_folder_pick_desc": "Wybierz folder z repozytorium lub wpisz nową ścieżkę w filtrze",
+      "daily_folder_root": "Katalog główny repozytorium",
+      "daily_folder_search": "Szukaj lub wpisz ścieżkę folderu",
+      "daily_folder_use": "Użyj wpisanej ścieżki",
+      "daily_template_none": "Brak szablonu",
+      "daily_template_search": "Szukaj lub wpisz ścieżkę szablonu",
+      "daily_template_use": "Użyj wpisanej ścieżki",
+      "date_format": "Format daty",
+      "date_format_desc": "Format dla {{date}} w szablonach (np. YYYY-MM-DD lub DD.MM.YYYY). Obsługuje {{date:...}}, {{yesterday}}, {{tomorrow}}.",
+      "time_format": "Format czasu",
+      "time_format_desc": "Format dla {{time}} w szablonach (np. HH:mm lub HH:mm:ss). Obsługuje {{time:...}}."
     },
     "files": {
       "title": "Pliki i multimedia",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "Odzyskiwanie plików",
           "desc": "Automatyczne lokalne migawki w celu ochrony przed utratą danych"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. Ikona:",
       "save_button": "Przycisk Zapisz",
       "add_formatting_button": "Dodaj przycisk formatowania",
+      "edit_item": "Edytuj element",
       "create_group_title": "Utwórz grupę rozwijaną",
       "select_group_icon": "Wybierz ikonę grupy:",
       "create_group": "Utwórz grupę",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "Jasny motyw",
-        "desc": "Ustawienie wstępne motywu używane, gdy aktywny jest jasny wygląd"
-      },
-      "ui.darkTheme": {
-        "title": "Ciemny motyw",
-        "desc": "Ustawienie wstępne motywu używane, gdy aktywny jest ciemny wygląd"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "Jasny motyw",
+          "desc": "Ustawienie wstępne motywu używane, gdy aktywny jest jasny wygląd"
+        },
+        "darkTheme": {
+          "title": "Ciemny motyw",
+          "desc": "Ustawienie wstępne motywu używane, gdy aktywny jest ciemny wygląd"
+        },
         "theme": {
           "title": "Motyw wyglądu",
           "desc": "Motyw kolorystyczny interfejsu użytkownika: systemowy, ciemny lub jasny"
@@ -401,9 +465,25 @@
           "title": "Inteligentne przewijanie paska bocznego",
           "desc": "Automatycznie wyśrodkuj aktywny plik w drzewie paska bocznego podczas przełączania notatek"
         },
+        "windowBorder": {
+          "title": "Obramowanie okna",
+          "desc": "Cienka ramka wokół niezamaksymalizowanego okna"
+        },
+        "windowShadow": {
+          "title": "Cień okna",
+          "desc": "Cień systemowy wokół okna w systemie Windows"
+        },
         "swapTabBarButtons": {
           "title": "Przyciski tworzenia paska zakładek Zamień",
           "desc": "Przycisk nowej karty „+” po lewej stronie (otwiera kartę po lewej stronie), przycisk nowej notatki po prawej stronie (otwiera kartę po prawej stronie)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "Połącz linki i linki zwrotne",
+          "desc": "Pokazuj linki zwrotne i wychodzące razem w jednym panelu prawego paska bocznego"
+        },
+        "hideEmptyLinkSections": {
+          "title": "Ukrywaj puste sekcje linków",
+          "desc": "Ukrywa sekcje linków bez wpisów w połączonym panelu prawego paska bocznego"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "Wyrównanie tytułu notatki (edytor)",
           "desc": "Pozycja tytułu pliku względem kolumny notatki: lewa krawędź lub wyśrodkowana"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "Znajdź osierocone pliki",
     "create_folder_note": "Utwórz notatkę folderu",
     "move_attachments": "Przenieś załącznik do odpowiedniego folderu",
-    "no_matches": "Brak dopasowań"
+    "no_matches": "Brak dopasowań",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Złóż zakładki",
@@ -872,6 +983,9 @@
     "replace_all": "Zamień wszystko",
     "mark_all": "Zaznacz wszystko",
     "delete_marked_lines": "Usuń zaznaczone linie",
+    "code_lines_one": "{} linia",
+    "code_lines_few": "{} linie",
+    "code_lines_many": "{} linii",
     "prev_match": "Poprzednie wystąpienie",
     "next_match": "Następne wystąpienie",
     "close_search": "Zamknij wyszukiwanie",
@@ -893,8 +1007,13 @@
     "note_width": "Szerokość notatki: {} px",
     "note_width_reset": "Zresetuj szerokość notatki (100%)",
     "context": {
+      "fold_this_block": "Zwiń ten blok",
+      "fold_all_blocks": "Zwiń wszystkie bloki w notatce",
+      "unfold_all_blocks": "Rozwiń wszystkie bloki w notatce",
       "insert_link": "Wstaw link",
       "insert_external_link": "Wstaw link zewnętrzny",
+      "insert_uri": "Wstaw URI",
+      "choose_link_target": "Wybierz plik lub folder...",
       "search_for": "Wyszukaj „{}”",
       "search": "Szukaj...",
       "extract_selection": "Wyodrębnij bieżący wybór...",
@@ -947,7 +1066,14 @@
       "table_align_right": "Wyrównaj w prawo",
       "table_delete_row": "Usuń wiersz",
       "table_delete_column": "Usuń kolumnę",
-      "table_delete_table": "Usuń tabelę"
+      "table_delete_table": "Usuń tabelę",
+      "grammar_subject": "Podmiot",
+      "grammar_predicate": "Orzeczenie",
+      "grammar_definition": "Przydawka",
+      "grammar_object": "Dopełnienie",
+      "grammar_adverbial": "Okolicznik",
+      "grammar_address": "Zwrot",
+      "grammar_introductory": "Wtrącenie"
     },
     "toolbar": {
       "undo": "Cofnij",
@@ -963,7 +1089,14 @@
       "lists": "Listy",
       "alignment": "Wyrównanie",
       "more_actions": "Więcej akcji",
-      "submenu": "Podmenu"
+      "submenu": "Podmenu",
+      "grammar": "Rozbiór zdania"
+    },
+    "link_picker": {
+      "search": "Filtruj pliki i foldery...",
+      "all_folders": "Wszystkie foldery",
+      "folder": "Folder",
+      "no_matches": "Brak dopasowań"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "Skopiowano ścieżkę indeksu: {}"
   },
   "app": {
+    "outline": {
+      "title": "Konspekt",
+      "empty": "Brak nagłówków"
+    },
+    "right_sidebar": {
+      "links": "Linki",
+      "no_links": "Brak linków",
+      "no_backlinks": "Brak linków zwrotnych",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "Inne dokumenty odwołują się do tego pliku",
+      "subtitle": "Do pliku „{old}” odwołuje się {count} dokument(ów). Zaktualizować linki do „{new}” w wybranych plikach?",
+      "selected_count": "Zaznaczono: {checked} z {total}",
+      "select_all": "Zaznacz wszystko",
+      "deselect_all": "Odznacz wszystko",
+      "yes": "Tak",
+      "no": "Nie",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Usunąć plik obrazu?",
+      "subtitle": "Usuwasz link do „{name}” z tej notatki. Czy chcesz również usunąć plik obrazu z folderu?",
+      "referenced_warning": "Uwaga: inne notatki w tym skarbcu nadal odwołują się do tego obrazu.",
+      "keep_file": "Usuń tylko link",
+      "delete_file": "Usuń plik",
+      "delete_error": "Nie udało się usunąć pliku obrazu: {error}"
+    },
+    "properties": {
+      "title": "Właściwości",
+      "no_note": "Brak aktywnej notatki",
+      "property_type": "Typ właściwości",
+      "add_property": "Dodaj właściwość",
+      "name_placeholder": "Nazwa właściwości",
+      "empty_value": "Puste",
+      "add_item_placeholder": "Dodaj...",
+      "add_tag_placeholder": "Dodaj tag...",
+      "delete_property": "Usuń",
+      "type_text": "Tekst",
+      "type_list": "Lista",
+      "type_tags": "Tagi",
+      "type_number": "Liczba",
+      "type_checkbox": "Pole wyboru",
+      "type_date": "Data",
+      "type_datetime": "Data i czas",
+      "add_tag_entry": "Utwórz tag",
+      "add_value_entry": "Dodaj wartość"
+    },
     "search_placeholder": "Szybkie przeszukiwanie skarbca...",
+    "middle_scroll_hint": "⇅ Przewijanie środkowym przyciskiem — przesuwaj mysz, puść przycisk",
+    "middle_scroll_hint_short": "⇅ Przewijanie środkowym przyciskiem",
     "more_options": {
       "property_added": "Nieruchomość dodana do notatki",
       "show_backlinks": "Pokaż linki zwrotne",
@@ -1049,8 +1234,11 @@
       "new_drawing": "Nowy rysunek",
       "sync_reload": "Synchronizuj / załaduj ponownie",
       "trash": "Kosz",
-      "hide_panel": "Ukryj panel pionowy"
-    }
+      "hide_panel": "Ukryj panel pionowy",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Wpisz nazwę szablonu...",
+    "template_picker_empty": "Nie znaleziono szablonów"
   },
   "command": {
     "close_tab": "Zamknij kartę",
@@ -1061,6 +1249,224 @@
     "split_down": "Podziel w dół",
     "export_pdf": "Eksportuj do PDF",
     "unused_attachments": "Znajdź nieużywane załączniki",
-    "export_markdown_zip": "Eksportuj notatkę do Markdown (zip)"
+    "export_markdown_zip": "Eksportuj notatkę do Markdown (zip)",
+    "open_graph": "Otwórz widok grafu",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Graf",
+    "unresolved": "Nieutworzona",
+    "link_added": "Dodano link do właściwości",
+    "link_exists": "Link jest już we właściwościach",
+    "link_hint": "Upuść na notatce, aby połączyć",
+    "link_created": "Utworzono połączenie",
+    "undo": "Cofnij",
+    "link_removed": "Połączenie usunięte",
+    "menu_new_link": "Utwórz nowe połączenie",
+    "menu_delete_outgoing": "Usuń połączenia wychodzące",
+    "menu_delete_incoming": "Usuń połączenia przychodzące",
+    "menu_delete_link": "Usuń połączenie",
+    "links_removed": "Usunięte połączenia: {}",
+    "links_restored": "Przywrócone połączenia",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Wygląd i siły",
+    "settings_display": "Wygląd",
+    "settings_forces": "Siły",
+    "settings_node_scale": "Rozmiar węzłów",
+    "settings_label_scale": "Rozmiar etykiet",
+    "settings_depth_contrast": "Kontrast głębi 3D",
+    "settings_fade_overlapping_labels": "Przygaszaj nakładające się etykiety",
+    "settings_repulsion": "Odpychanie",
+    "settings_link_distance": "Długość połączeń",
+    "settings_center_force": "Siła dośrodkowa",
+    "menu_focus_node": "Przybliż notatkę",
+    "search_title": "Szukaj",
+    "search_placeholder": "Szukaj notatek...",
+    "handshake_title": "Uściski dłoni",
+    "handshake_routes": "Trasy",
+    "handshake_max_handshakes": "Maks. uścisków",
+    "handshake_max_routes": "Pokazane trasy",
+    "handshake_exclude_title": "Wykluczone notatki",
+    "handshake_exclude_placeholder": "Wyklucz notatkę...",
+    "handshake_empty": "Brak pośrednich połączeń",
+    "handshake_count_one": "{} uścisk dłoni",
+    "handshake_count_few": "{} uściski dłoni",
+    "handshake_count_many": "{} uścisków dłoni",
+    "menu_filter": "Filtr",
+    "menu_handshake": "Uścisk dłoni",
+    "menu_handshake_from": "Dodaj do pola A",
+    "menu_handshake_to": "Dodaj do pola B",
+    "menu_add": "Dodaj",
+    "menu_exclude": "Wyklucz",
+    "filters_title": "Filtry",
+    "filters_include_title": "Filtr",
+    "filters_exclude_title": "Filtr odwrotny",
+    "filters_placeholder": "Filtruj: path:, tag:, -...",
+    "filter_tags": "Tagi",
+    "filter_attachments": "Załączniki",
+    "filter_existing_only": "Tylko istniejące pliki",
+    "filter_orphans": "Sieroty",
+    "filter_neighbors": "Powiązane notatki",
+    "filters_exclude_placeholder": "Wyklucz: notatka, path:, #tag..."
+  },
+  "notifications": {
+    "title": "Powiadomienia",
+    "clear_all": "Wyczyść wszystko",
+    "empty": "Brak powiadomień"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "Wszystkie urządzenia",
+      "playback": "Urządzenie wyjściowe",
+      "playbackHint": "Skąd pochodzi dźwięk komputerowy. „Wszystkie urządzenia” są najbezpieczniejsze: połączenie może być odtwarzane przez słuchawki, a nie głośniki. Jeżeli wybrany zostanie odłączony, wszystkie będą słyszalne, dopóki nie zostanie przywrócony."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "Wybrany mikrofon jest odłączony — przy użyciu „{}”.",
+      "playbackFallback": "Wybrane urządzenie wyjściowe jest odłączone — słuchanie wszystkich."
+    },
+    "writingTo": "Pisanie do „{}”"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

@@ -39,7 +39,8 @@
       "community_plugins": "Плагіни спільноти",
       "plugin_settings": "Налаштування плагіна",
       "editor_toolbar": "Панель інструментів редактора",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "Налаштування інтерфейсу",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "Утримуйте Ctrl, щоб положення курсору керувало списком файлів, як спливаюче вікно відкритих вкладок. Під час утримання колесо вимкнено.",
       "swap_tab_bar_buttons": "Поміняти місцями кнопки створення панелі вкладок",
       "swap_tab_bar_buttons_desc": "Кнопка нової вкладки «+» ліворуч (відкриває вкладку в крайньому лівому кутку) і кнопка нової нотатки праворуч (відкриває вкладку в крайньому правому куті).",
+      "window_border": "Межа вікна",
+      "window_border_desc": "Малювати тонку межу навколо вікна, коли його не розгорнуто на весь екран, щоб край було видно на тлі робочого столу.",
+      "window_shadow": "Тінь вікна",
+      "window_shadow_desc": "Малювати системну тінь навколо вікна у Windows. Вимкніть для пласкої рамки без тіні.",
+      "combine_right_sidebar_links": "Об'єднати посилання і зворотні посилання",
+      "combine_right_sidebar_links_desc": "Показувати зворотні та вихідні посилання в одному блоці правої панелі зі згортуваними списками.",
+      "hide_empty_link_sections": "Приховувати порожні розділи посилань",
+      "hide_empty_link_sections_desc": "Приховувати розділи «Зворотні посилання», «Вихідні посилання» та «Посилання на зображення» в об'єднаному блоці посилань, якщо в них немає записів.",
+      "graph_animate_common_links": "Анімувати спільні зв'язки на графі",
+      "graph_animate_common_links_desc": "У перегляді графа зв'язки, що проходять через вузли, спільні для обох кінців (наприклад, під час протягування зв'язку через Shift), малюються анімованим пунктиром.",
+      "graph_link_direction_markers": "Напрямок зв'язків на графі",
+      "graph_link_direction_markers_desc": "Показувати напрямок посилань виділеної нотатки маленькою стрілкою поруч зі зв'язком: вихідні вказують назовні, вхідні — до нотатки. У взаємного зв'язку вістря на обох кінцях стрілки.",
       "font_weight_semibold": "Напівжирний",
-      "font_weight_regular": "Регулярний"
+      "font_weight_regular": "Регулярний",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D-режим графа",
+      "graph_3d_mode_desc": "Показувати граф нотаток у 3D-перспективі. Обертання — лівою кнопкою по фону, панорамування — правою або середньою; перемикач 2D/3D у правому нижньому куті."
     },
     "editor": {
       "title": "Редактор розмітки",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "Бліді смуги з обох боків колонки нотатки. Якщо вимкнено, підсвічування поточного рядка займає всю ширину редактора",
       "note_align": "Вирівнювання нотатки",
       "note_align_desc": "Горизонтальне вирівнювання колонки нотатки: по центру або по лівому краю",
+      "properties_position": "Де показувати властивості",
+      "properties_position_desc": "Показувати властивості в нотатці або в правій панелі",
+      "properties_in_note": "У нотатці",
+      "properties_in_sidebar": "У правій панелі",
       "align_center": "По центру",
       "align_left": "По лівому краю",
       "title_align": "Положення заголовка",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "Вирівнювання імені файлу за шириною вікна: ліворуч або по центру",
       "title_align_editor": "Положення заголовка (по редактору)",
       "title_align_editor_desc": "Вирівнювання імені файлу за шириною нотатки: по лівому краю або по середині",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "Точне позиціонування курсору на Reveal",
       "exact_reveal_cursor_desc": "Під час розгортання згорнутих тегів і заголовків утримуйте курсор у стовпці, на якому ви клацнули"
     },
@@ -177,7 +218,25 @@
       "daily_format": "Формат імені файлу",
       "daily_format_desc": "Змінні: {{YYYY}} рік, {{YY}} короткий рік, {{MM}}/{{M}} місяць, {{DD}}/{{D}} день, {{HH}}/{{H}} години, {{mm}}/{{m}} хвилини, {{ss}}/{{s}} секунди. Решта тексту використовується як є.",
       "daily_folder": "Папка щоденних заміток",
-      "daily_folder_desc": "Відносно кореня сховища; порожня — корінь"
+      "daily_folder_desc": "Відносно кореня сховища; порожня — корінь",
+      "daily_enabled": "Увімкнути щоденні нотатки",
+      "daily_enabled_desc": "Показувати кнопку щоденної нотатки на бічній панелі",
+      "daily_template": "Шаблон щоденної нотатки",
+      "daily_template_desc": "Markdown-нотатка зі сховища, що копіюється в нову щоденну нотатку",
+      "daily_presets": "Формат дати",
+      "daily_presets_desc": "Готові приклади; поле формату нижче залишається редагованим",
+      "daily_folder_pick": "Папка",
+      "daily_folder_pick_desc": "Виберіть папку зі сховища або впишіть новий шлях у фільтрі",
+      "daily_folder_root": "Корінь сховища",
+      "daily_folder_search": "Пошук або шлях до папки",
+      "daily_folder_use": "Використати введений шлях",
+      "daily_template_none": "Без шаблону",
+      "daily_template_search": "Пошук або шлях до шаблону",
+      "daily_template_use": "Використати введений шлях",
+      "date_format": "Формат дати",
+      "date_format_desc": "Формат для {{date}} у шаблонах (наприклад YYYY-MM-DD або DD.MM.YYYY). Підтримує {{date:...}}, {{yesterday}}, {{tomorrow}}, {{date+1d}}.",
+      "time_format": "Формат часу",
+      "time_format_desc": "Формат для {{time}} у шаблонах (наприклад HH:mm або HH:mm:ss). Підтримує {{time:...}}."
     },
     "files": {
       "title": "Файли та медіа",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "Відновлення файлів",
           "desc": "Автоматичний локальний знімок для захисту від втрати даних"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. Значок:",
       "save_button": "Кнопка збереження",
       "add_formatting_button": "Кнопка «Додати форматування».",
+      "edit_item": "Змінити елемент",
       "create_group_title": "Створити випадаючу групу",
       "select_group_icon": "Виберіть значок групи:",
       "create_group": "Створити групу",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "Світла тема",
-        "desc": "Пресет теми, що використовується у світлому режимі"
-      },
-      "ui.darkTheme": {
-        "title": "Темна тема",
-        "desc": "Пресет теми, що використовується у темному режимі"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "Світла тема",
+          "desc": "Пресет теми, що використовується у світлому режимі"
+        },
+        "darkTheme": {
+          "title": "Темна тема",
+          "desc": "Пресет теми, що використовується у темному режимі"
+        },
         "theme": {
           "title": "Тема зовнішнього вигляду",
           "desc": "Колірна тема для інтерфейсу користувача: системна, темна або світла"
@@ -401,9 +465,25 @@
           "title": "Бічна панель Smart Scroll",
           "desc": "Автоматично центрувати активний файл у дереві бічної панелі під час перемикання нотаток"
         },
+        "windowBorder": {
+          "title": "Межа вікна",
+          "desc": "Тонка межа навколо не розгорнутого вікна"
+        },
+        "windowShadow": {
+          "title": "Тінь вікна",
+          "desc": "Системна тінь навколо вікна у Windows"
+        },
         "swapTabBarButtons": {
           "title": "Поміняти місцями кнопки створення панелі вкладок",
           "desc": "Кнопка нової вкладки «+» ліворуч (відкриває вкладку в крайньому лівому куті), кнопка нової нотатки праворуч (відкриває вкладку в крайньому правому куті)"
+        },
+        "combineRightSidebarLinks": {
+          "title": "Об'єднати посилання і зворотні посилання",
+          "desc": "Показувати зворотні та вихідні посилання в одному блоці правої панелі"
+        },
+        "hideEmptyLinkSections": {
+          "title": "Приховувати порожні розділи посилань",
+          "desc": "Приховувати розділи посилань без записів в об'єднаному блоці правої панелі"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "Вирівнювання заголовка примітки (редактор)",
           "desc": "Розташування заголовка файлу відносно колонки приміток: лівий край або по центру"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "Знайти файли-сироти",
     "create_folder_note": "Створити нотатку папки",
     "move_attachments": "Перемістити вкладення у відповідну папку",
-    "no_matches": "Немає збігів"
+    "no_matches": "Немає збігів",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "Складні вкладки",
@@ -872,6 +983,9 @@
     "replace_all": "Замінити все",
     "mark_all": "Позначити всіх",
     "delete_marked_lines": "Видалити позначені лінії",
+    "code_lines_one": "{} рядок",
+    "code_lines_few": "{} рядки",
+    "code_lines_many": "{} рядків",
     "prev_match": "Попередній збіг",
     "next_match": "Наступний збіг",
     "close_search": "Закрити пошук",
@@ -893,8 +1007,13 @@
     "note_width": "Ширина нотатки: {} px",
     "note_width_reset": "Скинути ширину нотатки (100%)",
     "context": {
+      "fold_this_block": "Згорнути цей блок",
+      "fold_all_blocks": "Згорнути всі блоки в нотатці",
+      "unfold_all_blocks": "Розгорнути всі блоки в нотатці",
       "insert_link": "Вставте посилання",
       "insert_external_link": "Вставте зовнішнє посилання",
+      "insert_uri": "Вставити URI",
+      "choose_link_target": "Вибрати файл або папку...",
       "search_for": "Шукати \"{}\"",
       "search": "пошук...",
       "extract_selection": "Вилучити поточний вибір...",
@@ -947,7 +1066,14 @@
       "table_align_right": "Вирівняти праворуч",
       "table_delete_row": "Видалити рядок",
       "table_delete_column": "Видалити стовпець",
-      "table_delete_table": "Видалити таблицю"
+      "table_delete_table": "Видалити таблицю",
+      "grammar_subject": "Підмет",
+      "grammar_predicate": "Присудок",
+      "grammar_definition": "Означення",
+      "grammar_object": "Додаток",
+      "grammar_adverbial": "Обставина",
+      "grammar_address": "Звертання",
+      "grammar_introductory": "Вставне слово"
     },
     "toolbar": {
       "undo": "Скасувати",
@@ -963,7 +1089,14 @@
       "lists": "Списки",
       "alignment": "Вирівнювання",
       "more_actions": "Більше дій",
-      "submenu": "Підменю"
+      "submenu": "Підменю",
+      "grammar": "Шкільний розбір"
+    },
+    "link_picker": {
+      "search": "Фільтр файлів і папок...",
+      "all_folders": "Усі папки",
+      "folder": "Папка",
+      "no_matches": "Нічого не знайдено"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "Шлях індексу скопійовано: {}"
   },
   "app": {
+    "outline": {
+      "title": "Зміст",
+      "empty": "Заголовків немає"
+    },
+    "right_sidebar": {
+      "links": "Посилання",
+      "no_links": "Посилань немає",
+      "no_backlinks": "Зворотних посилань немає",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "На цей файл посилаються інші документи",
+      "subtitle": "На файл «{old}» посилаються інші документи ({count}). Замінити посилання на нову назву «{new}» у вибраних файлах?",
+      "selected_count": "Вибрано: {checked} з {total}",
+      "select_all": "Вибрати все",
+      "deselect_all": "Зняти виділення",
+      "yes": "Так",
+      "no": "Ні",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "Видалити файл зображення?",
+      "subtitle": "Ви видаляєте посилання на зображення «{name}» із нотатки. Видалити також сам файл зображення з папки?",
+      "referenced_warning": "Увага: на це зображення все ще посилаються інші нотатки у сховищі.",
+      "keep_file": "Лише посилання",
+      "delete_file": "Видалити файл",
+      "delete_error": "Не вдалося видалити файл зображення: {error}"
+    },
+    "properties": {
+      "title": "Властивості",
+      "no_note": "Немає активної нотатки",
+      "property_type": "Тип властивості",
+      "add_property": "Додати властивість",
+      "name_placeholder": "Назва властивості",
+      "empty_value": "Порожньо",
+      "add_item_placeholder": "Додати...",
+      "add_tag_placeholder": "Додати тег...",
+      "delete_property": "Видалити",
+      "type_text": "Текст",
+      "type_list": "Список",
+      "type_tags": "Теги",
+      "type_number": "Число",
+      "type_checkbox": "Прапорець",
+      "type_date": "Дата",
+      "type_datetime": "Дата й час",
+      "add_tag_entry": "Створити тег",
+      "add_value_entry": "Додати значення"
+    },
     "search_placeholder": "Швидкий пошук у сховищі...",
+    "middle_scroll_hint": "⇅ СКМ-скрол — рухайте мишею, відпустіть СКМ",
+    "middle_scroll_hint_short": "⇅ СКМ-скрол",
     "more_options": {
       "property_added": "Властивість додано до примітки",
       "show_backlinks": "Показати зворотні посилання",
@@ -1049,8 +1234,11 @@
       "new_drawing": "Новий малюнок",
       "sync_reload": "Синхронізувати / Перезавантажити",
       "trash": "Кошик",
-      "hide_panel": "Приховати вертикальну панель"
-    }
+      "hide_panel": "Приховати вертикальну панель",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "Введіть назву шаблону...",
+    "template_picker_empty": "Шаблони не знайдено"
   },
   "command": {
     "close_tab": "Закрити вкладку",
@@ -1061,6 +1249,224 @@
     "split_down": "Розділити знизу",
     "export_pdf": "Експорт у PDF",
     "unused_attachments": "Знайти невикористані вкладення",
-    "export_markdown_zip": "Експорт нотатки в Markdown (zip)"
+    "export_markdown_zip": "Експорт нотатки в Markdown (zip)",
+    "open_graph": "Відкрити граф",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "Граф",
+    "unresolved": "Не створено",
+    "link_added": "Посилання додано до властивостей",
+    "link_exists": "Посилання вже є у властивостях",
+    "link_hint": "Відпустіть на нотатці для зв’язку",
+    "link_created": "Зв'язок створено",
+    "undo": "Скасувати",
+    "link_removed": "Зв'язок видалено",
+    "menu_new_link": "Створити новий зв'язок",
+    "menu_delete_outgoing": "Видалити вихідні зв'язки",
+    "menu_delete_incoming": "Видалити вхідні зв'язки",
+    "menu_delete_link": "Видалити зв'язок",
+    "links_removed": "Видалено зв'язків: {}",
+    "links_restored": "Зв'язки відновлено",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "Налаштування графа",
+    "settings_display": "Відображення",
+    "settings_forces": "Сили",
+    "settings_node_scale": "Розмір вузлів",
+    "settings_label_scale": "Розмір підписів",
+    "settings_depth_contrast": "Контраст глибини 3D",
+    "settings_fade_overlapping_labels": "Приглушувати перекриті підписи",
+    "settings_repulsion": "Відштовхування",
+    "settings_link_distance": "Довжина зв'язків",
+    "settings_center_force": "Тяжіння до центру",
+    "menu_focus_node": "Наблизити нотатку",
+    "search_title": "Пошук",
+    "search_placeholder": "Пошук нотаток...",
+    "handshake_title": "Рукостискання",
+    "handshake_routes": "Маршрути",
+    "handshake_max_handshakes": "Макс. рукостискань",
+    "handshake_max_routes": "Показувати зв'язків",
+    "handshake_exclude_title": "Виключені нотатки",
+    "handshake_exclude_placeholder": "Виключити нотатку...",
+    "handshake_empty": "Немає непрямих зв'язків",
+    "handshake_count_one": "{} рукостискання",
+    "handshake_count_few": "{} рукостискання",
+    "handshake_count_many": "{} рукостискань",
+    "menu_filter": "Фільтр",
+    "menu_handshake": "Рукостискання",
+    "menu_handshake_from": "Додати в поле A",
+    "menu_handshake_to": "Додати в поле B",
+    "menu_add": "Додати",
+    "menu_exclude": "Виключити",
+    "filters_title": "Фільтри",
+    "filters_include_title": "Фільтр",
+    "filters_exclude_title": "Зворотний фільтр",
+    "filters_placeholder": "Фільтр: path:, tag:, -...",
+    "filter_tags": "Теги",
+    "filter_attachments": "Вкладення",
+    "filter_existing_only": "Лише існуючі файли",
+    "filter_orphans": "Сироти",
+    "filter_neighbors": "Пов’язані нотатки",
+    "filters_exclude_placeholder": "Виключити: файл, path:, #тег..."
+  },
+  "notifications": {
+    "title": "Сповіщення",
+    "clear_all": "Очистити все",
+    "empty": "Поки немає сповіщень"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "Всі пристрої",
+      "playback": "Вивідний пристрій",
+      "playbackHint": "Звідки береться звук комп'ютера. «Усі пристрої» є найбезпечнішим: дзвінок може відтворюватися через навушники, а не через колонки. Якщо обраний відключений, усі чутні, доки він не повернеться."
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "Вибраний мікрофон відключено — за допомогою «{}».",
+      "playbackFallback": "Вибраний вихідний пристрій відключено — прослуховуються всі."
+    },
+    "writingTo": "Запис до “{}”"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

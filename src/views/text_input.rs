@@ -295,10 +295,7 @@ impl TextInput {
         if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                        .collect();
+                    let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                     if !filtered.is_empty() {
                         self.insert_text(&filtered);
                         cx.notify();

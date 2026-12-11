@@ -298,6 +298,33 @@ pub(crate) fn search_with_index(
     if terms.is_empty() {
         return Vec::new();
     }
+    // The index stores alphanumeric runs only (`set-hostname` is indexed as
+    // `set` + `hostname`), so each whitespace term must be expanded the same
+    // way or the postings lookup misses it. Verification below keeps using
+    // the raw terms, so only a literal `set-hostname` hit passes. (The `Aa`
+    // toggle routes around the index entirely, which is why case-sensitive
+    // search already found such words.)
+    let index_terms: Vec<String> = {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for term in &terms {
+            let parts = crate::search::tokenize::query_terms(term);
+            if parts.is_empty() {
+                // Pure punctuation: no posting can match it; keep the raw
+                // term so the query stays a no-result, as before.
+                if seen.insert(fold::fold_str(term, fl)) {
+                    out.push(term.clone());
+                }
+            } else {
+                for part in parts {
+                    if seen.insert(part.clone()) {
+                        out.push(part);
+                    }
+                }
+            }
+        }
+        out
+    };
 
     let mut results: Vec<GotoResult> = Vec::new();
     // A superseded request must stop spending I/O at every stage — its reply
@@ -337,8 +364,8 @@ pub(crate) fn search_with_index(
 
     // 2) Body tier — index candidates ranked by BM25; the whole file is
     // covered by page postings (`index` partitions big files into pages).
-    let candidates = crate::search::query::candidates(index, &terms, bm25, pool, max_terms);
-    let folded_terms: Vec<String> = terms
+    let candidates = crate::search::query::candidates(index, &index_terms, bm25, pool, max_terms);
+    let folded_terms: Vec<String> = index_terms
         .iter()
         .take(max_terms)
         .map(|t| fold::fold_str(t, fl))
@@ -686,8 +713,8 @@ pub(crate) fn highlight_terms_cased(
     if ranges.is_empty() {
         return StyledText::new(text.to_string());
     }
-    let reg_font = gpui::font("Segoe UI");
-    let match_font = gpui::font("Segoe UI").bold();
+    let reg_font = gpui::font(crate::fonts::ui_font_family());
+    let match_font = gpui::font(crate::fonts::ui_font_family()).bold();
     let hl_bg = Rgba {
         r: theme.accent.r,
         g: theme.accent.g,

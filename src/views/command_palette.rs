@@ -94,6 +94,7 @@ impl AppView {
         self.more_options_menu.is_open = false;
         self.file_context_menu.is_open = false;
         self.folder_context_menu.is_open = false;
+        self.graph_context_menu.is_open = false;
         if self.search_dialog.is_open {
             self.close_search_dialog(window, cx);
         }
@@ -176,6 +177,21 @@ impl AppView {
             "editor:save" => {
                 self.flush_active_note_now(cx);
             }
+            "editor:dictate" => {
+                self.toggle_dictation(window, cx);
+            }
+            "dictation:pause" => {
+                self.toggle_dictation_pause(cx);
+            }
+            "dictation:source:microphone" => {
+                self.set_dictation_source("microphone", cx);
+            }
+            "dictation:source:system" => {
+                self.set_dictation_source("system", cx);
+            }
+            "dictation:source:both" => {
+                self.set_dictation_source("both", cx);
+            }
             "workspace:new-tab" => {
                 self.open_empty_tab(window, cx);
             }
@@ -183,7 +199,12 @@ impl AppView {
                 if let Some(doc) = self.state.active_document() {
                     let path = doc.path.clone();
                     self.close_tab(&path, cx);
+                } else if self.active_tab_is_graph() {
+                    self.close_active_leaf_tab(window, cx);
                 }
+            }
+            "graph:open" => {
+                self.open_graph_tab(window, cx);
             }
             "view:toggle-left-sidebar" => {
                 self.toggle_sidebar(cx);
@@ -205,6 +226,20 @@ impl AppView {
             }
             "app:open-search-dialog" => {
                 self.open_search_dialog(window, cx);
+            }
+            "app:folder-hierarchy-build" => {
+                self.open_folder_hierarchy_modal(
+                    None,
+                    crate::plugins::folder_hierarchy::BuilderMode::Build,
+                    cx,
+                );
+            }
+            "app:folder-hierarchy-remove" => {
+                self.open_folder_hierarchy_modal(
+                    None,
+                    crate::plugins::folder_hierarchy::BuilderMode::Remove,
+                    cx,
+                );
             }
             "editor:undo" => {
                 if self.state.active_undo() {
@@ -389,6 +424,27 @@ impl AppView {
             "editor:toggle-invisibles" | "editor:show-invisibles" => {
                 self.toggle_show_invisibles(cx);
             }
+            "editor:grammar-subject" => {
+                self.apply_grammar_member("s", cx);
+            }
+            "editor:grammar-predicate" => {
+                self.apply_grammar_member("p", cx);
+            }
+            "editor:grammar-definition" => {
+                self.apply_grammar_member("d", cx);
+            }
+            "editor:grammar-object" => {
+                self.apply_grammar_member("o", cx);
+            }
+            "editor:grammar-adverbial" => {
+                self.apply_grammar_member("a", cx);
+            }
+            "editor:grammar-address" => {
+                self.apply_grammar_member("v", cx);
+            }
+            "editor:grammar-introductory" => {
+                self.apply_grammar_member("i", cx);
+            }
             _ => {
                 if !executed {
                     self.state.status_text = format!("Unknown command: {}", cmd_id);
@@ -396,6 +452,14 @@ impl AppView {
                 }
             }
         }
+    }
+
+    /// Applies a school-parsing member (`::tag{black}[...]`) to the active selection.
+    pub(crate) fn apply_grammar_member(&mut self, tag: &'static str, cx: &mut Context<Self>) {
+        if self.state.active_apply_formatting(&crate::formatting::FormattingOp::ToggleGrammar(tag)) {
+            cx.notify();
+        }
+        self.schedule_auto_save(cx);
     }
 
     /// Handles keyboard events inside the Command Palette input.
@@ -516,10 +580,7 @@ impl AppView {
         if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                        .collect();
+                    let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                     if !filtered.is_empty() {
                         self.insert_command_palette_text(&filtered);
                         self.run_command_palette_filter();
@@ -613,7 +674,7 @@ impl AppView {
         let rel_x = (click_x - box_x).max(0.0);
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -707,7 +768,7 @@ impl AppView {
         let selection_range = self.command_palette.selection_range();
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -911,14 +972,14 @@ impl AppView {
                                             })
                                             .child(if query.is_empty() {
                                                 div()
-                                                    .font_family("Segoe UI")
+                                                    .font_family(crate::fonts::ui_font_family())
                                                     .text_size(px(14.0))
                                                     .line_height(px(22.0))
                                                     .text_color(theme.text_muted)
                                                     .child(placeholder_text.to_string())
                                             } else {
                                                 div()
-                                                    .font_family("Segoe UI")
+                                                    .font_family(crate::fonts::ui_font_family())
                                                     .text_size(px(14.0))
                                                     .line_height(px(22.0))
                                                     .text_color(theme.text_primary)
@@ -1082,7 +1143,7 @@ impl AppView {
                                                                 .border_1()
                                                                 .border_color(theme.border)
                                                                 .text_xs()
-                                                                .font_family("Segoe UI")
+                                                                .font_family(crate::fonts::ui_font_family())
                                                                 .text_color(theme.text_secondary)
                                                                 .child(format_hotkey_badge(&hotkey)),
                                                         )
@@ -1110,6 +1171,9 @@ impl AppView {
                                                 geometry.offset_for_track_click(pointer_y);
                                             this.command_palette_scroll_handle
                                                 .set_offset(point(px(0.0), px(-scroll_y)));
+                                            this.command_palette
+                                                .scrollbar_drag
+                                                .begin(pointer_y, scroll_y);
                                             cx.notify();
                                         }),
                                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {

@@ -4,7 +4,10 @@ use std::borrow::Cow;
 use gpui::{px, Hsla, Result, SharedString, Styled, Svg};
 
 pub const CHEVRON_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
+pub const CHEVRON_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>"#;
 pub const CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
+pub const CHEVRON_RIGHT_BOLD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
+pub const CHEVRON_DOWN_BOLD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 pub const CHEVRONS_UP_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>"#;
 pub const CHEVRONS_DOWN_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 4 5 5 5-5"/><path d="m7 20 5-5 5 5"/></svg>"#;
 pub const FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
@@ -33,11 +36,21 @@ pub const SUN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24
 pub const MOON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>"#;
 pub const TYPE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>"#;
 pub const BOOK_OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>"#;
+pub const BOOK_OPEN_FILLED: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="black" stroke="none"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>"#;
+pub const WRAP_TEXT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" x2="21" y1="6" y2="6"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><line x1="3" x2="10" y1="18" y2="18"/></svg>"#;
 pub const PLUG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>"#;
 pub const HISTORY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>"#;
 pub const TRASH_2: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>"#;
 pub const KEYBOARD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.001"/><path d="M10 8h.001"/><path d="M14 8h.001"/><path d="M18 8h.001"/><path d="M6 12h.001"/><path d="M10 12h.001"/><path d="M14 12h.001"/><path d="M18 12h.001"/><path d="M7 16h10"/></svg>"#;
 pub const POWER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>"#;
+pub const MIC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>"#;
+pub const MIC_OFF: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/></svg>"#;
+pub const PAUSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>"#;
+pub const PLAY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>"#;
+pub const SQUARE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>"#;
+pub const SPEAKER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h3l3.8 3.8a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.4 6a9 9 0 0 1 0 12"/></svg>"#;
+pub const SPEAKER_OFF: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h3l3.8 3.8a.7.7 0 0 0 1.2-.5z"/><path d="m16 9 6 6"/><path d="m22 9-6 6"/></svg>"#;
+pub const BELL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>"#;
 pub const ANALYSIS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>"#;
 pub const PAPERCLIP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>"#;
 pub const CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
@@ -56,17 +69,18 @@ pub const TERMINAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0
 pub const ARROW_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
 pub const ARROW_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>"#;
 pub const MORE_VERTICAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>"#;
-// The active tab's caps: an 8 px top corner, the same radius as the outward
-// flare where the tab meets the editor, then an 8 px wider cap so its flat top
-// overlaps the body fill (see the cap widths in `app_view::tab_bar`).
-pub const TAB_ACTIVE_LEFT_FILL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 36" width="20" height="36"><path d="M 20 0 H 16 C 11.582 0 8 3.582 8 8 V 26 C 8 30.418 4.418 34 0 34 V 36 H 20 Z" fill="currentColor"/></svg>"#;
-pub const TAB_ACTIVE_LEFT_STROKE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 36" width="20" height="36" fill="none"><path d="M 0 33.5 L 0.5 33.5 C 4.918 33.5 8.5 30.142 8.5 26 V 8 C 8.5 3.858 11.858 0.5 16 0.5 H 20" stroke="currentColor" stroke-width="1"/></svg>"#;
-pub const TAB_ACTIVE_RIGHT_FILL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 36" width="20" height="36"><path d="M 0 0 H 4 C 8.418 0 12 3.582 12 8 V 26 C 12 30.418 15.582 34 20 34 V 36 H 0 Z" fill="currentColor"/></svg>"#;
-pub const TAB_ACTIVE_RIGHT_STROKE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 36" width="20" height="36" fill="none"><path d="M 0 0.5 H 4 C 8.142 0.5 11.5 3.858 11.5 8 V 26 C 11.5 30.142 15.082 33.5 19.5 33.5 L 20 33.5" stroke="currentColor" stroke-width="1"/></svg>"#;
 pub const COPY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>"#;
+pub const SCISSORS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></svg>"#;
+pub const CLIPBOARD_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>"#;
+pub const CLIPBOARD_TYPE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12v-1h6v1"/><path d="M11 17h2"/><path d="M12 11v6"/></svg>"#;
+pub const LIST: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/></svg>"#;
+pub const BOX_SELECT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/><path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/></svg>"#;
 pub const FOLDER_INPUT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.69.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"/><path d="M2 13h10"/><path d="m9 10 3 3-3 3"/></svg>"#;
 pub const EXTERNAL_LINK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>"#;
+pub const CARD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>"#;
+pub const CARD_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>"#;
 pub const CANVAS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>"#;
+pub const IMAGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>"#;
 pub const DRAWING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>"#;
 pub const HASH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></svg>"#;
 pub const DOWNLOAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>"#;
@@ -76,9 +90,11 @@ pub const SPLIT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 pub const APP_WINDOW: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/></svg>"#;
 pub const MERGE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>"#;
 pub const LINK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>"#;
+pub const LINKS_COMING_IN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.70467 12C8.21657 11.6404 7.81269 11.1817 7.52044 10.6549C7.22819 10.1281 7.0544 9.54553 7.01086 8.94677C6.96732 8.348 7.05504 7.74701 7.26808 7.18456C7.48112 6.62212 7.81449 6.11138 8.24558 5.68697L10.7961 3.17516C11.5978 2.41258 12.6716 1.99062 13.7861 2.00016C14.9007 2.0097 15.9668 2.44997 16.755 3.22615C17.5431 4.00234 17.9902 5.05233 17.9998 6.14998C18.0095 7.24763 17.5811 8.30511 16.8067 9.09467L15.9014 10"/><path d="M11.2953 8C11.7834 8.35957 12.1873 8.81831 12.4796 9.34512C12.7718 9.87192 12.9456 10.4545 12.9891 11.0532C13.0327 11.652 12.945 12.253 12.7319 12.8154C12.5189 13.3779 12.1855 13.8886 11.7544 14.313L9.20392 16.8248C8.40221 17.5874 7.32844 18.0094 6.21389 17.9998C5.09933 17.9903 4.03318 17.55 3.24504 16.7738C2.4569 15.9977 2.00985 14.9477 2.00016 13.85C1.99047 12.7524 2.41893 11.6949 3.19326 10.9053L4.09859 10"/><path d="M17 21L14 18L17 15"/><path d="M21 18H14"/></svg>"#;
+pub const LINKS_GOING_OUT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.70467 12C8.21657 11.6404 7.81269 11.1817 7.52044 10.6549C7.22819 10.1281 7.0544 9.54553 7.01086 8.94677C6.96732 8.348 7.05504 7.74701 7.26808 7.18456C7.48112 6.62212 7.81449 6.11138 8.24558 5.68697L10.7961 3.17516C11.5978 2.41258 12.6716 1.99062 13.7861 2.00016C14.9007 2.0097 15.9668 2.44997 16.755 3.22615C17.5431 4.00234 17.9902 5.05233 17.9998 6.14998C18.0095 7.24763 17.5811 8.30511 16.8067 9.09467L15.9014 10"/><path d="M11.2953 8C11.7834 8.35957 12.1873 8.81831 12.4796 9.34512C12.7718 9.87192 12.9456 10.4545 12.9891 11.0532C13.0327 11.652 12.945 12.253 12.7319 12.8154C12.5189 13.3779 12.1855 13.8886 11.7544 14.313L9.20392 16.8248C8.40221 17.5874 7.32844 18.0094 6.21389 17.9998C5.09933 17.9903 4.03318 17.55 3.24504 16.7738C2.4569 15.9977 2.00985 14.9477 2.00016 13.85C1.99047 12.7524 2.41893 11.6949 3.19326 10.9053L4.09859 10"/><path d="M18 21L21 18L18 15"/><path d="M14 18H21"/></svg>"#;
 pub const VAULT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="12" cy="12" r="4"/><line x1="12" x2="12" y1="8" y2="10"/><line x1="12" x2="12" y1="14" y2="16"/><line x1="8" x2="10" y1="12" y2="12"/><line x1="14" x2="16" y1="12" y2="12"/></svg>"#;
 pub const COMPUTER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="3" rx="2"/><path d="M2 18h20"/><path d="M12 15v3"/></svg>"#;
-pub const PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 0-1-1H8a2 2 0 0 0-2 2z"/><path d="M5 8V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/></svg>"#;
+pub const PIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/></svg>"#;
 pub const ALIGN_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="3" y1="6" y2="6"/><line x1="15" x2="3" y1="12" y2="12"/><line x1="17" x2="3" y1="18" y2="18"/></svg>"#;
 pub const ALIGN_CENTER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="3" y1="6" y2="6"/><line x1="17" x2="7" y1="12" y2="12"/><line x1="19" x2="5" y1="18" y2="18"/></svg>"#;
 pub const ALIGN_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="3" y1="6" y2="6"/><line x1="21" x2="9" y1="12" y2="12"/><line x1="21" x2="7" y1="18" y2="18"/></svg>"#;
@@ -120,6 +136,25 @@ pub const INLINE_CODE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox
 pub const CODE_BLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="black" stroke="none"><path d="M20 3H4c-1.103 0-2 .897-2 2v14c0 1.103.897 2 2 2h16c1.103 0 2-.897 2-2V5c0-1.103-.897-2-2-2zM4 19V7h16l.002 12H4z"/><path d="M9.293 9.293L5.586 13l3.707 3.707l1.414-1.414L8.414 13l2.293-2.293zm5.414 0l-1.414 1.414L15.586 13l-2.293 2.293l1.414 1.414L18.414 13z"/></svg>"#;
 pub const PILCROW: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 12h1"/><path d="M18 12h1"/><path d="M20 7H9a5 5 0 0 0 0 10h4"/><path d="M19 3v18"/><path d="M15 3v18"/></svg>"#;
 
+// School-parsing members: a tag letter over the underline it draws in the
+// document (solid, double, wavy, dotted, dash-dot; address and introductory
+// words are set off by commas instead of a line, so they get brackets).
+pub const GRAMMAR_SUBJECT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7.2c-1.3-1.3-5.5-1.4-5.5 1.1 0 2.2 5.5 1.4 5.5 3.8 0 2.3-4.2 2.2-5.5.9"/><line x1="6" x2="18" y1="20" y2="20"/></svg>"#;
+pub const GRAMMAR_PREDICATE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15V6h3.2a3 3 0 0 1 0 6H9"/><line x1="6" x2="18" y1="19" y2="19" stroke-width="1.4"/><line x1="6" x2="18" y1="21.4" y2="21.4" stroke-width="1.4"/></svg>"#;
+pub const GRAMMAR_DEFINITION: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6v9h2.4a4.5 4.5 0 0 0 0-9H9"/><path d="M6 20c1-1.6 2-1.6 3 0s2 1.6 3 0 2-1.6 3 0 2 1.6 3 0"/></svg>"#;
+pub const GRAMMAR_OBJECT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10.5" r="4.5"/><line x1="6" x2="18" y1="20" y2="20" stroke-dasharray="0.01 2.6"/></svg>"#;
+pub const GRAMMAR_ADVERBIAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 15 12 6l3.5 9"/><path d="M9.8 12h4.4"/><line x1="6" x2="18" y1="20" y2="20" stroke-dasharray="5 2 1 2"/></svg>"#;
+pub const GRAMMAR_ADDRESS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 6 12 15l3.5-9"/><path d="M7 6.5c-1.2 2-1.2 7 0 9"/><path d="M17 6.5c1.2 2 1.2 7 0 9"/></svg>"#;
+pub const GRAMMAR_INTRODUCTORY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6h5"/><path d="M12 6v9"/><path d="M9.5 15h5"/><path d="M7 6.5c-1.2 2-1.2 7 0 9"/><path d="M17 6.5c1.2 2 1.2 7 0 9"/></svg>"#;
+pub const TAGS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"/><path d="M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="6.5" cy="9.5" r=".5" fill="black"/></svg>"#;
+pub const PROPERTY_TEXT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6.1H3"/><path d="M21 12.1H3"/><path d="M15.1 18H3"/></svg>"#;
+pub const BINARY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="14" width="4" height="6" rx="2"/><rect x="6" y="4" width="4" height="6" rx="2"/><path d="M6 20h4"/><path d="M14 10h4"/><path d="M6 14h2v6"/><path d="M14 4h2v6"/></svg>"#;
+pub const CHECK_SQUARE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.5"/><path d="m9 11 3 3L22 4"/></svg>"#;
+pub const CLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>"#;
+pub const FORWARD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>"#;
+pub const GRAPH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.2 15.8"/><path d="M13.2 7.2 17.8 15.8"/><path d="M7.5 18h9"/></svg>"#;
+pub const HANDSHAKE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2"/><path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3"/><path d="M3 4h8"/></svg>"#;
+
 
 pub const IMAGE_CROP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v9h9M2 5h9v9"/></svg>"#;
 pub const IMAGE_RESIZE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h5v5M7 14H2V9M14 2L9 7M2 14l5-5"/></svg>"#;
@@ -139,13 +174,16 @@ pub const ICON_IMAGE_DELETE: &str = "icons/image_delete.svg";
 pub const ICON_ARROW_LEFT: &str = "icons/arrow_left.svg";
 pub const ICON_ARROW_RIGHT: &str = "icons/arrow_right.svg";
 pub const ICON_MORE_VERTICAL: &str = "icons/more_vertical.svg";
-pub const ICON_TAB_ACTIVE_LEFT_FILL: &str = "icons/tab_active_left_fill.svg";
-pub const ICON_TAB_ACTIVE_LEFT_STROKE: &str = "icons/tab_active_left_stroke.svg";
-pub const ICON_TAB_ACTIVE_RIGHT_FILL: &str = "icons/tab_active_right_fill.svg";
-pub const ICON_TAB_ACTIVE_RIGHT_STROKE: &str = "icons/tab_active_right_stroke.svg";
 pub const ICON_COPY: &str = "icons/copy.svg";
+pub const ICON_SCISSORS: &str = "icons/scissors.svg";
+pub const ICON_CLIPBOARD_CHECK: &str = "icons/clipboard_check.svg";
+pub const ICON_CLIPBOARD_TYPE: &str = "icons/clipboard_type.svg";
+pub const ICON_BOX_SELECT: &str = "icons/box_select.svg";
+pub const ICON_LIST: &str = "icons/list.svg";
 pub const ICON_FOLDER_INPUT: &str = "icons/folder_input.svg";
 pub const ICON_EXTERNAL_LINK: &str = "icons/external_link.svg";
+pub const ICON_CARD: &str = "icons/card.svg";
+pub const ICON_CARD_PLUS: &str = "icons/card_plus.svg";
 pub const ICON_CANVAS: &str = "icons/canvas.svg";
 pub const ICON_DRAWING: &str = "icons/drawing.svg";
 pub const ICON_HASH: &str = "icons/hash.svg";
@@ -156,6 +194,9 @@ pub const ICON_SPLIT: &str = "icons/split.svg";
 pub const ICON_APP_WINDOW: &str = "icons/app_window.svg";
 pub const ICON_MERGE: &str = "icons/merge.svg";
 pub const ICON_LINK: &str = "icons/link.svg";
+pub const ICON_IMAGE: &str = "icons/image.svg";
+pub const ICON_LINKS_COMING_IN: &str = "icons/links_coming_in.svg";
+pub const ICON_LINKS_GOING_OUT: &str = "icons/links_going_out.svg";
 pub const ICON_VAULT: &str = "icons/vault.svg";
 pub const ICON_COMPUTER: &str = "icons/computer.svg";
 pub const ICON_PIN: &str = "icons/pin.svg";
@@ -198,9 +239,19 @@ pub const ICON_MORE_HORIZONTAL: &str = "icons/more_horizontal.svg";
 pub const ICON_INLINE_CODE: &str = "icons/inline_code.svg";
 pub const ICON_CODE_BLOCK: &str = "icons/code_block.svg";
 pub const ICON_PILCROW: &str = "icons/pilcrow.svg";
+pub const ICON_GRAMMAR_SUBJECT: &str = "icons/grammar_subject.svg";
+pub const ICON_GRAMMAR_PREDICATE: &str = "icons/grammar_predicate.svg";
+pub const ICON_GRAMMAR_DEFINITION: &str = "icons/grammar_definition.svg";
+pub const ICON_GRAMMAR_OBJECT: &str = "icons/grammar_object.svg";
+pub const ICON_GRAMMAR_ADVERBIAL: &str = "icons/grammar_adverbial.svg";
+pub const ICON_GRAMMAR_ADDRESS: &str = "icons/grammar_address.svg";
+pub const ICON_GRAMMAR_INTRODUCTORY: &str = "icons/grammar_introductory.svg";
 
 pub const ICON_CHEVRON_RIGHT: &str = "icons/chevron_right.svg";
+pub const ICON_CHEVRON_LEFT: &str = "icons/chevron_left.svg";
 pub const ICON_CHEVRON_DOWN: &str = "icons/chevron_down.svg";
+pub const ICON_CHEVRON_RIGHT_BOLD: &str = "icons/chevron_right_bold.svg";
+pub const ICON_CHEVRON_DOWN_BOLD: &str = "icons/chevron_down_bold.svg";
 pub const ICON_CHEVRONS_UP_DOWN: &str = "icons/chevrons_up_down.svg";
 pub const ICON_CHEVRONS_DOWN_UP: &str = "icons/chevrons_down_up.svg";
 pub const ICON_FOLDER: &str = "icons/folder.svg";
@@ -229,11 +280,14 @@ pub const ICON_MOON: &str = "icons/moon.svg";
 pub const ICON_MONITOR: &str = "icons/monitor.svg";
 pub const ICON_TYPE: &str = "icons/type.svg";
 pub const ICON_BOOK_OPEN: &str = "icons/book_open.svg";
+pub const ICON_BOOK_OPEN_FILLED: &str = "icons/book_open_filled.svg";
+pub const ICON_WRAP_TEXT: &str = "icons/wrap_text.svg";
 pub const ICON_PLUG: &str = "icons/plug.svg";
 pub const ICON_HISTORY: &str = "icons/history.svg";
 pub const ICON_TRASH_2: &str = "icons/trash_2.svg";
 pub const ICON_KEYBOARD: &str = "icons/keyboard.svg";
 pub const ICON_POWER: &str = "icons/power.svg";
+pub const ICON_BELL: &str = "icons/bell.svg";
 pub const ICON_ANALYSIS: &str = "icons/analysis.svg";
 pub const ICON_PAPERCLIP: &str = "icons/paperclip.svg";
 pub const ICON_CHECK: &str = "icons/check.svg";
@@ -249,6 +303,21 @@ pub const ICON_CIRCLE_ALERT: &str = "icons/circle_alert.svg";
 pub const ICON_QUOTE: &str = "icons/quote.svg";
 pub const ICON_TERMINAL: &str = "icons/terminal.svg";
 pub const ICON_WINDOW_CLOSE: &str = "icons/window_close.svg";
+pub const ICON_MIC: &str = "icons/mic.svg";
+pub const ICON_MIC_OFF: &str = "icons/mic_off.svg";
+pub const ICON_PAUSE: &str = "icons/pause.svg";
+pub const ICON_PLAY: &str = "icons/play.svg";
+pub const ICON_SQUARE: &str = "icons/square.svg";
+pub const ICON_SPEAKER: &str = "icons/speaker.svg";
+pub const ICON_SPEAKER_OFF: &str = "icons/speaker_off.svg";
+pub const ICON_TAGS: &str = "icons/tags.svg";
+pub const ICON_PROPERTY_TEXT: &str = "icons/property_text.svg";
+pub const ICON_BINARY: &str = "icons/binary.svg";
+pub const ICON_CHECK_SQUARE: &str = "icons/check_square.svg";
+pub const ICON_CLOCK: &str = "icons/clock.svg";
+pub const ICON_FORWARD: &str = "icons/forward.svg";
+pub const ICON_GRAPH: &str = "icons/graph.svg";
+pub const ICON_HANDSHAKE: &str = "icons/handshake.svg";
 
 pub struct MemoryAssetSource;
 
@@ -257,7 +326,10 @@ impl gpui::AssetSource for MemoryAssetSource {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let svg = match path {
             ICON_CHEVRON_RIGHT => Some(CHEVRON_RIGHT),
+            ICON_CHEVRON_LEFT => Some(CHEVRON_LEFT),
             ICON_CHEVRON_DOWN => Some(CHEVRON_DOWN),
+            ICON_CHEVRON_RIGHT_BOLD => Some(CHEVRON_RIGHT_BOLD),
+            ICON_CHEVRON_DOWN_BOLD => Some(CHEVRON_DOWN_BOLD),
             ICON_CHEVRONS_UP_DOWN => Some(CHEVRONS_UP_DOWN),
             ICON_CHEVRONS_DOWN_UP => Some(CHEVRONS_DOWN_UP),
             ICON_FOLDER => Some(FOLDER),
@@ -286,11 +358,21 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_MONITOR => Some(MONITOR),
             ICON_TYPE => Some(TYPE),
             ICON_BOOK_OPEN => Some(BOOK_OPEN),
+            ICON_BOOK_OPEN_FILLED => Some(BOOK_OPEN_FILLED),
+            ICON_WRAP_TEXT => Some(WRAP_TEXT),
             ICON_PLUG => Some(PLUG),
             ICON_HISTORY => Some(HISTORY),
             ICON_TRASH_2 => Some(TRASH_2),
             ICON_KEYBOARD => Some(KEYBOARD),
             ICON_POWER => Some(POWER),
+            ICON_MIC => Some(MIC),
+            ICON_MIC_OFF => Some(MIC_OFF),
+            ICON_PAUSE => Some(PAUSE),
+            ICON_PLAY => Some(PLAY),
+            ICON_SQUARE => Some(SQUARE),
+            ICON_SPEAKER => Some(SPEAKER),
+            ICON_SPEAKER_OFF => Some(SPEAKER_OFF),
+            ICON_BELL => Some(BELL),
             ICON_ANALYSIS => Some(ANALYSIS),
             ICON_PAPERCLIP => Some(PAPERCLIP),
             ICON_CHECK => Some(CHECK),
@@ -315,14 +397,17 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_ARROW_LEFT => Some(ARROW_LEFT),
             ICON_ARROW_RIGHT => Some(ARROW_RIGHT),
             ICON_MORE_VERTICAL => Some(MORE_VERTICAL),
-            ICON_TAB_ACTIVE_LEFT_FILL => Some(TAB_ACTIVE_LEFT_FILL),
-            ICON_TAB_ACTIVE_LEFT_STROKE => Some(TAB_ACTIVE_LEFT_STROKE),
-            ICON_TAB_ACTIVE_RIGHT_FILL => Some(TAB_ACTIVE_RIGHT_FILL),
-            ICON_TAB_ACTIVE_RIGHT_STROKE => Some(TAB_ACTIVE_RIGHT_STROKE),
             ICON_WINDOW_CLOSE => Some(WINDOW_CLOSE),
             ICON_COPY => Some(COPY),
+            ICON_SCISSORS => Some(SCISSORS),
+            ICON_CLIPBOARD_CHECK => Some(CLIPBOARD_CHECK),
+            ICON_CLIPBOARD_TYPE => Some(CLIPBOARD_TYPE),
+            ICON_BOX_SELECT => Some(BOX_SELECT),
+            ICON_LIST => Some(LIST),
             ICON_FOLDER_INPUT => Some(FOLDER_INPUT),
             ICON_EXTERNAL_LINK => Some(EXTERNAL_LINK),
+            ICON_CARD => Some(CARD),
+            ICON_CARD_PLUS => Some(CARD_PLUS),
             ICON_CANVAS => Some(CANVAS),
             ICON_DRAWING => Some(DRAWING),
             ICON_HASH => Some(HASH),
@@ -333,6 +418,9 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_APP_WINDOW => Some(APP_WINDOW),
             ICON_MERGE => Some(MERGE),
             ICON_LINK => Some(LINK),
+            ICON_IMAGE => Some(IMAGE),
+            ICON_LINKS_COMING_IN => Some(LINKS_COMING_IN),
+            ICON_LINKS_GOING_OUT => Some(LINKS_GOING_OUT),
             ICON_VAULT => Some(VAULT),
             ICON_COMPUTER => Some(COMPUTER),
             ICON_PIN => Some(PIN),
@@ -375,6 +463,21 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_INLINE_CODE => Some(INLINE_CODE),
             ICON_CODE_BLOCK => Some(CODE_BLOCK),
             ICON_PILCROW => Some(PILCROW),
+            ICON_GRAMMAR_SUBJECT => Some(GRAMMAR_SUBJECT),
+            ICON_GRAMMAR_PREDICATE => Some(GRAMMAR_PREDICATE),
+            ICON_GRAMMAR_DEFINITION => Some(GRAMMAR_DEFINITION),
+            ICON_GRAMMAR_OBJECT => Some(GRAMMAR_OBJECT),
+            ICON_GRAMMAR_ADVERBIAL => Some(GRAMMAR_ADVERBIAL),
+            ICON_GRAMMAR_ADDRESS => Some(GRAMMAR_ADDRESS),
+            ICON_GRAMMAR_INTRODUCTORY => Some(GRAMMAR_INTRODUCTORY),
+            ICON_TAGS => Some(TAGS),
+            ICON_PROPERTY_TEXT => Some(PROPERTY_TEXT),
+            ICON_BINARY => Some(BINARY),
+            ICON_CHECK_SQUARE => Some(CHECK_SQUARE),
+            ICON_CLOCK => Some(CLOCK),
+            ICON_FORWARD => Some(FORWARD),
+            ICON_GRAPH => Some(GRAPH),
+            ICON_HANDSHAKE => Some(HANDSHAKE),
             _ => None,
         };
         if let Some(s) = svg {
@@ -390,7 +493,10 @@ impl gpui::AssetSource for MemoryAssetSource {
     fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
         Ok(vec![
             ICON_CHEVRON_RIGHT.into(),
+            ICON_CHEVRON_LEFT.into(),
             ICON_CHEVRON_DOWN.into(),
+            ICON_CHEVRON_RIGHT_BOLD.into(),
+            ICON_CHEVRON_DOWN_BOLD.into(),
             ICON_CHEVRONS_UP_DOWN.into(),
             ICON_CHEVRONS_DOWN_UP.into(),
             ICON_FOLDER.into(),
@@ -419,11 +525,20 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_MONITOR.into(),
             ICON_TYPE.into(),
             ICON_BOOK_OPEN.into(),
+            ICON_BOOK_OPEN_FILLED.into(),
+            ICON_WRAP_TEXT.into(),
             ICON_PLUG.into(),
             ICON_HISTORY.into(),
             ICON_TRASH_2.into(),
             ICON_KEYBOARD.into(),
             ICON_POWER.into(),
+            ICON_MIC.into(),
+            ICON_MIC_OFF.into(),
+            ICON_PAUSE.into(),
+            ICON_PLAY.into(),
+            ICON_SQUARE.into(),
+            ICON_SPEAKER.into(),
+            ICON_SPEAKER_OFF.into(),
             ICON_ANALYSIS.into(),
             ICON_PAPERCLIP.into(),
             ICON_CHECK.into(),
@@ -447,14 +562,17 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_ARROW_LEFT.into(),
             ICON_ARROW_RIGHT.into(),
             ICON_MORE_VERTICAL.into(),
-            ICON_TAB_ACTIVE_LEFT_FILL.into(),
-            ICON_TAB_ACTIVE_LEFT_STROKE.into(),
-            ICON_TAB_ACTIVE_RIGHT_FILL.into(),
-            ICON_TAB_ACTIVE_RIGHT_STROKE.into(),
             ICON_WINDOW_CLOSE.into(),
             ICON_COPY.into(),
+            ICON_SCISSORS.into(),
+            ICON_CLIPBOARD_CHECK.into(),
+            ICON_CLIPBOARD_TYPE.into(),
+            ICON_BOX_SELECT.into(),
+            ICON_LIST.into(),
             ICON_FOLDER_INPUT.into(),
             ICON_EXTERNAL_LINK.into(),
+            ICON_CARD.into(),
+            ICON_CARD_PLUS.into(),
             ICON_CANVAS.into(),
             ICON_DRAWING.into(),
             ICON_HASH.into(),
@@ -465,6 +583,9 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_APP_WINDOW.into(),
             ICON_MERGE.into(),
             ICON_LINK.into(),
+            ICON_IMAGE.into(),
+            ICON_LINKS_COMING_IN.into(),
+            ICON_LINKS_GOING_OUT.into(),
             ICON_VAULT.into(),
             ICON_COMPUTER.into(),
             ICON_PIN.into(),
@@ -483,6 +604,21 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_INLINE_CODE.into(),
             ICON_CODE_BLOCK.into(),
             ICON_PILCROW.into(),
+            ICON_GRAMMAR_SUBJECT.into(),
+            ICON_GRAMMAR_PREDICATE.into(),
+            ICON_GRAMMAR_DEFINITION.into(),
+            ICON_GRAMMAR_OBJECT.into(),
+            ICON_GRAMMAR_ADVERBIAL.into(),
+            ICON_GRAMMAR_ADDRESS.into(),
+            ICON_GRAMMAR_INTRODUCTORY.into(),
+            ICON_TAGS.into(),
+            ICON_PROPERTY_TEXT.into(),
+            ICON_BINARY.into(),
+            ICON_CHECK_SQUARE.into(),
+            ICON_CLOCK.into(),
+            ICON_FORWARD.into(),
+            ICON_GRAPH.into(),
+            ICON_HANDSHAKE.into(),
         ])
     }
 }
@@ -526,6 +662,13 @@ pub fn map_obsidian_icon(name: &str) -> &'static str {
         "console" | "cli" | "prompt" | "terminal-square" => ICON_TERMINAL,
         "history" | "clock" => ICON_HISTORY,
         "trash" | "trash-2" => ICON_TRASH_2,
+        "mic" | "microphone" => ICON_MIC,
+        "mic-off" | "microphone-off" => ICON_MIC_OFF,
+        "pause" => ICON_PAUSE,
+        "play" => ICON_PLAY,
+        "stop" | "square" => ICON_SQUARE,
+        "speaker" | "volume" | "volume-2" => ICON_SPEAKER,
+        "speaker-off" | "volume-off" | "volume-x" => ICON_SPEAKER_OFF,
         "settings" | "gear" => ICON_SETTINGS,
         "sliders" | "sliders-horizontal" | "equalizer" | "settings-2" => ICON_SLIDERS,
         "sun" | "light-mode" | "sun-medium" => ICON_SUN,
@@ -536,11 +679,21 @@ pub fn map_obsidian_icon(name: &str) -> &'static str {
         "upload" => ICON_UPLOAD,
         "eye" | "preview" => ICON_EYE,
         "paperclip" | "attachment" => ICON_PAPERCLIP,
-        "image" | "photo" | "picture" | "gallery" => ICON_CANVAS,
+        "image" | "photo" | "picture" | "gallery" | "file-image" => ICON_IMAGE,
         "link" => ICON_LINK,
+        "links-coming-in" => ICON_LINKS_COMING_IN,
+        "links-going-out" => ICON_LINKS_GOING_OUT,
+        "handshake" => ICON_HANDSHAKE,
+        "layers" | "filter" | "funnel" => ICON_LAYERS,
+        "close" | "x" | "cross" => ICON_CLOSE,
         "external-link" => ICON_EXTERNAL_LINK,
-        "copy" | "clipboard" | "clipboard-list" => ICON_COPY,
-        "scissors" | "cut" => ICON_PENCIL,
+        "globe" => ICON_GLOBE,
+        "copy" => ICON_COPY,
+        "scissors" | "cut" => ICON_SCISSORS,
+        "paste" | "clipboard" | "clipboard-check" => ICON_CLIPBOARD_CHECK,
+        "paste-plain" | "paste-text" | "clipboard-list" | "clipboard-type" => ICON_CLIPBOARD_TYPE,
+        "select-all" | "box-select" => ICON_BOX_SELECT,
+        "outline" | "list-tree" => ICON_LIST,
         "check" | "check-square" => ICON_CHECK,
         "undo" => ICON_UNDO,
         "redo" => ICON_REDO,
@@ -585,6 +738,19 @@ pub fn map_obsidian_icon(name: &str) -> &'static str {
         "table-split-cells" | "split-cells" => ICON_TABLE_SPLIT_CELLS,
         "table-delete-row" | "delete-row" | "rows" => ICON_TABLE_DELETE_ROW,
         "table-delete-col" | "delete-col" | "columns" => ICON_TABLE_DELETE_COL,
+        "book-open" | "grammar" => ICON_BOOK_OPEN,
+        "wrap-text" => ICON_WRAP_TEXT,
+        "grammar-subject" | "subject" => ICON_GRAMMAR_SUBJECT,
+        "grammar-predicate" | "predicate" => ICON_GRAMMAR_PREDICATE,
+        "grammar-definition" | "definition" => ICON_GRAMMAR_DEFINITION,
+        "grammar-object" | "object" => ICON_GRAMMAR_OBJECT,
+        "grammar-adverbial" | "adverbial" => ICON_GRAMMAR_ADVERBIAL,
+        "grammar-address" | "address" => ICON_GRAMMAR_ADDRESS,
+        "grammar-introductory" | "introductory" => ICON_GRAMMAR_INTRODUCTORY,
+        "tags" => ICON_TAGS,
+        "binary" => ICON_BINARY,
+        "forward" => ICON_FORWARD,
+        "graph" | "network" | "git-fork" => ICON_GRAPH,
         _ => ICON_NOTE_CREATE,
     }
 }
@@ -637,6 +803,47 @@ mod tests {
         // Check resolve_toolbar_icon
         assert_eq!(resolve_toolbar_icon("inline-code").as_ref(), ICON_INLINE_CODE);
         assert_eq!(resolve_toolbar_icon("code-block").as_ref(), ICON_CODE_BLOCK);
+    }
+
+    #[test]
+    fn test_clipboard_icons_match_obsidian() {
+        let source = MemoryAssetSource;
+        for icon in [
+            ICON_COPY,
+            ICON_SCISSORS,
+            ICON_CLIPBOARD_CHECK,
+            ICON_CLIPBOARD_TYPE,
+            ICON_BOX_SELECT,
+        ] {
+            assert!(source.load(icon).expect("load clipboard icon").is_some(), "{icon} missing");
+        }
+
+        // Editor context menu passes Obsidian's own icon names.
+        assert_eq!(map_obsidian_icon("copy"), ICON_COPY);
+        assert_eq!(map_obsidian_icon("scissors"), ICON_SCISSORS);
+        assert_eq!(map_obsidian_icon("cut"), ICON_SCISSORS);
+        assert_eq!(map_obsidian_icon("clipboard-check"), ICON_CLIPBOARD_CHECK);
+        assert_eq!(map_obsidian_icon("paste"), ICON_CLIPBOARD_CHECK);
+        assert_eq!(map_obsidian_icon("clipboard-type"), ICON_CLIPBOARD_TYPE);
+        assert_eq!(map_obsidian_icon("paste-text"), ICON_CLIPBOARD_TYPE);
+        assert_eq!(map_obsidian_icon("box-select"), ICON_BOX_SELECT);
+        assert_eq!(map_obsidian_icon("select-all"), ICON_BOX_SELECT);
+    }
+
+    #[test]
+    fn test_links_arrow_icons_match_obsidian() {
+        let source = MemoryAssetSource;
+        for icon in [ICON_LINKS_COMING_IN, ICON_LINKS_GOING_OUT] {
+            assert!(source.load(icon).expect("load link arrow icon").is_some(), "{icon} missing");
+        }
+        let list = source.list("").expect("list");
+        assert!(list.iter().any(|p| p.as_ref() == ICON_LINKS_COMING_IN));
+        assert!(list.iter().any(|p| p.as_ref() == ICON_LINKS_GOING_OUT));
+        assert_eq!(map_obsidian_icon("links-coming-in"), ICON_LINKS_COMING_IN);
+        assert_eq!(map_obsidian_icon("links-going-out"), ICON_LINKS_GOING_OUT);
+        assert!(source.load(ICON_IMAGE).expect("load image icon").is_some());
+        assert_eq!(map_obsidian_icon("image"), ICON_IMAGE);
+        assert_eq!(map_obsidian_icon("file-image"), ICON_IMAGE);
     }
 }
 

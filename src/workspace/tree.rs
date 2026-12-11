@@ -67,6 +67,8 @@ pub enum TabContent {
     Document { id: DocumentId },
     Empty,
     Plugin { view_id: String },
+    Graph,
+    FolderHierarchy,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,6 +99,22 @@ impl Tab {
         Self {
             id: TabId::new(),
             content: TabContent::Plugin { view_id: view_id.into() },
+            pinned: false,
+        }
+    }
+
+    pub fn new_graph() -> Self {
+        Self {
+            id: TabId::new(),
+            content: TabContent::Graph,
+            pinned: false,
+        }
+    }
+
+    pub fn new_folder_hierarchy() -> Self {
+        Self {
+            id: TabId::new(),
+            content: TabContent::FolderHierarchy,
             pinned: false,
         }
     }
@@ -475,6 +493,91 @@ impl WorkspaceTree {
         cols
     }
 
+    /// Maximum number of side-by-side leaf columns across horizontal splits.
+    pub fn horizontal_column_count(&self) -> usize {
+        Self::node_horizontal_column_count(&self.root)
+    }
+
+    pub fn node_horizontal_column_count(node: &WorkspaceNode) -> usize {
+        match node {
+            WorkspaceNode::Leaf { .. } => 1,
+            WorkspaceNode::Split { direction, children, .. } => match direction {
+                SplitDirection::Row => children
+                    .iter()
+                    .map(Self::node_horizontal_column_count)
+                    .sum::<usize>()
+                    .max(1),
+                SplitDirection::Column => children
+                    .iter()
+                    .map(Self::node_horizontal_column_count)
+                    .max()
+                    .unwrap_or(1),
+            },
+        }
+    }
+
+    /// Returns the node at path, if present.
+    pub fn node_at(&self, path: &[usize]) -> Option<&WorkspaceNode> {
+        let mut curr = &self.root;
+        for &idx in path {
+            match curr {
+                WorkspaceNode::Split { children, .. } => curr = children.get(idx)?,
+                WorkspaceNode::Leaf { .. } => return None,
+            }
+        }
+        Some(curr)
+    }
+
+    /// Fraction of the workspace width occupied by the node at path.
+    pub fn horizontal_span_of_node(&self, path: &[usize]) -> f32 {
+        let mut curr = &self.root;
+        let mut span = 1.0_f32;
+        for &idx in path {
+            match curr {
+                WorkspaceNode::Split { direction, children, ratios } => {
+                    let Some(child) = children.get(idx) else {
+                        return span;
+                    };
+                    if *direction == SplitDirection::Row {
+                        let r = ratios
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(1.0 / children.len().max(1) as f32);
+                        span *= r;
+                    }
+                    curr = child;
+                }
+                WorkspaceNode::Leaf { .. } => return span,
+            }
+        }
+        span
+    }
+
+    /// Returns true if child_index inside the split at path touches the workspace's right edge.
+    pub fn is_branch_rightmost(&self, path: &[usize], child_index: usize) -> bool {
+        let mut curr = &self.root;
+        for &idx in path {
+            match curr {
+                WorkspaceNode::Split { direction, children, .. } => {
+                    if *direction == SplitDirection::Row && idx + 1 != children.len() {
+                        return false;
+                    }
+                    let Some(child) = children.get(idx) else {
+                        return false;
+                    };
+                    curr = child;
+                }
+                WorkspaceNode::Leaf { .. } => return false,
+            }
+        }
+        match curr {
+            WorkspaceNode::Split { direction, children, .. } => {
+                *direction != SplitDirection::Row || child_index + 1 == children.len()
+            }
+            WorkspaceNode::Leaf { .. } => false,
+        }
+    }
+
     pub fn is_leaf_in_titlebar(&self, leaf_id: LeafId) -> bool {
         self.top_leaves().contains(&leaf_id)
     }
@@ -507,14 +610,74 @@ impl WorkspaceTree {
         self.root.contains_leaf(leaf_id)
     }
 
-    /// Splits a target leaf into two panels along `direction`.
+    /// Returns snapped workspace-local bounds `(x0, y0, x1, y1)` for `leaf_id`.
+    pub fn leaf_pixel_bounds(
+        &self,
+        leaf_id: LeafId,
+        avail_w: f32,
+        avail_h: f32,
+        scale: f32,
+    ) -> Option<(f32, f32, f32, f32)> {
+        Self::node_leaf_pixel_bounds(&self.root, leaf_id, 0.0, 0.0, avail_w, avail_h, scale)
+    }
+
+    fn node_leaf_pixel_bounds(
+        node: &WorkspaceNode,
+        target: LeafId,
+        x0: f32,
+        y0: f32,
+        w: f32,
+        h: f32,
+        scale: f32,
+    ) -> Option<(f32, f32, f32, f32)> {
+        match node {
+            WorkspaceNode::Leaf { id } => {
+                if *id == target {
+                    Some((x0, y0, x0 + w, y0 + h))
+                } else {
+                    None
+                }
+            }
+            WorkspaceNode::Split { direction, children, ratios } => {
+                let is_row = *direction == SplitDirection::Row;
+                let main_avail = if is_row { w } else { h };
+                let (_, panes) = split_pane_metrics(ratios, children.len(), main_avail, scale);
+                for (child, (offset, size)) in children.iter().zip(panes) {
+                    let (cx, cy, cw, ch) = if is_row {
+                        (x0 + offset, y0, size, h)
+                    } else {
+                        (x0, y0 + offset, w, size)
+                    };
+                    if let Some(found) =
+                        Self::node_leaf_pixel_bounds(child, target, cx, cy, cw, ch, scale)
+                    {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// Splits a target leaf into two panels along `direction` (new leaf after target).
     pub fn split_leaf(
         &mut self,
         target: LeafId,
         direction: SplitDirection,
         new_leaf_id: LeafId,
     ) -> bool {
-        let res = Self::split_leaf_node(&mut self.root, target, direction, new_leaf_id);
+        self.split_leaf_side(target, direction, false, new_leaf_id)
+    }
+
+    /// Splits a target leaf along `direction`, placing `new_leaf_id` before or after `target`.
+    pub fn split_leaf_side(
+        &mut self,
+        target: LeafId,
+        direction: SplitDirection,
+        insert_before: bool,
+        new_leaf_id: LeafId,
+    ) -> bool {
+        let res = Self::split_leaf_node(&mut self.root, target, direction, insert_before, new_leaf_id);
         if res {
             self.root.flatten_same_direction_splits();
             self.root.normalize_ratios();
@@ -526,16 +689,25 @@ impl WorkspaceTree {
         node: &mut WorkspaceNode,
         target: LeafId,
         direction: SplitDirection,
+        insert_before: bool,
         new_leaf_id: LeafId,
     ) -> bool {
         match node {
             WorkspaceNode::Leaf { id } if *id == target => {
-                *node = WorkspaceNode::Split {
-                    direction,
-                    children: vec![
+                let children = if insert_before {
+                    vec![
+                        WorkspaceNode::Leaf { id: new_leaf_id },
+                        WorkspaceNode::Leaf { id: target },
+                    ]
+                } else {
+                    vec![
                         WorkspaceNode::Leaf { id: target },
                         WorkspaceNode::Leaf { id: new_leaf_id },
-                    ],
+                    ]
+                };
+                *node = WorkspaceNode::Split {
+                    direction,
+                    children,
                     ratios: vec![0.5, 0.5],
                 };
                 true
@@ -555,13 +727,14 @@ impl WorkspaceTree {
                         let r = ratios.get(idx).copied().unwrap_or(1.0 / children.len().max(1) as f32);
                         let half = r / 2.0;
                         ratios[idx] = half;
-                        ratios.insert(idx + 1, half);
-                        children.insert(idx + 1, WorkspaceNode::Leaf { id: new_leaf_id });
+                        let insert_at = if insert_before { idx } else { idx + 1 };
+                        ratios.insert(insert_at, half);
+                        children.insert(insert_at, WorkspaceNode::Leaf { id: new_leaf_id });
                         return true;
                     }
                 }
                 for child in children.iter_mut() {
-                    if Self::split_leaf_node(child, target, direction, new_leaf_id) {
+                    if Self::split_leaf_node(child, target, direction, insert_before, new_leaf_id) {
                         return true;
                     }
                 }
@@ -652,6 +825,18 @@ impl WorkspaceTree {
 
     /// Sets the ratio at a given divider in a node resolved by tree indices path.
     pub fn set_split_ratio_at(&mut self, path: &[usize], divider_index: usize, ratio: f32) -> bool {
+        self.set_split_ratio_at_bounded(path, divider_index, ratio, 0.05, 0.05)
+    }
+
+    /// Sets the ratio at a divider while honoring independent minimum fractions for both panes.
+    pub fn set_split_ratio_at_bounded(
+        &mut self,
+        path: &[usize],
+        divider_index: usize,
+        ratio: f32,
+        min_left: f32,
+        min_right: f32,
+    ) -> bool {
         let mut curr = &mut self.root;
         for &idx in path {
             match curr {
@@ -668,10 +853,14 @@ impl WorkspaceTree {
 
         if let WorkspaceNode::Split { ratios, .. } = curr {
             if divider_index < ratios.len() && divider_index + 1 < ratios.len() {
-                // Minimum size constraint per panel: 0.05
-                let min_ratio = 0.05;
+                let min_l = min_left.max(0.05);
+                let min_r = min_right.max(0.05);
                 let pair_sum = ratios[divider_index] + ratios[divider_index + 1];
-                let clamped_left = ratio.clamp(min_ratio, pair_sum - min_ratio);
+                let clamped_left = if min_l + min_r >= pair_sum {
+                    pair_sum * (min_l / (min_l + min_r))
+                } else {
+                    ratio.clamp(min_l, pair_sum - min_r)
+                };
                 let right = pair_sum - clamped_left;
                 ratios[divider_index] = clamped_left;
                 ratios[divider_index + 1] = right;
@@ -758,6 +947,42 @@ impl WorkspaceTree {
             }
         }
     }
+}
+
+/// Snaps a workspace split coordinate to device pixels for `scale`.
+pub fn snap_split_px(v: f32, scale: f32) -> f32 {
+    if scale > 0.0 {
+        (v * scale).round() / scale
+    } else {
+        v
+    }
+}
+
+/// Computes `(div_len, Vec<(offset, main_size)>)` along a split axis using exact device snapping.
+pub fn split_pane_metrics(
+    ratios: &[f32],
+    count: usize,
+    main_avail: f32,
+    scale: f32,
+) -> (f32, Vec<(f32, f32)>) {
+    let div_len = crate::snap::frame_border_px(scale);
+    let mut acc: f32 = 0.0;
+    let mut out = Vec::with_capacity(count);
+    for idx in 0..count {
+        if idx > 0 {
+            acc = snap_split_px(acc + div_len, scale);
+        }
+        let ratio = ratios.get(idx).copied().unwrap_or(1.0 / count.max(1) as f32);
+        let is_last = idx + 1 == count;
+        let main_size = if is_last {
+            (snap_split_px(main_avail, scale) - acc).max(0.0)
+        } else {
+            (snap_split_px(acc + ratio * main_avail, scale) - acc).max(0.0)
+        };
+        out.push((acc, main_size));
+        acc += main_size;
+    }
+    (div_len, out)
 }
 
 #[cfg(test)]

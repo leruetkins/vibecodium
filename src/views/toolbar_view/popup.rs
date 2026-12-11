@@ -16,13 +16,17 @@ impl AppView {
         &mut self,
         toolbar_id: &str,
         item_id: &str,
+        leaf_id: Option<crate::workspace::LeafId>,
         x: f32,
         y: f32,
         items: Vec<ToolbarItem>,
         cx: &mut Context<Self>,
     ) {
         if let Some(ref current) = self.toolbar_view.open_dropdown {
-            if current.toolbar_id == toolbar_id && current.item_id == item_id {
+            if current.toolbar_id == toolbar_id
+                && current.item_id == item_id
+                && current.leaf_id == leaf_id
+            {
                 self.toolbar_view.open_dropdown = None;
                 self.toolbar_view.hovered_tooltip = None;
                 cx.notify();
@@ -31,6 +35,7 @@ impl AppView {
         }
 
         self.toolbar_view.open_dropdown = Some(OpenToolbarDropdown {
+            leaf_id,
             toolbar_id: toolbar_id.to_string(),
             item_id: item_id.to_string(),
             anchor_x: x,
@@ -398,7 +403,21 @@ impl AppView {
                             .child(label)
                     );
 
-                let mut right_side = div().flex().items_center();
+                let is_plugin = self
+                    .state
+                    .commands
+                    .get(&cmd_id)
+                    .map(|c| {
+                        crate::views::settings_view::is_plugin_command(
+                            &c.id,
+                            c.owner.as_deref(),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        crate::views::settings_view::is_plugin_command(&cmd_id, None)
+                    });
+
+                let mut right_side = div().flex().items_center().gap(px(6.0));
                 if let Some(hk) = hotkey {
                     right_side = right_side.child(
                         div()
@@ -406,6 +425,13 @@ impl AppView {
                             .text_color(theme.text_muted)
                             .child(hk)
                     );
+                }
+                if is_plugin && level == 0 {
+                    right_side = right_side.child(icons::icon(
+                        icons::ICON_PLUG,
+                        12.0,
+                        if is_disabled { theme.text_muted } else { theme.text_secondary },
+                    ));
                 }
 
                 row.child(left_side).child(right_side)
@@ -511,7 +537,7 @@ impl AppView {
 
         let run = TextRun {
             len: content.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -545,7 +571,7 @@ impl AppView {
                 .border_color(theme.border_subtle)
                 .rounded_md()
                 .shadow_md()
-                .font_family("Segoe UI")
+                .font_family(crate::fonts::ui_font_family())
                 .text_size(px(12.0))
                 .text_color(theme.text_primary)
                 .child(content),

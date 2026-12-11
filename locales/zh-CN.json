@@ -39,7 +39,8 @@
       "community_plugins": "社区插件",
       "plugin_settings": "插件设置",
       "editor_toolbar": "编辑器工具栏",
-      "sync": "Sync"
+      "sync": "Sync",
+      "folder_hierarchy": "Folder Hierarchy"
     },
     "ui": {
       "title": "界面设置",
@@ -69,8 +70,40 @@
       "sidebar_smart_scroll_desc": "按住 Ctrl 键，光标位置将驱动文件列表，就像打开的选项卡弹出窗口一样。按住时滚轮将被禁用。",
       "swap_tab_bar_buttons": "交换标签栏创建按钮",
       "swap_tab_bar_buttons_desc": "左侧的新选项卡按钮“+”（在最左侧打开选项卡），右侧的新注释按钮（在最右侧打开选项卡）。",
+      "window_border": "窗口边框",
+      "window_border_desc": "窗口未最大化时在四周绘制一圈细边框，使其边缘在桌面上清晰可见。",
+      "window_shadow": "窗口阴影",
+      "window_shadow_desc": "在 Windows 上绘制窗口周围的系统阴影。关闭可获得无阴影的扁平边框。",
+      "combine_right_sidebar_links": "合并链接与反向链接",
+      "combine_right_sidebar_links_desc": "在右侧边栏的同一个面板中以可折叠列表的形式同时显示反向链接和传出链接。",
+      "hide_empty_link_sections": "隐藏空的链接分组",
+      "hide_empty_link_sections_desc": "在合并链接面板中隐藏没有条目的反向链接、传出链接和图片链接分组。",
+      "graph_animate_common_links": "在关系图中动画显示公共链接",
+      "graph_animate_common_links_desc": "在关系图视图中，穿过两个端点所共享节点的链接（例如按住 Shift 拖动链接时）将以动态虚线绘制。",
+      "graph_link_direction_markers": "图谱链接方向",
+      "graph_link_direction_markers_desc": "以连线旁的小箭头显示所选笔记的链接方向：出链朝外，入链朝向笔记。双向链接的箭头两端都有箭头。",
       "font_weight_semibold": "半粗体",
-      "font_weight_regular": "常规的"
+      "font_weight_regular": "常规的",
+      "manage_themes": "Manage themes",
+      "manage_themes_desc": "Install, update and remove Obsidian community themes",
+      "manage_themes_btn": "Browse",
+      "theme_catalog_title": "Community Themes",
+      "theme_installed_only": "Installed only",
+      "theme_check_updates": "Check for updates",
+      "theme_checking_updates": "Checking?",
+      "theme_loading_catalog": "Loading theme catalog?",
+      "theme_empty": "No themes found.",
+      "theme_badge_active": "Active",
+      "theme_badge_installed": "Installed",
+      "theme_install_btn": "Install",
+      "theme_installing": "Installing?",
+      "theme_use_btn": "Use",
+      "theme_update_btn": "Update ({})",
+      "theme_remove_btn": "Remove",
+      "theme_compat_card": "Compatibility",
+      "theme_notes": "Theme notes",
+      "graph_3d_mode": "3D 图谱模式",
+      "graph_3d_mode_desc": "以 3D 透视模式显示笔记图谱。拖动空白处旋转，右键或中键拖动平移，可在右下角随时切换 2D/3D。"
     },
     "editor": {
       "title": "降价编辑器",
@@ -136,6 +169,10 @@
       "show_width_limit_zones_desc": "笔记列两侧显示浅色区域。关闭后，当前行高亮延伸至编辑器的整个宽度",
       "note_align": "笔记对齐方式",
       "note_align_desc": "笔记列的水平对齐方式：居中或居左",
+      "properties_position": "属性显示位置",
+      "properties_position_desc": "在笔记内或右侧边栏中显示属性",
+      "properties_in_note": "笔记内",
+      "properties_in_sidebar": "右侧边栏",
       "align_center": "居中",
       "align_left": "居左",
       "title_align": "标题对齐方式",
@@ -144,6 +181,10 @@
       "title_align_window_desc": "按窗口宽度对齐文件标题：居左或居中",
       "title_align_editor": "标题位置 (按编辑器宽度)",
       "title_align_editor_desc": "按笔记列宽度对齐文件标题：居左或居中",
+      "title_font_size": "Title Font Size",
+      "title_font_size_desc": "Font size of the file title above the note in pixels",
+      "title_color": "Title Color",
+      "title_color_desc": "Text color of the file title above the note",
       "exact_reveal_cursor": "显示时精确的光标定位",
       "exact_reveal_cursor_desc": "展开折叠的标签和标题时，将光标保持在单击的列上"
     },
@@ -177,7 +218,25 @@
       "daily_format": "文件名格式",
       "daily_format_desc": "占位符：{{YYYY}} 年、{{YY}} 短年份、{{MM}}/{{M}} 月、{{DD}}/{{D}} 日、{{HH}}/{{H}} 时、{{mm}}/{{m}} 分、{{ss}}/{{s}} 秒。其他文本按原样使用。",
       "daily_folder": "每日笔记文件夹",
-      "daily_folder_desc": "相对于仓库根目录；留空则使用根目录"
+      "daily_folder_desc": "相对于仓库根目录；留空则使用根目录",
+      "daily_enabled": "启用每日笔记",
+      "daily_enabled_desc": "在侧边栏显示每日笔记按钮",
+      "daily_template": "每日笔记模板",
+      "daily_template_desc": "复制到新每日笔记中的库内 Markdown 笔记",
+      "daily_presets": "日期格式",
+      "daily_presets_desc": "预设示例；下方的文件名栏仍可编辑",
+      "daily_folder_pick": "文件夹",
+      "daily_folder_pick_desc": "从库中选择文件夹，或在筛选框中输入新路径",
+      "daily_folder_root": "仓库根目录",
+      "daily_folder_search": "搜索或输入文件夹路径",
+      "daily_folder_use": "使用输入的路径",
+      "daily_template_none": "无模板",
+      "daily_template_search": "搜索或输入模板路径",
+      "daily_template_use": "使用输入的路径",
+      "date_format": "日期格式",
+      "date_format_desc": "模板中 {{date}} 的格式（如 YYYY-MM-DD）。支持 {{date:...}}、{{yesterday}}、{{tomorrow}}、{{date+1d}}。",
+      "time_format": "时间格式",
+      "time_format_desc": "模板中 {{time}} 的格式（如 HH:mm 或 HH:mm:ss）。支持 {{time:...}}。"
     },
     "files": {
       "title": "文件和媒体",
@@ -285,6 +344,10 @@
         "file_recovery": {
           "name": "文件恢复",
           "desc": "自动本地快照以防止数据丢失"
+        },
+        "folder_hierarchy": {
+          "name": "Folder hierarchy",
+          "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
         }
       },
       "community": {
@@ -363,6 +426,7 @@
       "step_icon": "2. 图标：",
       "save_button": "保存按钮",
       "add_formatting_button": "添加格式按钮",
+      "edit_item": "编辑项目",
       "create_group_title": "创建下拉组",
       "select_group_icon": "选择组图标：",
       "create_group": "创建群组",
@@ -376,15 +440,15 @@
       }
     },
     "registry": {
-      "ui.lightTheme": {
-        "title": "浅色主题",
-        "desc": "浅色外观启用时使用的主题预设"
-      },
-      "ui.darkTheme": {
-        "title": "深色主题",
-        "desc": "深色外观启用时使用的主题预设"
-      },
       "ui": {
+        "lightTheme": {
+          "title": "浅色主题",
+          "desc": "浅色外观启用时使用的主题预设"
+        },
+        "darkTheme": {
+          "title": "深色主题",
+          "desc": "深色外观启用时使用的主题预设"
+        },
         "theme": {
           "title": "外观主题",
           "desc": "用户界面的颜色主题：系统、深色或浅色"
@@ -401,9 +465,25 @@
           "title": "侧边栏智能滚动",
           "desc": "切换笔记时自动将活动文件置于侧边栏树中央"
         },
+        "windowBorder": {
+          "title": "窗口边框",
+          "desc": "为未最大化的窗口绘制细边框"
+        },
+        "windowShadow": {
+          "title": "窗口阴影",
+          "desc": "Windows 上窗口周围的系统阴影"
+        },
         "swapTabBarButtons": {
           "title": "交换选项卡栏创建按钮",
           "desc": "左侧的新选项卡按钮“+”（在最左侧打开选项卡），右侧的新注释按钮（在最右侧打开选项卡）"
+        },
+        "combineRightSidebarLinks": {
+          "title": "合并链接与反向链接",
+          "desc": "在右侧边栏的同一个面板中同时显示反向链接和传出链接"
+        },
+        "hideEmptyLinkSections": {
+          "title": "隐藏空的链接分组",
+          "desc": "在右侧边栏的合并面板中隐藏没有条目的链接分组"
         }
       },
       "editor": {
@@ -458,6 +538,14 @@
         "titleAlignEditor": {
           "title": "注释标题对齐（编辑器）",
           "desc": "文件标题相对于注释列的位置：左边缘或居中"
+        },
+        "titleFontSize": {
+          "title": "Note Title Font Size",
+          "desc": "Font size of the file title above the note in pixels"
+        },
+        "titleColor": {
+          "title": "Note Title Color",
+          "desc": "Text color of the file title above the note"
         }
       },
       "reader": {
@@ -550,11 +638,11 @@
       "history": "Sync history",
       "every": {
         "0": "Never",
+        "15": "Every 15 seconds",
         "30": "Every 30 seconds",
         "60": "Every minute",
         "300": "Every 5 minutes",
         "600": "Every 10 minutes",
-        "15": "Every 15 seconds",
         "900": "Every 15 minutes",
         "1800": "Every 30 minutes",
         "3600": "Every hour",
@@ -584,6 +672,27 @@
       "unit_gb": "GB",
       "unit_tb": "TB",
       "decimal_separator": "."
+    },
+    "folder_hierarchy": {
+      "back": "Back to core plugins",
+      "title": "Folder Hierarchy",
+      "desc": "Create and maintain bottom-up frontmatter links from notes and subfolders to their parent folder notes.",
+      "section_behavior": "Behavior",
+      "link_format": "Link format",
+      "link_format_desc": "Format written into the YAML frontmatter Links property.",
+      "format_markdown_encoded": "Markdown (%20 encoded)",
+      "format_markdown_plain": "Markdown (plain paths)",
+      "format_wikilink": "Wikilinks ([[path|name]])",
+      "exclude_folders": "Excluded folders",
+      "exclude_folders_desc": "Comma-separated folder names or paths skipped when building the hierarchy tree (e.g. .git, .obsidian, .vault, .trash).",
+      "exclude_placeholder": ".git, .obsidian, .vault, .trash",
+      "auto_link_new_files": "Auto-link on file creation",
+      "auto_link_new_files_desc": "Automatically links a newly created note to its folder note; if the folder has no folder note yet (e.g. an empty folder), creates it automatically.",
+      "apply": "Apply",
+      "actions": "Actions",
+      "open_build": "Build hierarchy",
+      "open_remove": "Remove links",
+      "saved": "Folder hierarchy settings saved"
     }
   },
   "sidebar": {
@@ -694,7 +803,9 @@
     "find_orphaned": "查找孤立文件",
     "create_folder_note": "创建文件夹笔记",
     "move_attachments": "将附件移动到正确的文件夹",
-    "no_matches": "没有匹配项"
+    "no_matches": "没有匹配项",
+    "build_folder_hierarchy": "Build hierarchy from this folder",
+    "remove_folder_hierarchy": "Remove hierarchy links here"
   },
   "tabs": {
     "fold_tabs": "折叠标签",
@@ -872,6 +983,9 @@
     "replace_all": "全部替换",
     "mark_all": "全部标记",
     "delete_marked_lines": "删除标记行",
+    "code_lines_one": "{} 行",
+    "code_lines_few": "{} 行",
+    "code_lines_many": "{} 行",
     "prev_match": "上一个匹配项",
     "next_match": "下一个匹配项",
     "close_search": "关闭搜索",
@@ -893,8 +1007,13 @@
     "note_width": "笔记宽度: {} px",
     "note_width_reset": "重置笔记宽度 (100%)",
     "context": {
+      "fold_this_block": "折叠此代码块",
+      "fold_all_blocks": "折叠笔记中的所有代码块",
+      "unfold_all_blocks": "展开笔记中的所有代码块",
       "insert_link": "插入链接",
       "insert_external_link": "插入外部链接",
+      "insert_uri": "插入 URI",
+      "choose_link_target": "选择文件或文件夹...",
       "search_for": "搜索“{}”",
       "search": "搜索...",
       "extract_selection": "提取当前选择...",
@@ -947,7 +1066,14 @@
       "table_align_right": "右对齐",
       "table_delete_row": "删除行",
       "table_delete_column": "删除列",
-      "table_delete_table": "删除表"
+      "table_delete_table": "删除表",
+      "grammar_subject": "主语",
+      "grammar_predicate": "谓语",
+      "grammar_definition": "定语",
+      "grammar_object": "宾语",
+      "grammar_adverbial": "状语",
+      "grammar_address": "呼语",
+      "grammar_introductory": "插入语"
     },
     "toolbar": {
       "undo": "撤消",
@@ -963,7 +1089,14 @@
       "lists": "列表",
       "alignment": "对齐",
       "more_actions": "更多操作",
-      "submenu": "子菜单"
+      "submenu": "子菜单",
+      "grammar": "句子成分"
+    },
+    "link_picker": {
+      "search": "筛选文件和文件夹...",
+      "all_folders": "所有文件夹",
+      "folder": "文件夹",
+      "no_matches": "未找到匹配项"
     }
   },
   "search": {
@@ -994,7 +1127,59 @@
     "index_copied": "已复制索引路径: {}"
   },
   "app": {
+    "outline": {
+      "title": "大纲",
+      "empty": "无标题"
+    },
+    "right_sidebar": {
+      "links": "链接",
+      "no_links": "无链接",
+      "no_backlinks": "无反向链接",
+      "images": "Image links",
+      "no_images": "No image links"
+    },
+    "rename_links_modal": {
+      "title": "其他文档链接到了此文件",
+      "subtitle": "有 {count} 个文档链接到了文件“{old}”。是否在选中的文件中将链接更新为“{new}”？",
+      "selected_count": "已选择：{checked} / {total}",
+      "select_all": "全选",
+      "deselect_all": "取消全选",
+      "yes": "是",
+      "no": "否",
+      "move_file_subtitle": "The file \"{old}\" being moved is referenced by {count} document(s). Update links to \"{new}\" in the selected files?",
+      "move_folder_subtitle": "Files inside the folder \"{old}\" being moved are referenced by {count} document(s). Update links to \"{new}\" in the selected files?"
+    },
+    "delete_image_modal": {
+      "title": "是否删除图片文件？",
+      "subtitle": "您正在从此笔记中移除“{name}”的链接。是否同时从文件夹中删除该图片文件？",
+      "referenced_warning": "警告：此仓库中的其他笔记仍在引用此图片。",
+      "keep_file": "仅移除链接",
+      "delete_file": "删除文件",
+      "delete_error": "删除图片文件失败：{error}"
+    },
+    "properties": {
+      "title": "属性",
+      "no_note": "没有活动笔记",
+      "property_type": "属性类型",
+      "add_property": "添加属性",
+      "name_placeholder": "属性名称",
+      "empty_value": "空",
+      "add_item_placeholder": "添加...",
+      "add_tag_placeholder": "添加标签...",
+      "delete_property": "移除",
+      "type_text": "文本",
+      "type_list": "列表",
+      "type_tags": "标签",
+      "type_number": "数字",
+      "type_checkbox": "复选框",
+      "type_date": "日期",
+      "type_datetime": "日期和时间",
+      "add_tag_entry": "创建标签",
+      "add_value_entry": "添加值"
+    },
     "search_placeholder": "快速库搜索...",
+    "middle_scroll_hint": "⇅ 中键滚动 — 移动鼠标，松开中键",
+    "middle_scroll_hint_short": "⇅ 中键滚动",
     "more_options": {
       "property_added": "添加到注释的属性",
       "show_backlinks": "显示反向链接",
@@ -1049,8 +1234,11 @@
       "new_drawing": "新图纸",
       "sync_reload": "同步/重新加载",
       "trash": "回收站",
-      "hide_panel": "隐藏垂直面板"
-    }
+      "hide_panel": "隐藏垂直面板",
+      "folder_hierarchy": "Folder Hierarchy"
+    },
+    "template_picker_placeholder": "输入模板名称...",
+    "template_picker_empty": "未找到模板"
   },
   "command": {
     "close_tab": "关闭标签页",
@@ -1061,6 +1249,224 @@
     "split_down": "向下拆分",
     "export_pdf": "导出为 PDF",
     "unused_attachments": "查找未使用的附件",
-    "export_markdown_zip": "将笔记导出为 Markdown（zip）"
+    "export_markdown_zip": "将笔记导出为 Markdown（zip）",
+    "open_graph": "打开关系图谱",
+    "folder_hierarchy_build": "Folder Hierarchy: Build hierarchy links",
+    "folder_hierarchy_remove": "Folder Hierarchy: Remove hierarchy links"
+  },
+  "graph": {
+    "tab_title": "关系图谱",
+    "unresolved": "未创建",
+    "link_added": "已将链接添加到属性",
+    "link_exists": "属性中已存在该链接",
+    "link_hint": "拖放到笔记上以建立链接",
+    "link_created": "已创建链接",
+    "undo": "撤销",
+    "link_removed": "已移除链接",
+    "menu_new_link": "创建新连接",
+    "menu_delete_outgoing": "删除出链",
+    "menu_delete_incoming": "删除入链",
+    "menu_delete_link": "删除链接",
+    "links_removed": "已删除链接: {}",
+    "links_restored": "已恢复链接",
+    "mode_2d": "2D",
+    "mode_3d": "3D",
+    "settings_title": "显示与力场",
+    "settings_display": "显示",
+    "settings_forces": "力场",
+    "settings_node_scale": "节点大小",
+    "settings_label_scale": "标签大小",
+    "settings_depth_contrast": "3D 景深对比",
+    "settings_fade_overlapping_labels": "淡化重叠标签",
+    "settings_repulsion": "斥力",
+    "settings_link_distance": "连线距离",
+    "settings_center_force": "中心引力",
+    "menu_focus_node": "聚焦到笔记",
+    "search_title": "搜索",
+    "search_placeholder": "搜索笔记...",
+    "handshake_title": "握手",
+    "handshake_routes": "路线",
+    "handshake_max_handshakes": "最大握手数",
+    "handshake_max_routes": "显示路径数",
+    "handshake_exclude_title": "排除的笔记",
+    "handshake_exclude_placeholder": "排除笔记...",
+    "handshake_empty": "没有间接连接",
+    "handshake_count_one": "{} 次握手",
+    "handshake_count_few": "{} 次握手",
+    "handshake_count_many": "{} 次握手",
+    "menu_filter": "筛选",
+    "menu_handshake": "握手",
+    "menu_handshake_from": "添加到字段 A",
+    "menu_handshake_to": "添加到字段 B",
+    "menu_add": "添加",
+    "menu_exclude": "排除",
+    "filters_title": "筛选",
+    "filters_include_title": "筛选",
+    "filters_exclude_title": "反向筛选",
+    "filters_placeholder": "筛选: path:, tag:, -...",
+    "filter_tags": "标签",
+    "filter_attachments": "附件",
+    "filter_existing_only": "仅显示现有文件",
+    "filter_orphans": "孤立节点",
+    "filter_neighbors": "关联笔记",
+    "filters_exclude_placeholder": "排除: 笔记, path:, #标签..."
+  },
+  "notifications": {
+    "title": "通知",
+    "clear_all": "全部清除",
+    "empty": "暂无通知"
+  },
+  "dictation": {
+    "tab": "Dictation",
+    "settings": {
+      "title": "Dictation",
+      "model": "Model",
+      "modelHint": "Light is faster and suits slow computers. Accurate adds punctuation and understands speech better.",
+      "tier": {
+        "light": "Light",
+        "accurate": "Accurate"
+      },
+      "models": "Model files",
+      "download": "Download",
+      "retry": "Retry",
+      "remove": "Delete models",
+      "apply": "Apply",
+      "downloading": "Downloaded {}% · {} of {}",
+      "notInstalled": "Will take {}.",
+      "installed": "Installed, {}.",
+      "other": "Now {}, after switching {}.",
+      "start": "Start dictation with {}.",
+      "unsupported": "Dictation is not available on this platform yet.",
+      "network": "Download failed: {}",
+      "corrupt": "A file failed the check, try again: {}",
+      "disk": "Could not write to disk: {}",
+      "thread": "Could not start the download: {}",
+      "source": {
+        "label": "Sound source",
+        "microphone": "Microphone",
+        "system": "Computer audio",
+        "both": "Microphone and computer audio"
+      },
+      "sourceHint": "Computer audio transcribes calls and videos. Works on Windows, macOS 14.6 or later, and Linux with PulseAudio or PipeWire. With both sources, paragraphs are labeled.",
+      "microphone": "Microphone",
+      "microphoneHint": "The list updates by itself when you plug in or remove a device.",
+      "systemDefault": "System default",
+      "showButton": "Show dictation button in notes",
+      "showButtonHint": "The button sits in the bar above the editor. Dictation is also available with Ctrl+Shift+D.",
+      "inlinePreview": "Show live text in the editor",
+      "inlinePreviewHint": "The streaming draft appears underlined in the editor under the caret line and is replaced by the final recognized phrase.",
+      "allOutputs": "所有设备",
+      "playback": "输出装置",
+      "playbackHint": "计算机音频的来源。 “所有设备”是最安全的：通话可以通过耳机播放，而不是扬声器。如果所选的插头被拔掉，所有的声音都会被听到，直到它重新插上为止。"
+    },
+    "command": {
+      "dictate": "Dictation",
+      "pause": "Pause or resume dictation",
+      "sourceMicrophone": "Dictation source: microphone",
+      "sourceSystem": "Dictation source: computer audio",
+      "sourceBoth": "Dictation source: microphone and computer audio"
+    },
+    "phase": {
+      "loading": "Preparing",
+      "listening": "Listening",
+      "paused": "Paused",
+      "waiting": "Speak…"
+    },
+    "error": {
+      "microphoneDenied": "no access to the microphone. Allow it in the app settings.",
+      "failed": "Dictation did not start: {}",
+      "muted": "The microphone sends no sound. Check that it is not muted in the system and that the app has access to it.",
+      "microphoneFallback": "使用“{}”断开所选麦克风的连接。",
+      "playbackFallback": "选定的输出设备已断开连接 — 正在收听所有设备。"
+    },
+    "writingTo": "写入“{}”"
+  },
+  "folder_hierarchy": {
+    "disabled": "Core plugin \"Folder Hierarchy\" is disabled. Enable it in Settings -> Core plugins.",
+    "no_vault": "Open a vault to use Folder Hierarchy.",
+    "empty_tree": "No Markdown notes found in this scope.",
+    "applied": "Updated {count} file(s)",
+    "applied_partial": "Updated {applied} file(s), failed: {failed}",
+    "modal": {
+      "title_build": "Build folder hierarchy",
+      "title_remove": "Remove hierarchy links",
+      "search_placeholder": "Search folders and files…",
+      "select_all": "Select all",
+      "clear_all": "Clear all",
+      "expand_all": "Expand all",
+      "collapse_all": "Collapse all",
+      "hint_branch": "Folder checkbox selects the entire branch; Alt+click selects only the folder and its direct files.",
+      "hint_drag": "Drag the dot on a folder or file row up to an ancestor folder to override its link target.",
+      "hint_remove": "Folder checkbox toggles the whole branch; Alt+click toggles only the folder and its direct files. Empty generated notes move to Trash.",
+      "filter_prefix": "Show only:",
+      "filter_new": "New ({count})",
+      "filter_changed": "Changes ({count})",
+      "filter_removed": "Removals ({count})",
+      "legend_new": "new link",
+      "legend_kept": "existing",
+      "legend_removed": "will be removed",
+      "changes_header": "Changes",
+      "reset_changes": "Revert changes",
+      "reset_one": "Revert this change",
+      "no_changes": "No changes.",
+      "cancel": "Cancel",
+      "apply_build": "Create",
+      "apply_remove": "Remove links",
+      "drag_hint_drop": "Release on \"{target}\"",
+      "stat_selected": "Selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "stat_new_notes": "Folder notes to create: {count}",
+      "stat_trash": "To Trash: {count}",
+      "stat_file_edits": "Files to update: {count}",
+      "stat_new_links": "New links: {count}",
+      "stat_removed_links": "Links to remove: {count}",
+      "stat_conflicts": "Conflicts: {count}",
+      "conflicts_heading": "Conflicts:",
+      "pill_create_note": "new",
+      "pill_trash": "trash",
+      "pill_conflict": "conflict",
+      "pill_linked": "linked",
+      "pill_linked_part": "linked {done} of {total}",
+      "pill_unlinked": "not linked",
+      "pill_will_create": "will create",
+      "pill_file_linked": "linked",
+      "meta_selected": "selected: folders {folders}/{total_folders}, files {files}/{total_files}",
+      "meta_folder_unchecked": "folder itself not selected",
+      "summary_inside": "inside:",
+      "summary_new_notes": "{count} new",
+      "summary_changed": "{count} chg.",
+      "summary_removed": "{count} rem.",
+      "summary_edges_plus": "+{count}",
+      "summary_edges_minus": "-{count}",
+      "manual_target": "manual -> {target}",
+      "reset_manual": "Reset manual link target",
+      "unlink_btn": "✕ remove link",
+      "keep_btn": "↶ keep link",
+      "outside_new": "+{count} outside",
+      "outside_kept": "={count} outside",
+      "outside_removed": "-{count} outside",
+      "preview_create_note": "Create folder note with link -> {targets}",
+      "preview_create_empty": "Create empty folder note",
+      "preview_trash": "Empty note will move to Trash (no links)",
+      "preview_plus": "+ {targets}",
+      "preview_minus": "- {targets}"
+    },
+    "conflict": {
+      "manual_missing": "Selected target \"{target}\" was not selected or could not be created",
+      "unsafe_folder_name": "Folder name contains characters forbidden in links ([#|^\\[\\]])",
+      "non_markdown_folder_note": "Cannot create note: a non-file entry already exists at that path",
+      "stray_note": "Note generated inside folder \"{folder}\" should be deleted via \"Remove hierarchy links\"",
+      "unsafe_path": "Path contains characters forbidden in links ([#|^\\[\\]])",
+      "unsafe_parent_path": "Parent folder note path contains characters forbidden in links ([#|^\\[\\]])",
+      "read_failed": "Failed to read file",
+      "link_missing": "Link to \"{target}\" not found in properties",
+      "undo_read_failed": "Failed to read file before removing link",
+      "remove_failed": "Could not remove link to \"{target}\""
+    },
+    "error": {
+      "links_not_found": "Links property not found in frontmatter",
+      "links_not_list": "Links property is not a YAML list",
+      "multiple_matches": "Multiple matching links found in properties; remove manually",
+      "entry_not_found": "Target entry not found inside Links list"
+    }
   }
 }

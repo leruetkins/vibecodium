@@ -481,6 +481,21 @@ pub fn row_painted_text(
     PaintedRow { segments, line_chars }
 }
 
+/// Strips an optional trailing quoted title (`"..."` or `'...'`) separated by whitespace.
+fn strip_trailing_link_title(trimmed: &str) -> &str {
+    let Some(quote) = trimmed.chars().last().filter(|&c| c == '"' || c == '\'') else {
+        return trimmed;
+    };
+    for (idx, ch) in trimmed.char_indices() {
+        if ch == quote && idx > 0 && idx < trimmed.len() - quote.len_utf8() {
+            if trimmed[..idx].chars().last().is_some_and(char::is_whitespace) {
+                return trimmed[..idx].trim_end();
+            }
+        }
+    }
+    trimmed
+}
+
 /// Cleans raw markdown link URL (removes title, quotes, angle brackets, adds scheme if needed for web links).
 pub fn clean_link_url(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -490,25 +505,35 @@ pub fn clean_link_url(raw: &str) -> String {
         } else {
             trimmed.trim_start_matches('<')
         }
-    } else if let Some(idx) = trimmed.find(|c: char| c.is_whitespace()) {
-        &trimmed[..idx]
+    } else if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("mailto:")
+    {
+        match trimmed.find(|c: char| c.is_whitespace()) {
+            Some(idx) => &trimmed[..idx],
+            None => trimmed,
+        }
     } else {
-        trimmed
+        // Local file targets may contain unencoded spaces (e.g. `Директор Сергей.md`);
+        // only strip an optional trailing quoted title.
+        strip_trailing_link_title(trimmed)
     };
     let url_part = url_part.trim_matches('"').trim_matches('\'');
     if url_part.is_empty() {
         return String::new();
     }
+    let path_part = url_part.split('#').next().unwrap_or(url_part);
     let is_local = url_part.starts_with('.')
         || url_part.starts_with('/')
         || url_part.starts_with('\\')
         || url_part.contains('\\')
-        || url_part.ends_with(".md")
-        || url_part.ends_with(".markdown")
+        || path_part.to_ascii_lowercase().ends_with(".md")
+        || path_part.to_ascii_lowercase().ends_with(".markdown")
+        || path_part.to_ascii_lowercase().ends_with(".txt")
         || (url_part.len() >= 2 && url_part.as_bytes()[1] == b':');
 
     if !is_local && !url_part.contains("://") && !url_part.starts_with("mailto:") && !url_part.starts_with('#') {
-        if url_part.contains('.') {
+        if url_part.contains('.') && !url_part.chars().any(char::is_whitespace) {
             return format!("https://{}", url_part);
         }
     }

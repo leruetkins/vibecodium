@@ -1,5 +1,8 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
 
 pub type ActionCallback = Arc<dyn Fn() + Send + Sync>;
 
@@ -120,10 +123,91 @@ impl StatusBarRegistry {
     }
 }
 
+/// Built-in ribbon items hidden in a fresh vault.
+pub fn default_hidden_items() -> Vec<String> {
+    vec![
+        "ribbon-quick-switcher".to_string(),
+        "ribbon-graph".to_string(),
+        "ribbon-canvas".to_string(),
+        "ribbon-template".to_string(),
+        "ribbon-drawing".to_string(),
+    ]
+}
+
+/// Per-vault state of the left toolbar (ribbon rail): item order, hidden items
+/// and whether the rail is shown. Stored at `<vault>/.vault/ribbon.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RibbonSettings {
+    pub hidden: Vec<String>,
+    pub order: Vec<String>,
+    pub visible: bool,
+}
+
+impl Default for RibbonSettings {
+    fn default() -> Self {
+        Self {
+            hidden: default_hidden_items(),
+            order: Vec::new(),
+            visible: true,
+        }
+    }
+}
+
+/// Path of the per-vault ribbon settings file.
+pub fn settings_path(root: &Path) -> PathBuf {
+    root.join(".vault").join("ribbon.json")
+}
+
+/// Loads the vault's ribbon settings, falling back to the defaults when the
+/// file is missing or unreadable.
+pub fn load_settings(root: Option<&Path>) -> RibbonSettings {
+    let Some(root) = root else {
+        return RibbonSettings::default();
+    };
+    std::fs::read_to_string(settings_path(root))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Persists the ribbon settings into the vault's `.vault` folder.
+pub fn save_settings(root: &Path, settings: &RibbonSettings) {
+    let path = settings_path(root);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(settings) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn ribbon_settings_are_stored_per_vault() {
+        let base = std::env::temp_dir().join(format!("ribbon_settings_{}", uuid::Uuid::new_v4()));
+        let vault_a = base.join("a");
+        let vault_b = base.join("b");
+        std::fs::create_dir_all(&vault_a).unwrap();
+        std::fs::create_dir_all(&vault_b).unwrap();
+
+        assert_eq!(load_settings(Some(&vault_a)), RibbonSettings::default());
+        let custom = RibbonSettings {
+            hidden: vec!["ribbon-canvas".into()],
+            order: vec!["ribbon-graph".into(), "ribbon-new-note".into()],
+            visible: false,
+        };
+        save_settings(&vault_a, &custom);
+        assert_eq!(load_settings(Some(&vault_a)), custom);
+        // A different vault starts from its own (default) settings.
+        assert_eq!(load_settings(Some(&vault_b)), RibbonSettings::default());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn test_ribbon_registry_lifecycle() {

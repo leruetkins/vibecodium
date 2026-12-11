@@ -907,6 +907,7 @@ impl<T> PipelineState<T> {
         device_context: &ID3D11DeviceContext,
         data: &[T],
     ) -> Result<()> {
+        let shrunk_size = data.len().max(512).next_power_of_two();
         if self.buffer_size < data.len() {
             let new_buffer_size = data.len().next_power_of_two();
             log::info!(
@@ -920,6 +921,18 @@ impl<T> PipelineState<T> {
             self.buffer = buffer;
             self.view = view;
             self.buffer_size = new_buffer_size;
+        } else if self.buffer_size > 16_384 && shrunk_size.saturating_mul(4) <= self.buffer_size {
+            log::info!(
+                "Shrinking {} buffer size from {} to {}",
+                self.label,
+                self.buffer_size,
+                shrunk_size
+            );
+            let buffer = create_buffer(device, std::mem::size_of::<T>(), shrunk_size)?;
+            let view = create_buffer_view(device, &buffer)?;
+            self.buffer = buffer;
+            self.view = view;
+            self.buffer_size = shrunk_size;
         }
         update_buffer(device_context, &self.buffer, data)
     }

@@ -463,6 +463,7 @@ impl WindowsWindowInner {
         unsafe { SetCapture(handle) };
         let mut lock = self.state.borrow_mut();
         let Some(mut func) = lock.callbacks.input.take() else {
+            eprintln!("[dbg] mousedown but no input callback");
             return Some(1);
         };
         let x = lparam.signed_loword();
@@ -470,6 +471,24 @@ impl WindowsWindowInner {
         let physical_point = point(DevicePixels(x as i32), DevicePixels(y as i32));
         let click_count = lock.click_state.update(button, physical_point);
         let scale_factor = lock.scale_factor;
+        eprintln!("[dbg] mousedown phys=({},{}) scale={} count={}", x, y, scale_factor, click_count);
+        #[cfg(target_os = "windows")]
+        unsafe {
+            let mut rc: RECT = std::mem::zeroed();
+            let _ = GetWindowRect(handle, &mut rc);
+            let mut crc: RECT = std::mem::zeroed();
+            let _ = GetClientRect(handle, &mut crc);
+            eprintln!(
+                "[dbg] hwnd={:?} winrect=({},{})-({},{}) client={}x{}",
+                handle,
+                rc.left,
+                rc.top,
+                rc.right,
+                rc.bottom,
+                crc.right,
+                crc.bottom
+            );
+        }
         drop(lock);
 
         let input = PlatformInput::MouseDown(MouseDownEvent {
@@ -494,12 +513,14 @@ impl WindowsWindowInner {
         unsafe { ReleaseCapture().log_err() };
         let mut lock = self.state.borrow_mut();
         let Some(mut func) = lock.callbacks.input.take() else {
+            eprintln!("[dbg] mouseup but no input callback");
             return Some(1);
         };
         let x = lparam.signed_loword() as f32;
         let y = lparam.signed_hiword() as f32;
         let click_count = lock.click_state.current_count;
         let scale_factor = lock.scale_factor;
+        eprintln!("[dbg] mouseup phys=({},{}) scale={}", x, y, scale_factor);
         drop(lock);
 
         let input = PlatformInput::MouseUp(MouseUpEvent {

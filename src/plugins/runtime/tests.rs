@@ -1534,3 +1534,111 @@
 
         let _ = handle.host_events_tx.unbounded_send(HostEvent::Unload);
     }
+
+    #[test]
+    fn test_structured_clone_is_available_to_plugins() {
+        let manifest = PluginManifest {
+            id: "clone-plugin".into(),
+            name: "Clone Test".into(),
+            version: "1.0.0".into(),
+            min_app_version: None,
+            description: "".into(),
+            author: "".into(),
+            permissions: PluginPermissions::default(),
+        };
+
+        let (api_tx, mut api_rx) = unbounded();
+        let snapshot = Arc::new(arc_swap::ArcSwap::from_pointee(Snapshot::default()));
+
+        let script = r#"
+            const original = { nested: { list: [1, 2] }, when: new Date(0) };
+            const copy = structuredClone(original);
+            copy.nested.list.push(3);
+            new Notice(JSON.stringify(copy.nested.list) + "|" + JSON.stringify(original.nested.list) + "|" + (copy.when instanceof Date) + "|" + (copy.when !== original.when));
+        "#;
+
+        let handle = spawn_plugin_runtime(
+            manifest,
+            script.to_string(),
+            api_tx,
+            snapshot,
+        )
+        .unwrap();
+
+        std::thread::sleep(Duration::from_millis(50));
+
+        let received = api_rx.try_recv().unwrap();
+        if let ApiRequest::Notice { text, .. } = received.request {
+            assert_eq!(text, "[1,2,3]|[1,2]|true|true");
+        } else {
+            panic!("Expected ApiRequest::Notice");
+        }
+
+        let _ = handle.host_events_tx.unbounded_send(HostEvent::Unload);
+    }
+
+    #[test]
+    fn test_vault_root_is_a_folder_tree() {
+        let manifest = PluginManifest {
+            id: "tree-plugin".into(),
+            name: "Tree Test".into(),
+            version: "1.0.0".into(),
+            min_app_version: None,
+            description: "".into(),
+            author: "".into(),
+            permissions: PluginPermissions::default(),
+        };
+
+        let (api_tx, mut api_rx) = unbounded();
+        let mut snapshot_data = Snapshot::default();
+        snapshot_data.files = Arc::new([
+            crate::vault::FileInfo {
+                path: "Root.md".into(),
+                name: "Root.md".into(),
+                basename: "Root".into(),
+                extension: "md".into(),
+            },
+            crate::vault::FileInfo {
+                path: "Notes/Index.md".into(),
+                name: "Index.md".into(),
+                basename: "Index".into(),
+                extension: "md".into(),
+            },
+            crate::vault::FileInfo {
+                path: "Notes/Sub/Deep.md".into(),
+                name: "Deep.md".into(),
+                basename: "Deep".into(),
+                extension: "md".into(),
+            },
+        ]);
+        let snapshot = Arc::new(arc_swap::ArcSwap::from_pointee(snapshot_data));
+
+        let script = r#"
+            const { TFolder } = require("obsidian");
+            const root = app.vault.getRoot();
+            const notes = root.children.find((child) => child.path === "Notes");
+            const sub = notes && notes.children.find((child) => child.path === "Notes/Sub");
+            new Notice([
+                root.path,
+                root.children.length,
+                notes instanceof TFolder,
+                sub ? sub.path : "missing",
+                sub ? sub.parent.path : "missing",
+                sub ? sub.children.map((child) => child.path).join(",") : "missing",
+                root.children.filter((child) => child.path === "Root.md").length
+            ].join("|"));
+        "#;
+
+        let handle = spawn_plugin_runtime(manifest, script.to_string(), api_tx, snapshot).unwrap();
+
+        std::thread::sleep(Duration::from_millis(50));
+
+        let received = api_rx.try_recv().unwrap();
+        if let ApiRequest::Notice { text, .. } = received.request {
+            assert_eq!(text, "/|2|true|Notes/Sub|Notes|Notes/Sub/Deep.md|1");
+        } else {
+            panic!("Expected ApiRequest::Notice");
+        }
+
+        let _ = handle.host_events_tx.unbounded_send(HostEvent::Unload);
+    }

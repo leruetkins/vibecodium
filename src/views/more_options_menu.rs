@@ -5,7 +5,7 @@ use gpui::{
 };
 use crate::blink_manager::BlinkTarget;
 use crate::icons;
-use crate::theme::Theme;
+use crate::theme::{Theme, MENU_ITEM_FONT_SIZE, MENU_ITEM_HEIGHT};
 use crate::views::app_view::AppView;
 use crate::views::sidebar::file_actions;
 use crate::views::sidebar::folder_actions;
@@ -24,8 +24,10 @@ pub struct MoreOptionsMenuState {
     pub is_open: bool,
     pub target_path: Option<PathBuf>,
     pub leaf_id: Option<crate::workspace::LeafId>,
-    pub position_x: f32,
-    pub position_y: f32,
+    /// Right edge of the 3-dots button in window coordinates; the panel is right-aligned to it.
+    pub anchor_right: f32,
+    /// Bottom edge of the 3-dots button in window coordinates; the panel opens just below it.
+    pub anchor_bottom: f32,
     pub hovered_item: Option<&'static str>,
     pub active_submenu: ActiveSubmenu,
 }
@@ -36,8 +38,8 @@ impl Default for MoreOptionsMenuState {
             is_open: false,
             target_path: None,
             leaf_id: None,
-            position_x: 0.0,
-            position_y: 0.0,
+            anchor_right: 0.0,
+            anchor_bottom: 0.0,
             hovered_item: None,
             active_submenu: ActiveSubmenu::None,
         }
@@ -45,13 +47,13 @@ impl Default for MoreOptionsMenuState {
 }
 
 impl AppView {
-    /// Opens the more options context menu at coordinates `(x, y)` for the current note.
+    /// Opens the more options context menu anchored to the 3-dots button's bottom-right corner.
     pub fn open_more_options_menu(
         &mut self,
         target_path: Option<PathBuf>,
         leaf_id: Option<crate::workspace::LeafId>,
-        x: f32,
-        y: f32,
+        anchor_right: f32,
+        anchor_bottom: f32,
         cx: &mut Context<Self>,
     ) {
         self.file_context_menu.is_open = false;
@@ -64,8 +66,8 @@ impl AppView {
             is_open: true,
             target_path,
             leaf_id,
-            position_x: x,
-            position_y: y,
+            anchor_right,
+            anchor_bottom,
             hovered_item: None,
             active_submenu: ActiveSubmenu::None,
         };
@@ -83,7 +85,11 @@ impl AppView {
     }
 
     /// Action helper to add YAML frontmatter property to the active note.
-    pub fn add_file_property_action(&mut self, cx: &mut Context<Self>) {
+    pub fn add_file_property_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.source_mode {
+            self.start_adding_property(window, cx);
+            return;
+        }
         let has_doc = self.state.active_document().is_some();
         if !has_doc {
             return;
@@ -143,7 +149,7 @@ impl AppView {
 
         div()
             .id(id)
-            .h(px(28.0))
+            .h(px(MENU_ITEM_HEIGHT))
             .flex()
             .flex_row()
             .items_center()
@@ -172,7 +178,7 @@ impl AppView {
                     .child(icons::icon(icon_path, 14.0, icon_color))
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(MENU_ITEM_FONT_SIZE))
                             .text_color(text_color)
                             .child(label),
                     ),
@@ -201,7 +207,7 @@ impl AppView {
 
         div()
             .id(id)
-            .h(px(28.0))
+            .h(px(MENU_ITEM_HEIGHT))
             .flex()
             .flex_row()
             .items_center()
@@ -230,7 +236,7 @@ impl AppView {
                     .child(icons::icon(icon_path, 14.0, icon_color))
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(MENU_ITEM_FONT_SIZE))
                             .text_color(text_color)
                             .child(label),
                     ),
@@ -256,25 +262,25 @@ impl AppView {
 
         let menu_w = 270.0;
         let submenu_w = 240.0;
-        let submenu_gap = 4.0;
+        let submenu_overlap = 4.0;
 
-        let click_x = self.more_options_menu.position_x;
-        let click_y = self.more_options_menu.position_y;
+        let anchor_right = self.more_options_menu.anchor_right;
+        let anchor_bottom = self.more_options_menu.anchor_bottom;
 
         // Position menu directly below the 3-dots button, right-aligned with button
-        let mut menu_x = (click_x + 14.0 - menu_w).max(8.0);
+        let mut menu_x = (anchor_right - menu_w).max(8.0);
         if menu_x + menu_w > window_w - 12.0 {
             menu_x = (window_w - menu_w - 12.0).max(8.0);
         }
 
-        let menu_y = (click_y + 14.0).max(8.0);
+        let menu_y = (anchor_bottom + 4.0).max(8.0);
 
         // Submenu coordinates: open to the left if near right screen edge
-        let submenu_on_left = menu_x + menu_w + submenu_w + submenu_gap + 12.0 > window_w;
+        let submenu_on_left = menu_x + menu_w + submenu_w - submenu_overlap + 12.0 > window_w;
         let submenu_x = if submenu_on_left {
-            (menu_x - submenu_w - submenu_gap).max(8.0)
+            (menu_x - submenu_w + submenu_overlap).max(8.0)
         } else {
-            menu_x + menu_w + submenu_gap
+            menu_x + menu_w - submenu_overlap
         };
 
         let target_path = self.more_options_menu.target_path.clone();
@@ -348,10 +354,8 @@ impl AppView {
                         false,
                         ActiveSubmenu::None,
                         Box::new(|this, _, cx| {
-                            this.right_sidebar_collapsed = false;
-                            this.state.status_text = this.t("app.more_options.showing_backlinks");
+                            this.open_panel(crate::views::right_sidebar::RightSidebarPanel::Backlinks, cx);
                             this.close_more_options_menu(cx);
-                            cx.notify();
                         }),
                         theme,
                         cx,
@@ -370,6 +374,7 @@ impl AppView {
                                 if let Some(view) = this.state.active_view_mut() {
                                     view.visual_cache_dirty = true;
                                 }
+                                this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
                                 let current_scroll = this.current_scroll_top();
                                 this.state.snapshot_active_note_settings(current_scroll, this.edit_mode, this.word_wrap, this.source_mode);
@@ -394,6 +399,7 @@ impl AppView {
                                     view.source_mode = false;
                                     view.visual_cache_dirty = true;
                                 }
+                                this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
                                 this.table_layouts.borrow_mut().clear();
                                 let current_scroll = this.current_scroll_top();
@@ -422,6 +428,7 @@ impl AppView {
                                     view.source_mode = false;
                                     view.visual_cache_dirty = true;
                                 }
+                                this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
                                 this.table_layouts.borrow_mut().clear();
                                 let current_scroll = this.current_scroll_top();
@@ -448,6 +455,7 @@ impl AppView {
                                     view.source_mode = true;
                                     view.visual_cache_dirty = true;
                                 }
+                                this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
                                 this.table_layouts.borrow_mut().clear();
                                 let current_scroll = this.current_scroll_top();
@@ -565,10 +573,10 @@ impl AppView {
                         ActiveSubmenu::None,
                         {
                             let p = target_path.clone();
-                            Box::new(move |this, _, cx| {
+                            Box::new(move |this, window, cx| {
                                 this.close_more_options_menu(cx);
                                 if let Some(ref path) = p {
-                                    this.open_move_folder_modal(path.clone(), cx);
+                                    this.open_move_folder_modal(path.clone(), window, cx);
                                 }
                             })
                         },
@@ -634,8 +642,8 @@ impl AppView {
                         false,
                         false,
                         ActiveSubmenu::None,
-                        Box::new(|this, _, cx| {
-                            this.add_file_property_action(cx);
+                        Box::new(|this, window, cx| {
+                            this.add_file_property_action(window, cx);
                             this.close_more_options_menu(cx);
                         }),
                         theme,
@@ -993,27 +1001,12 @@ impl AppView {
                         .on_mouse_down(MouseButton::Right, |_, _, cx| {
                             cx.stop_propagation();
                         })
-                        // Hover bridge
-                        .child(
-                            div()
-                                .id("more-sub-copy-bridge")
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .when(!submenu_on_left, |d| d.left(px(-10.0)).w(px(12.0)))
-                                .when(submenu_on_left, |d| d.right(px(-10.0)).w(px(12.0)))
-                                .on_hover(cx.listener(|this, is_hovered: &bool, _, _cx| {
-                                    if *is_hovered {
-                                        this.more_options_menu.active_submenu = ActiveSubmenu::CopyPath;
-                                    }
-                                })),
-                        )
                         // Subitem 1: Relative path
                         .child({
                             let p = target_for_copy.clone();
                             div()
                                 .id("more-sub-copy-rel")
-                                .h(px(28.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -1025,7 +1018,7 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_COPY, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("app.more_options.copy_relative_path")),
                                 )
@@ -1054,7 +1047,7 @@ impl AppView {
                             let p = target_for_copy.clone();
                             div()
                                 .id("more-sub-copy-abs")
-                                .h(px(28.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -1066,7 +1059,7 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_COPY, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("app.more_options.copy_absolute_path")),
                                 )
@@ -1091,7 +1084,7 @@ impl AppView {
                             let p = target_for_copy.clone();
                             div()
                                 .id("more-sub-copy-obsidian-url")
-                                .h(px(28.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -1103,7 +1096,7 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_LINK, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("app.more_options.as_obsidian_url")),
                                 )
@@ -1152,27 +1145,12 @@ impl AppView {
                         .on_mouse_down(MouseButton::Right, |_, _, cx| {
                             cx.stop_propagation();
                         })
-                        // Hover bridge
-                        .child(
-                            div()
-                                .id("more-sub-linked-bridge")
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .when(!submenu_on_left, |d| d.left(px(-10.0)).w(px(12.0)))
-                                .when(submenu_on_left, |d| d.right(px(-10.0)).w(px(12.0)))
-                                .on_hover(cx.listener(|this, is_hovered: &bool, _, _cx| {
-                                    if *is_hovered {
-                                        this.more_options_menu.active_submenu = ActiveSubmenu::LinkedView;
-                                    }
-                                })),
-                        )
                         // Subitem 1: Linked preview area
                         .child({
                             let p = target_for_linked.clone();
                             div()
                                 .id("more-sub-linked-preview")
-                                .h(px(28.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -1184,7 +1162,7 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_BOOK_OPEN, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("app.more_options.linked_reading_view")),
                                 )
@@ -1203,7 +1181,7 @@ impl AppView {
                         .child(
                             div()
                                 .id("more-sub-linked-backlinks")
-                                .h(px(28.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -1215,22 +1193,20 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_LINK, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("app.more_options.backlinks")),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.right_sidebar_collapsed = false;
-                                    this.state.status_text = this.t("app.more_options.backlinks");
+                                    this.open_panel(crate::views::right_sidebar::RightSidebarPanel::Backlinks, cx);
                                     this.close_more_options_menu(cx);
-                                    cx.notify();
                                 })),
                         )
                         // Subitem 3: Outgoing links
                         .child(
                             div()
                                 .id("more-sub-linked-outgoing")
-                                .h(px(28.0))
+                                .h(px(MENU_ITEM_HEIGHT))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -1242,15 +1218,13 @@ impl AppView {
                                 .child(icons::icon(icons::ICON_EXTERNAL_LINK, 13.0, theme.text_secondary))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(MENU_ITEM_FONT_SIZE))
                                         .text_color(theme.text_primary)
                                         .child(self.t("app.more_options.outgoing_links")),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.right_sidebar_collapsed = false;
-                                    this.state.status_text = this.t("app.more_options.outgoing_links");
+                                    this.open_panel(crate::views::right_sidebar::RightSidebarPanel::Outgoing, cx);
                                     this.close_more_options_menu(cx);
-                                    cx.notify();
                                 })),
                         ),
                 )

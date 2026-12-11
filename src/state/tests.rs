@@ -971,6 +971,8 @@
             snapshot_plugins: Arc::new(arc_swap::ArcSwap::from_pointee(std::sync::Arc::from(Vec::new()))),
             file_tree: Vec::new(),
             expanded_folders: HashSet::new(),
+            search_collapsed_folders: HashSet::new(),
+            search_collapsed_query: String::new(),
             search_query: String::new(),
             open_tabs: Vec::new(),
             active_empty_tab: None,
@@ -996,6 +998,7 @@
                 None,
                 settings.clone(),
             ),
+            wiki_index: crate::search::wiki::WikiIndex::spawn(None),
             sync: crate::sync::SyncService::new(&temp_dir),
             pending_file_deletions: HashMap::new(),
         };
@@ -1223,6 +1226,41 @@
         let doc = state.documents.get(&doc_id).unwrap();
         assert_eq!(doc.path, note2);
         assert_eq!(state.open_tabs[0], note2);
+
+        let _ = std::fs::remove_dir_all(&ws_path);
+    }
+
+    #[test]
+    fn open_note_in_new_tab_duplicates_the_active_tab() {
+        let ws_path = std::env::temp_dir().join(format!("aquilum_test_new_tab_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&ws_path);
+        let note = ws_path.join("Note.md");
+        std::fs::write(&note, "content").unwrap();
+
+        let mut state = AppState::new();
+        state.workspace_path = Some(ws_path.clone());
+        state.open_note(note.clone());
+
+        let active_leaf = state.workspace.active_leaf;
+        let tabs_before = state.leaves.get(&active_leaf).unwrap().tabs.len();
+        let doc_id = state.find_document_by_path(&note).unwrap();
+
+        // Plain reopen only focuses the tab that already shows the note.
+        state.open_note(note.clone());
+        assert_eq!(state.leaves.get(&active_leaf).unwrap().tabs.len(), tabs_before);
+
+        // "Open in new tab" appends a second tab bound to the same document.
+        state.open_note_in_new_tab(note.clone());
+        let leaf = state.leaves.get(&active_leaf).unwrap();
+        assert_eq!(leaf.tabs.len(), tabs_before + 1);
+        assert_eq!(leaf.active_tab_index, leaf.tabs.len() - 1);
+        let new_doc_id = match leaf.tabs[leaf.active_tab_index].content {
+            crate::workspace::TabContent::Document { id } => id,
+            _ => panic!("Expected Document"),
+        };
+        assert_eq!(new_doc_id, doc_id);
+        // Text still lives in exactly one buffer.
+        assert_eq!(state.documents.get(&new_doc_id).unwrap().content(), "content");
 
         let _ = std::fs::remove_dir_all(&ws_path);
     }
@@ -2605,7 +2643,7 @@
         }
 
         // Open the large note on the first attempt
-        state.open_note_internal_at(p.clone(), false);
+        state.open_note_internal_at(p.clone(), false, crate::workspace::OpenMode::Reuse);
         let doc_id = state.find_document_by_path(&p).expect("Document should be found");
 
         // Verify the document is loaded in memory and NOT immediately evicted
@@ -2648,7 +2686,7 @@
         // Open 7 notes in order
         let mut doc_ids = Vec::new();
         for p in &paths {
-            state.open_note_internal_at(p.clone(), false);
+            state.open_note_internal_at(p.clone(), false, crate::workspace::OpenMode::Reuse);
             let doc_id = state.find_document_by_path(p).unwrap();
             doc_ids.push(doc_id);
             state.touch_document_accessed(doc_id);
@@ -2877,3 +2915,471 @@
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_ensure_linked_note_in_tree_creates_file_and_updates_tree() {
+        let temp_dir = std::env::temp_dir().join(format!("test_linked_note_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let mut state = AppState::new_empty();
+        state.workspace_path = Some(temp_dir.clone());
+        state.reload_file_tree();
+        assert!(state.file_tree.is_empty());
+
+        let nested_note = temp_dir.join("Люди").join("Директор Сергей.md");
+        assert!(state.ensure_linked_note_in_tree(&nested_note));
+        assert!(nested_note.is_file());
+        assert!(state.expanded_folders.contains(&temp_dir.join("Люди")));
+        assert!(state.file_tree.iter().any(|n| matches!(
+            n,
+            FileNode::Folder { name, children, .. }
+                if name == "Люди" && children.iter().any(|c| matches!(c, FileNode::File { name, .. } if name == "Директор Сергей.md"))
+        )));
+
+        // Calling again on an existing file is a no-op.
+        assert!(!state.ensure_linked_note_in_tree(&nested_note));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+
+    #[test]
+    fn graph_tab_survives_session_roundtrip_and_has_no_doc_id() {
+        let mut state = AppState::new_empty();
+        let leaf_id = state.workspace.active_leaf;
+        let graph_tab = crate::workspace::Tab::new_graph();
+        let graph_tab_id = graph_tab.id;
+        if let Some(leaf) = state.leaves.get_mut(&leaf_id) {
+            leaf.tabs.push(graph_tab);
+            leaf.active_tab_index = leaf.tabs.len() - 1;
+        }
+        assert!(state.active_doc_id().is_none());
+
+        let session = state.export_workspace_session_v2();
+        let json = serde_json::to_string(&session).expect("serialize session");
+        let parsed: crate::workspace::WorkspaceSessionV2 =
+            serde_json::from_str(&json).expect("deserialize session");
+
+        let mut restored = AppState::new_empty();
+        restored.restore_workspace_session_v2(parsed);
+        let restored_leaf = restored.leaves.get(&leaf_id).expect("restored leaf");
+        let restored_tab = restored_leaf
+            .tabs
+            .iter()
+            .find(|t| t.id == graph_tab_id)
+            .expect("restored graph tab");
+        assert_eq!(restored_tab.content, crate::workspace::TabContent::Graph);
+        assert!(restored.active_doc_id().is_none());
+
+        // FolderHierarchy tab must NOT reopen on startup when saved in a session.
+        let fh_tab = crate::workspace::Tab::new_folder_hierarchy();
+        let fh_tab_id = fh_tab.id;
+        restored.leaves.get_mut(&leaf_id).unwrap().tabs.push(fh_tab);
+        restored.leaves.get_mut(&leaf_id).unwrap().active_tab_index =
+            restored.leaves.get(&leaf_id).unwrap().tabs.len() - 1;
+        let session2 = restored.export_workspace_session_v2();
+        let json2 = serde_json::to_string(&session2).expect("serialize fh session");
+        let parsed2: crate::workspace::WorkspaceSessionV2 =
+            serde_json::from_str(&json2).expect("deserialize fh session");
+        let mut restored2 = AppState::new_empty();
+        restored2.restore_workspace_session_v2(parsed2);
+        let restored2_leaf = restored2.leaves.get(&leaf_id).unwrap();
+        assert!(!restored2_leaf.tabs.iter().any(|t| {
+            t.id == fh_tab_id || matches!(t.content, crate::workspace::TabContent::FolderHierarchy)
+        }));
+    }
+
+#[test]
+fn tests_never_use_the_user_data_dir() {
+    let test_dir = app_data_dir();
+    if let Some(real) = dirs::data_dir() {
+        assert!(
+            !test_dir.starts_with(&real),
+            "test app data dir must be isolated from the user's data, got {}",
+            test_dir.display()
+        );
+    }
+}
+
+#[test]
+fn vault_switch_drops_tabs_from_other_vaults_and_vaultless_tabs() {
+    use crate::workspace::{Tab, TabContent};
+
+    let base = std::env::temp_dir().join(format!("vault_switch_{}", uuid::Uuid::new_v4()));
+    let old_vault = base.join("old");
+    let new_vault = base.join("new");
+    std::fs::create_dir_all(&old_vault).unwrap();
+    std::fs::create_dir_all(&new_vault).unwrap();
+
+    let mut state = AppState::new_empty();
+    let leaf_id = state.workspace.active_leaf;
+
+    let keep_doc =
+        state.get_or_open_document(&new_vault.join("keep.md"), "keep".into(), "keep".into());
+    let old_doc =
+        state.get_or_open_document(&old_vault.join("old.md"), "old".into(), "old".into());
+    let outside_doc =
+        state.get_or_open_document(&base.join("outside.md"), "out".into(), "out".into());
+    let welcome_doc =
+        state.get_or_open_document(Path::new("Welcome.md"), "Welcome".into(), "w".into());
+    let old2_doc =
+        state.get_or_open_document(&old_vault.join("old2.md"), "old2".into(), "old2".into());
+
+    let mk_tab = |content: TabContent| Tab {
+        id: TabId::new(),
+        content,
+        pinned: false,
+    };
+
+    let leaf = state.leaves.get_mut(&leaf_id).unwrap();
+    leaf.tabs = vec![
+        mk_tab(TabContent::Document { id: old_doc }),
+        mk_tab(TabContent::Document { id: keep_doc }),
+        mk_tab(TabContent::Graph),
+        mk_tab(TabContent::Empty),
+        mk_tab(TabContent::Plugin {
+            view_id: "plugin-view".into(),
+        }),
+        mk_tab(TabContent::FolderHierarchy),
+        mk_tab(TabContent::Document { id: welcome_doc }),
+        mk_tab(TabContent::Document { id: outside_doc }),
+    ];
+    leaf.active_tab_index = 0;
+    state.open_tabs = vec![
+        old_vault.join("old.md"),
+        new_vault.join("keep.md"),
+        PathBuf::from("Welcome.md"),
+    ];
+
+    // A second panel full of stale tabs must survive as a single empty tab.
+    let second = LeafId::new();
+    let mut leaf2 = LeafState::new(second);
+    leaf2.tabs = vec![
+        mk_tab(TabContent::Document { id: old2_doc }),
+        mk_tab(TabContent::Empty),
+    ];
+    state.leaves.insert(second, leaf2);
+    assert!(state
+        .workspace
+        .split_leaf(leaf_id, crate::workspace::SplitDirection::Row, second));
+
+    state.retain_workspace_tabs(&new_vault);
+
+    let leaf = state.leaves.get(&leaf_id).unwrap();
+    assert_eq!(leaf.tabs.len(), 2, "only the new vault note and the graph remain");
+    assert!(matches!(leaf.tabs[0].content, TabContent::Document { id } if id == keep_doc));
+    assert!(matches!(leaf.tabs[1].content, TabContent::Graph));
+    assert_eq!(leaf.active_tab_index, 0);
+
+    let leaf2 = state.leaves.get(&second).unwrap();
+    assert_eq!(leaf2.tabs.len(), 1);
+    assert!(matches!(leaf2.tabs[0].content, TabContent::Empty));
+
+    assert_eq!(state.open_tabs, vec![new_vault.join("keep.md")]);
+    assert!(state.active_empty_tab.is_none());
+    assert!(state.session.active_note.is_none());
+    assert!(!state.documents.contains_key(&old_doc));
+    assert!(!state.documents.contains_key(&outside_doc));
+    assert!(!state.documents.contains_key(&welcome_doc));
+    assert!(!state.documents.contains_key(&old2_doc));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn vault_switch_loads_its_own_ribbon_settings() {
+    use crate::ribbon::RibbonSettings;
+
+    let base = std::env::temp_dir().join(format!("vault_ribbon_{}", uuid::Uuid::new_v4()));
+    let vault_a = base.join("a");
+    let vault_b = base.join("b");
+    std::fs::create_dir_all(&vault_a).unwrap();
+    std::fs::create_dir_all(&vault_b).unwrap();
+
+    let mut state = AppState::new_empty();
+    let custom = RibbonSettings {
+        hidden: vec!["ribbon-canvas".into()],
+        order: vec!["ribbon-new-note".into(), "ribbon-graph".into()],
+        visible: false,
+    };
+    crate::ribbon::save_settings(&vault_a, &custom);
+
+    state.open_workspace(vault_a.clone());
+    assert_eq!(state.session.ribbon_hidden, custom.hidden);
+    assert_eq!(state.session.ribbon_order, custom.order);
+    assert!(!state.session.ribbon_visible);
+
+    // The other vault has no ribbon file of its own: it starts from defaults
+    // instead of inheriting the previous vault's rail.
+    state.open_workspace(vault_b.clone());
+    assert_eq!(state.session.ribbon_hidden, crate::ribbon::default_hidden_items());
+    assert!(state.session.ribbon_order.is_empty());
+    assert!(state.session.ribbon_visible);
+
+    // Switching back restores vault A's own settings.
+    state.open_workspace(vault_a.clone());
+    assert_eq!(state.session.ribbon_hidden, custom.hidden);
+    assert_eq!(state.session.ribbon_order, custom.order);
+    assert!(!state.session.ribbon_visible);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn vault_switch_keeps_graph_tab_and_offers_no_note_for_it() {
+    use crate::workspace::{Tab, TabContent};
+
+    let base = std::env::temp_dir().join(format!("vault_graph_{}", uuid::Uuid::new_v4()));
+    let vault = base.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("note.md"), "body").unwrap();
+
+    let mut state = AppState::new_empty();
+    let leaf_id = state.workspace.active_leaf;
+    let leaf = state.leaves.get_mut(&leaf_id).unwrap();
+    leaf.tabs = vec![Tab {
+        id: TabId::new(),
+        content: TabContent::Graph,
+        pinned: false,
+    }];
+    leaf.active_tab_index = 0;
+
+    state.open_workspace(vault.clone());
+
+    // The graph tab survives and stays active, so the UI must not replace it
+    // with the vault's first note.
+    assert!(matches!(
+        state.active_tab().map(|tab| &tab.content),
+        Some(TabContent::Graph)
+    ));
+    assert!(!state.active_tab_is_empty());
+    assert!(state.active_document().is_none());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn vault_switch_replaces_a_foreign_note_tab_with_a_blank_tab() {
+    use crate::workspace::{Tab, TabContent};
+
+    let base = std::env::temp_dir().join(format!("vault_blank_{}", uuid::Uuid::new_v4()));
+    let vault_a = base.join("a");
+    let vault_b = base.join("b");
+    std::fs::create_dir_all(&vault_a).unwrap();
+    std::fs::create_dir_all(&vault_b).unwrap();
+
+    let mut state = AppState::new_empty();
+    let leaf_id = state.workspace.active_leaf;
+    let old_doc = state.get_or_open_document(&vault_a.join("old.md"), "old".into(), "x".into());
+    let leaf = state.leaves.get_mut(&leaf_id).unwrap();
+    leaf.tabs = vec![Tab {
+        id: TabId::new(),
+        content: TabContent::Document { id: old_doc },
+        pinned: false,
+    }];
+    leaf.active_tab_index = 0;
+
+    state.open_workspace(vault_b.clone());
+
+    // The old note is gone and its place is taken by the blank tab, which the
+    // UI may then fill with the new vault's first note.
+    assert!(state.active_tab_is_empty());
+    assert!(state.active_document().is_none());
+    assert!(!state.documents.contains_key(&old_doc));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn view_for_leaf_reads_the_pane_not_the_active_leaf() {
+    use crate::workspace::LeafId;
+
+    let mut state = AppState::new_empty();
+    let leaf1 = state.workspace.active_leaf;
+    let doc1 = state.get_or_open_document(Path::new("one.md"), "one".into(), "one".into());
+    let doc2 = state.get_or_open_document(Path::new("two.md"), "two".into(), "two".into());
+    state
+        .workspace
+        .open_file(&mut state.leaves, doc1, leaf1, crate::workspace::OpenMode::Reuse);
+
+    let leaf2 = LeafId::new();
+    state.leaves.insert(leaf2, LeafState::new(leaf2));
+    assert!(state
+        .workspace
+        .split_leaf(leaf1, crate::workspace::SplitDirection::Row, leaf2));
+    state.workspace.active_leaf = leaf2;
+    state
+        .workspace
+        .open_file(&mut state.leaves, doc2, leaf2, crate::workspace::OpenMode::Reuse);
+
+    let tab1 = state.leaves.get(&leaf1).unwrap().active_tab().unwrap().id;
+    let tab2 = state.leaves.get(&leaf2).unwrap().active_tab().unwrap().id;
+    let mut v1 = crate::workspace::EditorViewState::new(tab1, doc1);
+    v1.cursor_offset = 11;
+    let mut v2 = crate::workspace::EditorViewState::new(tab2, doc2);
+    v2.cursor_offset = 22;
+    state.views.insert(tab1, v1);
+    state.views.insert(tab2, v2);
+
+    // Focus is in pane 2, but a control drawn in pane 1 must read pane 1's view.
+    assert_eq!(state.active_view().unwrap().doc_id, doc2);
+    let pane1 = state.view_for_leaf(leaf1).unwrap();
+    assert_eq!(pane1.doc_id, doc1);
+    assert_eq!(pane1.cursor_offset, 11);
+    assert_eq!(state.view_for_leaf(leaf2).unwrap().doc_id, doc2);
+}
+
+#[test]
+fn test_active_apply_formatting_clamps_non_char_boundary_cursor_and_anchor() {
+    let mut state = AppState::new_empty();
+    let doc_id = state.get_or_open_document(
+        Path::new("stale_cyrillic.md"),
+        "stale_cyrillic".into(),
+        "первый абзац\nвторой абзац".to_string(),
+    );
+    let leaf_id = state.workspace.active_leaf;
+    state
+        .workspace
+        .open_file(&mut state.leaves, doc_id, leaf_id, crate::workspace::OpenMode::Reuse);
+    let tab_id = state.active_tab_id().unwrap();
+    let mut view = crate::workspace::EditorViewState::new(tab_id, doc_id);
+    // Byte 1 is inside 'п' (0..2); byte 3 is inside 'е' (2..4).
+    view.cursor_offset = 1;
+    view.selection_anchor = Some(3);
+    state.views.insert(tab_id, view);
+    assert!(state.active_apply_formatting(&crate::formatting::FormattingOp::ToggleHeading(1)));
+    let doc = state.documents.get(&doc_id).unwrap();
+    assert_eq!(doc.line_text(0), "# первый абзац");
+
+    {
+        let view = state.views.get_mut(&tab_id).unwrap();
+        // Byte 3 is inside 'п' (2..4 after "# ").
+        view.cursor_offset = 3;
+        view.selection_anchor = None;
+    }
+    assert!(state.active_apply_formatting(&crate::formatting::FormattingOp::ToggleInline {
+        open: "**",
+        close: "**",
+    }));
+}
+
+#[test]
+fn test_rename_note_and_handle_file_renamed_update_bookmarks() {
+    let ws_path = std::env::temp_dir().join(format!("vibe_test_bm_rename_{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&ws_path);
+    let note_a = ws_path.join("Alpha.md");
+    let note_b = ws_path.join("Beta.md");
+    std::fs::write(&note_a, "# Alpha").unwrap();
+    std::fs::write(&note_b, "# Beta").unwrap();
+
+    let mut state = AppState::new_empty();
+    state.workspace_path = Some(ws_path.clone());
+    state.bookmarks.add_file("Alpha.md".into(), None, None);
+    state.bookmarks.create_group("Fav");
+    state.bookmarks.add_file("Beta.md".into(), None, Some("Fav"));
+
+    // 1. Renaming via AppState::rename_note updates bookmarks + .vault/bookmarks.json
+    let renamed_a = state.rename_note(&note_a, "AlphaRenamed").unwrap();
+    assert_eq!(renamed_a, ws_path.join("AlphaRenamed.md"));
+    assert!(state.bookmarks.contains_file("AlphaRenamed.md"));
+    assert!(!state.bookmarks.contains_file("Alpha.md"));
+    assert!(state.session.bookmarks.contains_file("AlphaRenamed.md"));
+
+    let bm_json = std::fs::read_to_string(ws_path.join(".vault").join("bookmarks.json")).unwrap();
+    let parsed: crate::views::sidebar::bookmarks::BookmarksData =
+        serde_json::from_str(&bm_json).unwrap();
+    assert!(parsed.contains_file("AlphaRenamed.md"));
+
+    // 2. Renaming via AppState::handle_file_renamed updates grouped bookmarks too
+    let note_b_new = ws_path.join("BetaRenamed.md");
+    std::fs::rename(&note_b, &note_b_new).unwrap();
+    assert!(state.handle_file_renamed(&note_b, &note_b_new));
+    assert!(state.bookmarks.contains_file("BetaRenamed.md"));
+    assert!(!state.bookmarks.contains_file("Beta.md"));
+    assert!(state.session.bookmarks.contains_file("BetaRenamed.md"));
+
+    let _ = std::fs::remove_dir_all(&ws_path);
+}
+
+
+#[test]
+fn test_active_delete_lines_single_multi_last_undo_and_frontmatter() {
+    let mut state = AppState::new_empty();
+    let doc_id = state.get_or_open_document(
+        Path::new("delete_lines.md"),
+        "delete_lines".into(),
+        "первая\nвторая строка\nтретья".to_string(),
+    );
+    let leaf_id = state.workspace.active_leaf;
+    state
+        .workspace
+        .open_file(&mut state.leaves, doc_id, leaf_id, crate::workspace::OpenMode::Reuse);
+    let tab_id = state.active_tab_id().unwrap();
+    let mut view = crate::workspace::EditorViewState::new(tab_id, doc_id);
+    // Put cursor inside the middle line (byte 17 is inside "вторая").
+    view.cursor_offset = 17;
+    state.views.insert(tab_id, view);
+
+    assert!(state.active_delete_lines(None));
+    assert_eq!(state.documents.get(&doc_id).unwrap().content(), "первая\nтретья");
+    assert_eq!(
+        state.views.get(&tab_id).unwrap().cursor_offset,
+        "первая\n".len()
+    );
+
+    // Undo restores the deleted line and cursor position.
+    assert!(state.active_undo());
+    assert_eq!(
+        state.documents.get(&doc_id).unwrap().content(),
+        "первая\nвторая строка\nтретья"
+    );
+
+    // Triple-click style selection ending at column 0 of line 2 deletes only line 1.
+    {
+        let doc = state.documents.get(&doc_id).unwrap();
+        let l1 = doc.line_start_byte(1);
+        let l2 = doc.line_start_byte(2);
+        let v = state.views.get_mut(&tab_id).unwrap();
+        v.selection_anchor = Some(l1);
+        v.cursor_offset = l2;
+    }
+    assert!(state.active_delete_lines(None));
+    assert_eq!(state.documents.get(&doc_id).unwrap().content(), "первая\nтретья");
+
+    // Deleting the last line removes the preceding newline.
+    {
+        let doc_len = state.documents.get(&doc_id).unwrap().len();
+        let v = state.views.get_mut(&tab_id).unwrap();
+        v.cursor_offset = doc_len;
+        v.selection_anchor = None;
+    }
+    assert!(state.active_delete_lines(None));
+    assert_eq!(state.documents.get(&doc_id).unwrap().content(), "первая");
+    assert_eq!(state.views.get(&tab_id).unwrap().cursor_offset, 0);
+
+    // Deleting the only remaining line empties the buffer; repeating is a no-op.
+    assert!(state.active_delete_lines(None));
+    assert_eq!(state.documents.get(&doc_id).unwrap().content(), "");
+    assert_eq!(state.views.get(&tab_id).unwrap().cursor_offset, 0);
+    assert!(!state.active_delete_lines(None));
+
+    // Hidden frontmatter guard: lines above body_start stay intact.
+    let fm_doc_id = state.get_or_open_document(
+        Path::new("fm_delete_lines.md"),
+        "fm_delete_lines".into(),
+        "---\ntitle: test\n---\nbody line".to_string(),
+    );
+    state
+        .workspace
+        .open_file(&mut state.leaves, fm_doc_id, leaf_id, crate::workspace::OpenMode::Reuse);
+    let fm_tab_id = state.active_tab_id().unwrap();
+    let body_start = state.documents.get(&fm_doc_id).unwrap().line_start_byte(3);
+    let mut fm_view = crate::workspace::EditorViewState::new(fm_tab_id, fm_doc_id);
+    fm_view.cursor_offset = body_start + 2;
+    state.views.insert(fm_tab_id, fm_view);
+    assert!(state.active_delete_lines(Some(body_start)));
+    assert_eq!(
+        state.documents.get(&fm_doc_id).unwrap().content(),
+        "---\ntitle: test\n---\n"
+    );
+}

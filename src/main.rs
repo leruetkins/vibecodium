@@ -7,10 +7,12 @@ pub mod code_scan;
 pub mod command_i18n;
 pub mod commands;
 pub mod commands_builtin;
+pub mod dictation;
 pub mod events;
 pub mod editor_window;
 pub mod fs_watcher;
 pub mod fonts;
+pub mod graph;
 pub mod i18n;
 pub mod icons;
 pub mod images;
@@ -28,6 +30,7 @@ pub mod save_manager;
 pub mod search;
 pub mod settings;
 pub mod snap;
+pub mod speech;
 pub mod state;
 pub mod sync;
 pub mod trash;
@@ -35,6 +38,7 @@ pub mod document_buffer;
 pub mod formatting;
 pub mod table;
 pub mod theme;
+pub mod themes;
 pub mod toolbar;
 pub mod toolbar_i18n;
 pub mod vault;
@@ -87,6 +91,7 @@ fn main() {
 
             let initial_settings = settings::SettingsManager::new(&app_data_dir);
             let initial_config = initial_settings.get_config();
+            fonts::set_ui_font_family(&initial_config.ui.font.font_family);
             let initial_theme = theme::Theme::from_ui(&initial_config.ui, None);
             cx.set_global(theme::ActiveTheme(std::sync::Arc::new(initial_theme)));
 
@@ -103,6 +108,7 @@ fn main() {
                         traffic_light_position: None,
                     }),
                     window_decorations: Some(WindowDecorations::Client),
+                    window_min_size: Some(gpui::size(gpui::px(420.0), gpui::px(320.0))),
                     app_id: Some("vibecodium".to_string()),
                     ..Default::default()
                 },
@@ -157,6 +163,7 @@ fn main() {
                                                         let settings_tab = tab.as_deref().map(|t| match t {
                                                             "ui" => crate::views::settings_view::SettingsTab::Ui,
                                                             "editor" => crate::views::settings_view::SettingsTab::Editor,
+                                                            "dictation" => crate::views::settings_view::SettingsTab::Dictation,
                                                             "reader" => crate::views::settings_view::SettingsTab::Reader,
                                                             "search" => crate::views::settings_view::SettingsTab::Search,
                                                             "templates" => crate::views::settings_view::SettingsTab::Templates,
@@ -190,6 +197,7 @@ fn main() {
                                     let _ = app.update(cx, |this, cx| {
                                         this.poll_fs_changes(cx);
                                         this.poll_search_replies(cx);
+                                        this.poll_wiki_index(cx);
                                         this.poll_sync_status(cx);
                                     });
                                 }

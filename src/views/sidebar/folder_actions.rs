@@ -185,8 +185,8 @@ pub fn rename_folder(src: &Path, new_name: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Moves a folder into a destination folder.
-pub fn move_folder(src: &Path, dest_parent: &Path) -> Result<PathBuf, String> {
+/// Validates moving a folder (or file) into a destination folder without modifying disk.
+pub fn validate_move_folder(src: &Path, dest_parent: &Path) -> Result<PathBuf, String> {
     if !src.exists() {
         return Err("Исходная папка не существует".to_string());
     }
@@ -210,7 +210,12 @@ pub fn move_folder(src: &Path, dest_parent: &Path) -> Result<PathBuf, String> {
             target.file_name().unwrap_or_default().to_string_lossy()
         ));
     }
+    Ok(target)
+}
 
+/// Moves a folder into a destination folder.
+pub fn move_folder(src: &Path, dest_parent: &Path) -> Result<PathBuf, String> {
+    let target = validate_move_folder(src, dest_parent)?;
     fs::rename(src, &target).map_err(|e| format!("Ошибка перемещения папки: {}", e))?;
     Ok(target)
 }

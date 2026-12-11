@@ -112,6 +112,7 @@ impl AppView {
         // Only one overlay at a time.
         self.file_context_menu.is_open = false;
         self.folder_context_menu.is_open = false;
+        self.graph_context_menu.is_open = false;
         self.close_tab_context_menu(cx);
         self.close_tabs_popup(cx);
         if self.plugin_catalog.is_open {
@@ -410,10 +411,7 @@ impl AppView {
         if ctrl && (key.eq_ignore_ascii_case("v") || key == "м" || key == "М") {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() && *c != '\n' && *c != '\r')
-                        .collect();
+                    let filtered = crate::document_buffer::sanitize_single_line_paste(&text);
                     if !filtered.is_empty() {
                         self.insert_goto_text(&filtered);
                         self.request_goto_search(cx);
@@ -507,7 +505,7 @@ impl AppView {
         let rel_x = (click_x - box_x).max(0.0);
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -596,7 +594,7 @@ impl AppView {
         let selection_range = self.search_dialog.selection_range();
         let run = gpui::TextRun {
             len: query.len(),
-            font: gpui::font("Segoe UI"),
+            font: gpui::font(crate::fonts::ui_font_family()),
             color: Default::default(),
             underline: Default::default(),
             strikethrough: None,
@@ -700,21 +698,17 @@ impl AppView {
                     })),
             )
             .child(
-                div()
-                    .id("goto-center")
-                    .absolute()
-                    // Constrained to the editor column (between the sidebars)
-                    // so the card lands in the editor's center, not the window's.
-                    .left(px(if self.sidebar_collapsed {
-                        44.0
-                    } else {
-                        self.sidebar_width + 1.0
-                    }))
-                    .right(px(if self.right_sidebar_collapsed {
-                        0.0
-                    } else {
-                        self.right_sidebar_width + 1.0
-                    }))
+                {
+                    let (editor_left_w, editor_right_w) =
+                        self.effective_editor_side_widths(f32::from(window.bounds().size.width));
+                    div()
+                        .id("goto-center")
+                        .absolute()
+                        // Constrained to the editor column (between the sidebars)
+                        // so the card lands in the editor's center, not the window's.
+                        .left(px(editor_left_w))
+                        .right(px(editor_right_w))
+                }
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -826,14 +820,14 @@ impl AppView {
                                             })
                                             .child(if query.is_empty() {
                                                 div()
-                                                    .font_family("Segoe UI")
+                                                    .font_family(crate::fonts::ui_font_family())
                                                     .text_size(px(14.0))
                                                     .line_height(px(22.0))
                                                     .text_color(theme.text_muted)
                                                     .child(self.t("search.title"))
                                             } else {
                                                 div()
-                                                    .font_family("Segoe UI")
+                                                    .font_family(crate::fonts::ui_font_family())
                                                     .text_size(px(14.0))
                                                     .line_height(px(22.0))
                                                     .text_color(theme.text_primary)
@@ -856,7 +850,7 @@ impl AppView {
                                         h.child(
                                             div()
                                                 .flex_shrink_0()
-                                                .font_family("Segoe UI")
+                                                .font_family(crate::fonts::ui_font_family())
                                                 .text_size(px(12.0))
                                                 .text_color(theme.text_muted)
                                                 .child(pending_label.clone()),
@@ -1033,9 +1027,9 @@ impl AppView {
                                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                                             cx.stop_propagation();
                                             let pointer_y: f32 = event.position.y.into();
-                                            this.set_goto_scroll_top(
-                                                geometry.offset_for_track_click(pointer_y),
-                                            );
+                                            let target_y = geometry.offset_for_track_click(pointer_y);
+                                            this.set_goto_scroll_top(target_y);
+                                            this.goto_scrollbar_drag.begin(pointer_y, target_y);
                                             cx.notify();
                                         }),
                                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {

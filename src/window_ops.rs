@@ -80,6 +80,108 @@ pub fn start_window_drag(window: &gpui::Window) {
     window.start_window_move();
 }
 
+/// Hairline frame for a client-decorated window that is not maximized.
+///
+/// The client area covers the whole window and the platform draws no frame, so
+/// without this a restored window has no visible edge against the desktop.
+/// Meant as the last child of the window root: a bare div with only a border
+/// inserts no hitbox and does not shift the layout.
+pub fn window_border_overlay(color: gpui::Rgba, thickness: f32) -> gpui::Div {
+    use gpui::prelude::*;
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .border(gpui::px(thickness))
+        .border_color(color)
+}
+
+/// Applies the window shadow setting only when it differs from the last value
+/// applied to this window, avoiding redundant DWM calls on every render frame.
+pub fn sync_window_shadow(
+    window: &gpui::Window,
+    applied: &mut Option<bool>,
+    enabled: bool,
+) {
+    if *applied != Some(enabled) {
+        set_window_shadow(window, enabled);
+        *applied = Some(enabled);
+    }
+}
+
+/// Enables or disables the OS drop shadow for a client-decorated window.
+///
+/// Windows 10: GPUI's client area fills the entire window rect (zero non-client
+/// insets) and `DwmExtendFrameIntoClientArea` with 1px margins restores the
+/// shadow, so setting margins to 0 removes it cleanly without altering resize
+/// or snap behavior.
+/// Windows 11: non-client insets remain, so `DWMWA_NCRENDERING_POLICY` is
+/// switched between `DWMNCRP_USEWINDOWSTYLE` and `DWMNCRP_DISABLED` (which also
+/// disables native rounded corners and DWM's 1px border).
+/// Linux/macOS: no-op (shadows are owned by the compositor / WM).
+pub fn set_window_shadow(window: &gpui::Window, enabled: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use std::sync::OnceLock;
+        use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+        use windows_sys::Win32::{
+            Foundation::HWND,
+            Graphics::Dwm::{
+                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMNCRENDERINGPOLICY,
+                DWMNCRP_DISABLED, DWMNCRP_USEWINDOWSTYLE, DWMWA_NCRENDERING_POLICY,
+            },
+            System::SystemInformation::OSVERSIONINFOW,
+            UI::Controls::MARGINS,
+        };
+
+        static IS_WIN11: OnceLock<bool> = OnceLock::new();
+        let is_win11 = *IS_WIN11.get_or_init(|| unsafe {
+            let mut info: OSVERSIONINFOW = std::mem::zeroed();
+            info.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+            if RtlGetVersion(&mut info) == 0 {
+                info.dwBuildNumber >= 22000
+            } else {
+                false
+            }
+        });
+
+        if let Ok(handle) = <gpui::Window as HasWindowHandle>::window_handle(window) {
+            if let RawWindowHandle::Win32(h) = handle.as_ref() {
+                let hwnd: HWND = h.hwnd.get() as HWND;
+                unsafe {
+                    if is_win11 {
+                        let policy: DWMNCRENDERINGPOLICY = if enabled {
+                            DWMNCRP_USEWINDOWSTYLE
+                        } else {
+                            DWMNCRP_DISABLED
+                        };
+                        let _ = DwmSetWindowAttribute(
+                            hwnd,
+                            DWMWA_NCRENDERING_POLICY as u32,
+                            &policy as *const _ as *const _,
+                            std::mem::size_of::<DWMNCRENDERINGPOLICY>() as u32,
+                        );
+                    } else {
+                        let m = if enabled { 1 } else { 0 };
+                        let margins = MARGINS {
+                            cxLeftWidth: m,
+                            cxRightWidth: m,
+                            cyTopHeight: m,
+                            cyBottomHeight: m,
+                        };
+                        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, enabled);
+    }
+}
+
 #[cfg(target_os = "linux")]
 use x11rb::protocol::xproto::{self, ClientMessageEvent};
 

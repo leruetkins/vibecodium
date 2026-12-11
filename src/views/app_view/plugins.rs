@@ -306,6 +306,7 @@ impl AppView {
             scrollbar_drag_active: self.plugin_modal_scrollbar_drag.active,
             middle_scroll_active: self.plugin_modal_middle_active,
             smart_bounds: Some(self.plugin_modal_smart_bounds.clone()),
+            language: Some(self.config.ui.language.as_str()),
         };
 
         let rendered_modal = crate::plugins::ui::render_ui_node(
@@ -611,7 +612,7 @@ impl AppView {
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
                     let is_multi = input_state.is_multiline;
-                    let filtered: String = text
+                    let filtered: String = crate::document_buffer::normalize_unicode_spaces(&text)
                         .chars()
                         .filter(|c| (!c.is_control() || (is_multi && (*c == '\n' || *c == '\t'))) && *c != '\r')
                         .collect();

@@ -95,6 +95,16 @@ struct WindowInvalidatorInner {
     pub dirty: bool,
     pub draw_phase: DrawPhase,
     pub dirty_views: FxHashSet<EntityId>,
+    /// A one-shot animation (a transition) asked for the next frame.
+    pub animation_requested: bool,
+    /// A looping animation (a spinner) asked for the next frame.
+    pub looping_animation_requested: bool,
+    /// Something other than an animation dirtied the window since the last draw.
+    pub non_animation_dirty: bool,
+    /// When the last animation-only frame was actually drawn.
+    pub last_animation_frame: Option<Instant>,
+    /// Set while the current `cx.notify` call comes from an animation frame request.
+    pub animation_notify: bool,
 }
 
 #[derive(Clone)]
@@ -109,6 +119,11 @@ impl WindowInvalidator {
                 dirty: true,
                 draw_phase: DrawPhase::None,
                 dirty_views: FxHashSet::default(),
+                animation_requested: false,
+                looping_animation_requested: false,
+                non_animation_dirty: false,
+                last_animation_frame: None,
+                animation_notify: false,
             })),
         }
     }
@@ -116,6 +131,9 @@ impl WindowInvalidator {
     pub fn invalidate_view(&self, entity: EntityId, cx: &mut App) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.dirty_views.insert(entity);
+        if !inner.animation_notify {
+            inner.non_animation_dirty = true;
+        }
         if inner.draw_phase == DrawPhase::None {
             inner.dirty = true;
             cx.push_effect(Effect::Notify { emitter: entity });
@@ -123,6 +141,63 @@ impl WindowInvalidator {
         } else {
             false
         }
+    }
+
+    /// Records that an animation element asked for the next frame.
+    pub fn request_animation(&self, looping: bool) {
+        let mut inner = self.inner.borrow_mut();
+        if looping {
+            inner.looping_animation_requested = true;
+        } else {
+            inner.animation_requested = true;
+        }
+    }
+
+    /// Marks the notification currently being dispatched as animation-driven, so it
+    /// does not count as "something other than an animation changed".
+    pub fn set_animation_notify(&self, animation_notify: bool) {
+        self.inner.borrow_mut().animation_notify = animation_notify;
+    }
+
+    /// Notes a change that must be drawn at full rate (input, resize, refresh).
+    pub fn mark_non_animation_dirty(&self) {
+        self.inner.borrow_mut().non_animation_dirty = true;
+    }
+
+    /// True when the pending frame exists solely because a looping animation asked
+    /// for it and the animation frame budget has not elapsed yet.
+    ///
+    /// LOCAL PATCH: a looping animation used to force a full window redraw on every
+    /// vsync tick. Each redraw rebuilds and re-presents the whole scene, which costs
+    /// ~20-25% GPU for a single spinning icon. Capping looping animations to
+    /// [`animation_frame_interval`] drops that cost proportionally while leaving
+    /// input, resizes and one-shot transitions at full rate.
+    pub fn animation_frame_throttled(&self) -> bool {
+        let inner = self.inner.borrow();
+        if inner.non_animation_dirty || inner.animation_requested {
+            return false;
+        }
+        if !inner.looping_animation_requested {
+            return false;
+        }
+        match inner.last_animation_frame {
+            Some(last) => last.elapsed() < animation_frame_interval(),
+            None => false,
+        }
+    }
+
+    /// Called at the start of every draw: records the time of an animation-only
+    /// frame and clears the flags collected since the previous draw.
+    pub fn finish_animation_frame(&self) {
+        let mut inner = self.inner.borrow_mut();
+        let animation_only = !inner.non_animation_dirty
+            && (inner.animation_requested || inner.looping_animation_requested);
+        if animation_only {
+            inner.last_animation_frame = Some(Instant::now());
+        }
+        inner.animation_requested = false;
+        inner.looping_animation_requested = false;
+        inner.non_animation_dirty = false;
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -178,6 +253,30 @@ impl WindowInvalidator {
 }
 
 type AnyObserver = Box<dyn FnMut(&mut Window, &mut App) -> bool + 'static>;
+
+/// LOCAL PATCH: the minimum time between frames that exist only to advance a looping
+/// animation.
+///
+/// A `.repeat()` animation asks for a frame on every vsync tick, and every frame
+/// re-renders and re-presents the whole scene, so one small spinner costs the same
+/// GPU as a continuously scrolling window. Looping animations therefore run at this
+/// rate instead of the display refresh rate. `VIBECODIUM_ANIMATION_FPS` overrides it;
+/// `0` disables the cap (useful for measuring).
+fn animation_frame_interval() -> Duration {
+    static INTERVAL: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *INTERVAL.get_or_init(|| {
+        let fps = std::env::var("VIBECODIUM_ANIMATION_FPS")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|fps| *fps <= 240)
+            .unwrap_or(30);
+        if fps == 0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64(1.0 / fps as f64)
+        }
+    })
+}
 
 pub(crate) type AnyWindowFocusListener =
     Box<dyn FnMut(&WindowFocusEvent, &mut Window, &mut App) -> bool + 'static>;
@@ -752,6 +851,15 @@ impl Frame {
         self.tab_stops.clear();
         self.focus = None;
 
+        if self.element_states.capacity() > 2048 { self.element_states.shrink_to(512); }
+        if self.accessed_element_states.capacity() > 2048 { self.accessed_element_states.shrink_to(512); }
+        if self.mouse_listeners.capacity() > 2048 { self.mouse_listeners.shrink_to(512); }
+        if self.hitboxes.capacity() > 2048 { self.hitboxes.shrink_to(512); }
+        if self.cursor_styles.capacity() > 512 { self.cursor_styles.shrink_to(128); }
+        if self.deferred_draws.capacity() > 512 { self.deferred_draws.shrink_to(128); }
+        if self.tooltip_requests.capacity() > 256 { self.tooltip_requests.shrink_to(64); }
+        if self.window_control_hitboxes.capacity() > 128 { self.window_control_hitboxes.shrink_to(32); }
+
         #[cfg(any(feature = "inspector", debug_assertions))]
         {
             self.next_inspector_instance_ids.clear();
@@ -759,15 +867,27 @@ impl Frame {
         }
     }
 
-    pub(crate) fn cursor_style(&self, window: &Window) -> Option<CursorStyle> {
+    /// Resolves the cursor style requests collected for this frame.
+    ///
+    /// `ignore_hovered_hitboxes` drops the hover-driven requests and keeps only
+    /// window-wide ones (`set_window_cursor_style`, e.g. an active drag). While
+    /// a mouse button is held the hit test describes the last completed frame,
+    /// so hover results lag behind whatever the app is dragging under the
+    /// pointer; the caller uses this to keep the style the press started with.
+    pub(crate) fn cursor_style(
+        &self,
+        window: &Window,
+        ignore_hovered_hitboxes: bool,
+    ) -> Option<CursorStyle> {
         self.cursor_styles
             .iter()
             .rev()
             .fold_while(None, |style, request| match request.hitbox_id {
                 None => Done(Some(request.style)),
-                Some(hitbox_id) => Continue(
-                    style.or_else(|| hitbox_id.is_hovered(window).then_some(request.style)),
-                ),
+                Some(hitbox_id) => Continue(style.or_else(|| {
+                    (!ignore_hovered_hitboxes && hitbox_id.is_hovered(window))
+                        .then_some(request.style)
+                })),
             })
             .into_inner()
     }
@@ -853,6 +973,8 @@ pub struct Window {
     default_prevented: bool,
     mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
+    pressed_mouse_button: Option<MouseButton>,
+    custom_drag_cursor_style: Option<CursorStyle>,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -1054,11 +1176,19 @@ impl Window {
                 // We only present when there is actually something new to show.
                 let needs_present =
                     request_frame_options.require_presentation || needs_present.get();
+                let force_draw = request_frame_options.force_render
+                    || request_frame_options.require_presentation;
 
                 if invalidator.is_dirty() || request_frame_options.force_render {
                     measure("frame duration", || {
                         handle
                             .update(&mut cx, |_, window, cx| {
+                                // LOCAL PATCH: a looping animation would otherwise make
+                                // every vsync tick draw the full scene. Skip the frame
+                                // until the animation frame budget allows the next one.
+                                if !force_draw && invalidator.animation_frame_throttled() {
+                                    return;
+                                }
                                 let arena_clear_needed = window.draw(cx);
                                 window.present();
                                 // drop the arena elements after present to reduce latency
@@ -1250,6 +1380,8 @@ impl Window {
             default_prevented: true,
             mouse_position,
             mouse_hit_test: HitTest::default(),
+            pressed_mouse_button: None,
+            custom_drag_cursor_style: None,
             modifiers,
             capslock,
             scale_factor,
@@ -1381,6 +1513,9 @@ impl Window {
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
             self.refreshing = true;
+            // LOCAL PATCH: a refresh is real work, not an animation tick; it must not
+            // be skipped by the looping-animation frame cap.
+            self.invalidator.mark_non_animation_dirty();
             self.invalidator.set_dirty(true);
         }
     }
@@ -1666,8 +1801,29 @@ impl Window {
     ///
     /// If called from within a view, it will notify that view on the next frame. Otherwise, it will refresh the entire window.
     pub fn request_animation_frame(&self) {
+        self.request_animation_frame_inner(false);
+    }
+
+    /// Like [`Self::request_animation_frame`], but for a looping animation.
+    ///
+    /// LOCAL PATCH: frames that only advance a looping animation are throttled to
+    /// [`animation_frame_interval`]. Re-rendering the whole scene at the display
+    /// refresh rate for a spinner is what made an idle window burn ~20-25% GPU.
+    pub fn request_looping_animation_frame(&self) {
+        self.request_animation_frame_inner(true);
+    }
+
+    fn request_animation_frame_inner(&self, looping: bool) {
         let entity = self.current_view();
-        self.on_next_frame(move |_, cx| cx.notify(entity));
+        let invalidator = self.invalidator.clone();
+        invalidator.request_animation(looping);
+        self.on_next_frame(move |_, cx| {
+            // The notify is what rebuilds the view that owns the animated element, so
+            // it must not be mistaken for a real change that needs a full-rate frame.
+            invalidator.set_animation_notify(true);
+            cx.notify(entity);
+            invalidator.set_animation_notify(false);
+        });
     }
 
     /// Spawn the future returned by the given closure on the application thread pool.
@@ -1930,6 +2086,9 @@ impl Window {
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
+        // LOCAL PATCH: record whether this frame exists only to advance an animation,
+        // and reset the request flags for the frame that is about to be built.
+        self.invalidator.finish_animation_frame();
         self.requested_autoscroll = None;
 
         // Restore the previously-used input handler.
@@ -3540,12 +3699,42 @@ impl Window {
 
     fn reset_cursor_style(&self, cx: &mut App) {
         // Set the cursor only if we're the active window.
-        if self.is_window_hovered() {
-            let style = self
-                .rendered_frame
-                .cursor_style(self)
-                .unwrap_or(CursorStyle::Arrow);
-            cx.platform.set_cursor_style(style);
+        if !self.is_window_hovered() {
+            return;
+        }
+
+        let frozen = self.pressed_mouse_button.is_some();
+        let style = match self.custom_drag_cursor_style {
+            Some(style) => Some(style),
+            None => self.rendered_frame.cursor_style(self, frozen),
+        };
+        match style {
+            Some(style) => cx.platform.set_cursor_style(style),
+            // While a button is held, hover hitboxes describe the last completed
+            // frame while the app moves the dragged element in response to the
+            // current event. Recomputing from hover would flip the cursor onto
+            // whatever is painted behind the drag, so keep the current style
+            // until the release. Without a drag, no hovered style means Arrow.
+            None if frozen => {}
+            None => cx.platform.set_cursor_style(CursorStyle::Arrow),
+        }
+    }
+
+    /// Overrides the cursor style for a hand-rolled drag, until the next mouse-up.
+    ///
+    /// [`Self::set_window_cursor_style`] lives for a single painted frame, and
+    /// hover cursors come from the hit test of the last completed frame. An
+    /// element that the app moves under the pointer during a drag (a sidebar
+    /// edge, a splitter) therefore loses the cursor to whatever is painted
+    /// behind it on every mouse event. An override holds one style for the
+    /// whole gesture; GPUI clears it on mouse-up, so handlers do not need to
+    /// undo it.
+    ///
+    /// Call it from a `MouseDown` handler; pass `None` to clear it early.
+    pub fn set_custom_drag_cursor_style(&mut self, style: Option<CursorStyle>, cx: &mut App) {
+        if self.custom_drag_cursor_style != style {
+            self.custom_drag_cursor_style = style;
+            self.reset_cursor_style(cx);
         }
     }
 
@@ -3605,16 +3794,30 @@ impl Window {
             PlatformInput::MouseMove(mouse_move) => {
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
+                // A release outside the window (or a capture lost to another
+                // app) can arrive as a plain move instead of a mouse-up.
+                if mouse_move.pressed_button.is_none() {
+                    self.pressed_mouse_button = None;
+                    self.custom_drag_cursor_style = None;
+                }
                 PlatformInput::MouseMove(mouse_move)
             }
             PlatformInput::MouseDown(mouse_down) => {
                 self.mouse_position = mouse_down.position;
                 self.modifiers = mouse_down.modifiers;
+                self.pressed_mouse_button = Some(mouse_down.button);
+                // A new press starts a new gesture; a handler may set an override
+                // for it during this dispatch.
+                self.custom_drag_cursor_style = None;
                 PlatformInput::MouseDown(mouse_down)
             }
             PlatformInput::MouseUp(mouse_up) => {
                 self.mouse_position = mouse_up.position;
                 self.modifiers = mouse_up.modifiers;
+                if self.pressed_mouse_button == Some(mouse_up.button) {
+                    self.pressed_mouse_button = None;
+                }
+                self.custom_drag_cursor_style = None;
                 PlatformInput::MouseUp(mouse_up)
             }
             PlatformInput::MouseExited(mouse_exited) => {
