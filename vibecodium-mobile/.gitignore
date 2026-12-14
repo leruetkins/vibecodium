@@ -15,6 +15,11 @@ captures/
 target/
 core/.cargo/config.toml
 
+# Release signing and machine-specific SDK path
+keystore.properties
+keystore/
+local.properties
+
 # IDE
 .idea/
 *.iml
