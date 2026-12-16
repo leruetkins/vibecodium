@@ -8,9 +8,34 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. 0.3.0). Leave empty for a dry-run build.'
+        description: 'Release tag to publish or update (e.g. 0.4.0). Leave empty for a dry-run build.'
         required: false
         type: string
+      windows:
+        description: 'Build Windows (x86_64)'
+        required: false
+        type: boolean
+        default: true
+      linux:
+        description: 'Build Linux (x86_64)'
+        required: false
+        type: boolean
+        default: true
+      macos_arm64:
+        description: 'Build macOS Apple Silicon (aarch64)'
+        required: false
+        type: boolean
+        default: true
+      macos_intel:
+        description: 'Build macOS Intel (x86_64)'
+        required: false
+        type: boolean
+        default: true
+      android:
+        description: 'Build Android (arm64-v8a)'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -19,25 +44,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-    name: Build (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bin: vibecodium.exe
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            bin: vibecodium
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bin: vibecodium
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            bin: vibecodium
+  prepare:
+    name: Prepare release & matrix
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_release: ${{ steps.meta.outputs.is_release }}
+      has_desktop: ${{ steps.matrix.outputs.has_desktop }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
 
     steps:
       - name: Checkout repository
@@ -49,14 +64,84 @@ jobs:
         run: |
           if [[ -n "${{ inputs.tag }}" ]]; then
             RAW_TAG="${{ inputs.tag }}"
+            IS_RELEASE="true"
           elif [[ "${{ github.ref_type }}" == "tag" ]]; then
             RAW_TAG="${{ github.ref_name }}"
+            IS_RELEASE="true"
           else
             RAW_TAG="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+            IS_RELEASE="false"
           fi
           VERSION="${RAW_TAG#v}"
           echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_release=${IS_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build target matrix
+        id: matrix
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_WINDOWS: ${{ inputs.windows }}
+          INPUT_LINUX: ${{ inputs.linux }}
+          INPUT_MACOS_ARM64: ${{ inputs.macos_arm64 }}
+          INPUT_MACOS_INTEL: ${{ inputs.macos_intel }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          is_dispatch = os.environ["EVENT_NAME"] == "workflow_dispatch"
+
+          def enabled(key: str) -> bool:
+              return (not is_dispatch) or os.environ.get(key, "true").lower() == "true"
+
+          entries = []
+          if enabled("INPUT_WINDOWS"):
+              entries.append({"os": "windows-latest", "target": "x86_64-pc-windows-msvc", "bin": "vibecodium.exe"})
+          if enabled("INPUT_LINUX"):
+              entries.append({"os": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu", "bin": "vibecodium"})
+          if enabled("INPUT_MACOS_ARM64"):
+              entries.append({"os": "macos-latest", "target": "aarch64-apple-darwin", "bin": "vibecodium"})
+          if enabled("INPUT_MACOS_INTEL"):
+              entries.append({"os": "macos-15-intel", "target": "x86_64-apple-darwin", "bin": "vibecodium"})
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"has_desktop={'true' if entries else 'false'}\n")
+              fh.write(f"matrix={json.dumps({'include': entries})}\n")
+          PY
+
+      - name: Ensure GitHub Release exists (draft if new)
+        if: steps.meta.outputs.is_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            EXTRA_ARGS=()
+            if [[ "$TAG" == *-* ]]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" --draft --title "Vibecodium $TAG" --generate-notes "${EXTRA_ARGS[@]}"
+            else
+              gh release create "$TAG" --draft --title "Vibecodium $TAG" --target "$GITHUB_SHA" --generate-notes "${EXTRA_ARGS[@]}"
+            fi
+          fi
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: prepare
+    if: needs.prepare.outputs.has_desktop == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -105,7 +190,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $archive = "vibecodium-${{ steps.meta.outputs.version }}-${{ matrix.target }}.zip"
+          $archive = "vibecodium-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.zip"
           Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.bin }}" -DestinationPath $archive -Force
           echo "ARCHIVE=$archive" >> $env:GITHUB_ENV
 
@@ -113,39 +198,41 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          ARCHIVE="vibecodium-${{ steps.meta.outputs.version }}-${{ matrix.target }}.tar.gz"
+          ARCHIVE="vibecodium-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz"
           tar -C "target/${{ matrix.target }}/release" -czf "$ARCHIVE" "${{ matrix.bin }}"
           echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
 
-      - name: Upload build artifact
+      - name: Upload workflow artifact
         uses: actions/upload-artifact@v6
         with:
           name: dist-${{ matrix.target }}
           path: ${{ env.ARCHIVE }}
           if-no-files-found: error
 
+      - name: Upload archive to GitHub Release
+        if: needs.prepare.outputs.is_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh release upload "$TAG" "$ARCHIVE" --clobber; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+
   build-android:
     name: Build (android-arm64)
+    needs: prepare
+    if: github.event_name != 'workflow_dispatch' || inputs.android
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-
-      - name: Resolve release version
-        id: meta
-        shell: bash
-        run: |
-          if [[ -n "${{ inputs.tag }}" ]]; then
-            RAW_TAG="${{ inputs.tag }}"
-          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            RAW_TAG="${{ github.ref_name }}"
-          else
-            RAW_TAG="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
-          fi
-          VERSION="${RAW_TAG#v}"
-          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -202,9 +289,6 @@ jobs:
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > vibecodium-mobile/keystore/release.jks
             printf "storeFile=keystore/release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
               "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" > vibecodium-mobile/keystore.properties
-            echo "SIGNED=true" >> "$GITHUB_ENV"
-          else
-            echo "SIGNED=false" >> "$GITHUB_ENV"
           fi
 
       - name: Build Android Release APK
@@ -213,21 +297,20 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease --no-daemon
 
-      - name: Clean up signing files and stage APK
+      - name: Clean up signing files
         if: always()
         shell: bash
-        run: |
-          rm -f vibecodium-mobile/keystore.properties vibecodium-mobile/keystore/release.jks
+        run: rm -f vibecodium-mobile/keystore.properties vibecodium-mobile/keystore/release.jks
 
       - name: Package APK artifact
         shell: bash
         run: |
           APK_DIR="vibecodium-mobile/app/build/outputs/apk/release"
           if [[ -f "$APK_DIR/app-release.apk" ]]; then
-            OUT_APK="vibecodium-${{ steps.meta.outputs.version }}-android-arm64.apk"
+            OUT_APK="vibecodium-${{ needs.prepare.outputs.version }}-android-arm64.apk"
             cp "$APK_DIR/app-release.apk" "$OUT_APK"
           elif [[ -f "$APK_DIR/app-release-unsigned.apk" ]]; then
-            OUT_APK="vibecodium-${{ steps.meta.outputs.version }}-android-arm64-unsigned.apk"
+            OUT_APK="vibecodium-${{ needs.prepare.outputs.version }}-android-arm64-unsigned.apk"
             cp "$APK_DIR/app-release-unsigned.apk" "$OUT_APK"
           else
             echo "Release APK not found in $APK_DIR" >&2
@@ -236,38 +319,56 @@ jobs:
           fi
           echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
 
-      - name: Upload Android APK artifact
+      - name: Upload workflow artifact
         uses: actions/upload-artifact@v6
         with:
           name: dist-android-arm64
           path: ${{ env.APK_FILE }}
           if-no-files-found: error
 
-  release:
-    name: Publish GitHub Release
-    needs: [build, build-android]
-    if: github.ref_type == 'tag' || inputs.tag != ''
+      - name: Upload APK to GitHub Release
+        if: needs.prepare.outputs.is_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh release upload "$TAG" "$APK_FILE" --clobber; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+
+  finalize-release:
+    name: Finalize GitHub Release
+    needs: [prepare, build, build-android]
+    if: always() && needs.prepare.outputs.is_release == 'true' && needs.prepare.result == 'success'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v7
-        with:
-          path: artifacts
-          merge-multiple: true
+      - name: Update SHA256SUMS.txt and publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          ANDROID_RESULT: ${{ needs.build-android.result }}
+        run: |
+          mkdir -p release-assets
+          gh release download "$TAG" --dir release-assets --pattern "vibecodium-*" --clobber || true
+          shopt -s nullglob
+          files=(release-assets/vibecodium-*)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "No release assets were produced for $TAG" >&2
+            exit 1
+          fi
+          (cd release-assets && sha256sum vibecodium-* > SHA256SUMS.txt)
+          gh release upload "$TAG" release-assets/SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false
 
-      - name: Generate SHA-256 checksums
-        working-directory: artifacts
-        run: sha256sum vibecodium-* > SHA256SUMS.txt
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          name: Vibecodium ${{ inputs.tag || github.ref_name }}
-          draft: false
-          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
-          generate_release_notes: true
-          files: |
-            artifacts/vibecodium-*
-            artifacts/SHA256SUMS.txt
+          if [[ "$BUILD_RESULT" == "failure" || "$ANDROID_RESULT" == "failure" ]]; then
+            echo "::warning::Some targets failed (build=$BUILD_RESULT, android=$ANDROID_RESULT). Succeeded artifacts were published; re-run only missing targets via workflow_dispatch with tag=$TAG."
+            exit 1
+          fi
