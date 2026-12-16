@@ -1,16 +1,25 @@
 use super::super::*;
 use super::syntax::*;
 
-/// The icon a callout header shows for its family, matching Obsidian's set where
-/// the app already ships a glyph for it.
-pub(crate) fn callout_icon(kind: crate::markdown::CalloutKind) -> &'static str {
-    match kind {
-        crate::markdown::CalloutKind::Note => icons::ICON_NOTE_CREATE,
-        crate::markdown::CalloutKind::Info => icons::ICON_INFO,
-        crate::markdown::CalloutKind::Tip => icons::ICON_BOLT,
-        crate::markdown::CalloutKind::Warning => icons::ICON_TRIANGLE_ALERT,
-        crate::markdown::CalloutKind::Danger => icons::ICON_CIRCLE_ALERT,
-        crate::markdown::CalloutKind::Quote => icons::ICON_QUOTE,
+/// The icon a callout header shows for its type, matching the set the original
+/// Aquilum app draws. The glyph follows the written type rather than the colour
+/// family, so `success` gets a check even though it shares `tip`'s green.
+pub(crate) fn callout_icon(callout: &crate::markdown::CalloutPrefix<'_>) -> &'static str {
+    use crate::markdown::CalloutIcon;
+    match crate::markdown::callout_icon(callout) {
+        CalloutIcon::Pencil => icons::ICON_PENCIL,
+        CalloutIcon::ClipboardList => icons::ICON_CLIPBOARD_LIST,
+        CalloutIcon::Info => icons::ICON_INFO,
+        CalloutIcon::CircleCheck => icons::ICON_CIRCLE_CHECK,
+        CalloutIcon::Flame => icons::ICON_FLAME,
+        CalloutIcon::Check => icons::ICON_CHECK,
+        CalloutIcon::CircleHelp => icons::ICON_CIRCLE_HELP,
+        CalloutIcon::TriangleAlert => icons::ICON_TRIANGLE_ALERT,
+        CalloutIcon::X => icons::ICON_CLOSE,
+        CalloutIcon::Zap => icons::ICON_ZAP,
+        CalloutIcon::Bug => icons::ICON_BUG,
+        CalloutIcon::List => icons::ICON_LIST,
+        CalloutIcon::Quote => icons::ICON_QUOTE,
     }
 }
 
@@ -36,7 +45,7 @@ pub(crate) fn render_live_styled_row(
     active_plugin_select: Option<&(String, u64, String)>,
     plugin_select_popup: Option<&Entity<crate::views::tab_list::TabListPopup>>,
     plugin_input_blink_visible: bool,
-    table_render: Option<(&crate::table::TableBlock, &TableLayout, Option<usize>, usize, f32)>,
+    table_render: Option<(&crate::table::TableBlock, &TableLayout, Option<usize>, usize, f32, bool)>,
     ctrl_held: bool,
     ctrl_shift_held: bool,
     hovered_link_id: Option<&str>,
@@ -68,13 +77,14 @@ pub(crate) fn render_live_styled_row(
     // the code glyph so a folded block still says how much it holds. `None`
     // for surfaces that have no document to count in.
     code_body_lines: Option<usize>,
+    // Body font size `row_prefix_geometry` shapes markers at.
+    base_font_size: f32,
 ) -> gpui::Div {
-    if let Some((tbl, table_layout, cursor_col, line_idx, row_h)) = table_render {
+    if let Some((tbl, table_layout, cursor_col, line_idx, row_h, has_h_scroll)) = table_render {
         if line_idx == tbl.sep_line() {
             return div()
                 .w(px(table_layout.total_width))
-                .h(px(1.0))
-                .bg(theme.border_subtle);
+                .h(px(0.0));
         }
 
         let raw_cells = crate::table::split_row(line);
@@ -86,16 +96,24 @@ pub(crate) fn render_live_styled_row(
         let mut char_byte_offsets: Vec<usize> = line.char_indices().map(|(b, _)| b).collect();
         char_byte_offsets.push(line.len());
         // The row height is the wrapped height of its tallest cell plus the
-        // edge margin the table keeps above the header and below the last row.
-        let edge_margin = if is_header || is_last_row {
+        // edge margin the table keeps above the header and below the last row
+        // (and any horizontal scrollbar reserve below the last row's `+` strip).
+        let edge_margin = if is_header {
             crate::markdown::TABLE_EDGE_MARGIN
+        } else if is_last_row {
+            crate::markdown::TABLE_EDGE_MARGIN
+                + if has_h_scroll {
+                    crate::markdown::TABLE_H_SCROLL_MARGIN
+                } else {
+                    0.0
+                }
         } else {
             0.0
         };
         let content_h = (row_h - edge_margin).max(table_layout.line_h);
         let mut row_div = div().flex().flex_row().items_center()
             .when(is_header, |d| d.h(px(content_h)).mt(px(crate::markdown::TABLE_EDGE_MARGIN)))
-            .when(is_last_row, |d| d.h(px(content_h)).mb(px(crate::markdown::TABLE_EDGE_MARGIN)))
+            .when(is_last_row, |d| d.h(px(content_h)).mb(px(edge_margin)))
             .when(!is_header && !is_last_row, |d| d.h(px(content_h)));
         for (c_idx, &col_w) in table_layout.col_widths.iter().enumerate() {
             let (content_range, outer_range) = match raw_cells.get(c_idx) {
@@ -173,8 +191,8 @@ pub(crate) fn render_live_styled_row(
                 .border_l_1()
                 .border_color(theme.border_subtle)
                 .when(is_last_col, |d| d.border_r_1().border_color(theme.border_subtle))
-                .when(is_header, |d| d.border_t_1().border_color(theme.border_subtle))
-                .when(!is_header, |d| d.border_b_1().border_color(theme.border_subtle))
+                .border_b_1()
+                .when(is_header, |d| d.border_t_1())
                 .when(is_header, |d| {
                     let mut bg = theme.text_muted;
                     bg.a = 0.08;
@@ -272,6 +290,30 @@ pub(crate) fn render_live_styled_row(
 
     let row_key = format!("{}-{}-{}", id_prefix, line_idx, sub_idx);
     let scale = window.scale_factor();
+    let prefix_layout = crate::views::app_view::row_shape::row_prefix_geometry(
+        window.text_system(),
+        line,
+        classified,
+        sub_idx,
+        is_active_line,
+        reveal,
+        font_family,
+        base_font_size,
+        cell_w,
+        scale,
+    );
+    let with_heading_marker = |mut spans: Vec<crate::markdown::VisibleSpan>, marker: &str| {
+        if is_active_line {
+            spans.insert(
+                0,
+                crate::markdown::VisibleSpan {
+                    span: crate::markdown::SyntaxSpan::Marker(marker.to_string()),
+                    marker_visible: true,
+                },
+            );
+        }
+        spans
+    };
     let render_spans = |spans: Vec<crate::markdown::VisibleSpan>, text_color: Option<gpui::Rgba>, weight: Option<gpui::FontWeight>, style: Option<gpui::FontStyle>| {
         render_syntax_spans(
             spans,
@@ -328,23 +370,23 @@ pub(crate) fn render_live_styled_row(
             let h_style = if headings.h1.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal };
 
             if sub_idx == 0 {
-                let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(2), 2, reveal);
-                let mut row = div()
+                let row_spans = with_heading_marker(
+                    crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(2), 2, reveal),
+                    "# ",
+                );
+                div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .font_weight(h_weight)
                     .when(headings.h1.italic, |d| d.italic())
                     .text_size(px(h_size))
-                    .h_full();
-                if is_active_line {
-                    row = row.child(div().text_color(theme.text_muted).child("# "));
-                }
-                row.child(
-                    div()
-                        .text_color(h_color)
-                        .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
-                )
+                    .h_full()
+                    .child(
+                        div()
+                            .text_color(h_color)
+                            .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
+                    )
             } else {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(
                     &spans,
@@ -377,23 +419,23 @@ pub(crate) fn render_live_styled_row(
             let h_style = if headings.h2.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal };
 
             if sub_idx == 0 {
-                let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(3), 3, reveal);
-                let mut row = div()
+                let row_spans = with_heading_marker(
+                    crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(3), 3, reveal),
+                    "## ",
+                );
+                div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .font_weight(h_weight)
                     .when(headings.h2.italic, |d| d.italic())
                     .text_size(px(h_size))
-                    .h_full();
-                if is_active_line {
-                    row = row.child(div().text_color(theme.text_muted).child("## "));
-                }
-                row.child(
-                    div()
-                        .text_color(h_color)
-                        .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
-                )
+                    .h_full()
+                    .child(
+                        div()
+                            .text_color(h_color)
+                            .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
+                    )
             } else {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(
                     &spans,
@@ -426,23 +468,23 @@ pub(crate) fn render_live_styled_row(
             let h_style = if headings.h3.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal };
 
             if sub_idx == 0 {
-                let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(4), 4, reveal);
-                let mut row = div()
+                let row_spans = with_heading_marker(
+                    crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(4), 4, reveal),
+                    "### ",
+                );
+                div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .font_weight(h_weight)
                     .when(headings.h3.italic, |d| d.italic())
                     .text_size(px(h_size))
-                    .h_full();
-                if is_active_line {
-                    row = row.child(div().text_color(theme.text_muted).child("### "));
-                }
-                row.child(
-                    div()
-                        .text_color(h_color)
-                        .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
-                )
+                    .h_full()
+                    .child(
+                        div()
+                            .text_color(h_color)
+                            .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
+                    )
             } else {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(
                     &spans,
@@ -475,23 +517,23 @@ pub(crate) fn render_live_styled_row(
             let h_style = if headings.h4.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal };
 
             if sub_idx == 0 {
-                let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(5), 5, reveal);
-                let mut row = div()
+                let row_spans = with_heading_marker(
+                    crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(5), 5, reveal),
+                    "#### ",
+                );
+                div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .font_weight(h_weight)
                     .when(headings.h4.italic, |d| d.italic())
                     .text_size(px(h_size))
-                    .h_full();
-                if is_active_line {
-                    row = row.child(div().text_color(theme.text_muted).child("#### "));
-                }
-                row.child(
-                    div()
-                        .text_color(h_color)
-                        .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
-                )
+                    .h_full()
+                    .child(
+                        div()
+                            .text_color(h_color)
+                            .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
+                    )
             } else {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(
                     &spans,
@@ -524,23 +566,23 @@ pub(crate) fn render_live_styled_row(
             let h_style = if headings.h5.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal };
 
             if sub_idx == 0 {
-                let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(6), 6, reveal);
-                let mut row = div()
+                let row_spans = with_heading_marker(
+                    crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(6), 6, reveal),
+                    "##### ",
+                );
+                div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .font_weight(h_weight)
                     .when(headings.h5.italic, |d| d.italic())
                     .text_size(px(h_size))
-                    .h_full();
-                if is_active_line {
-                    row = row.child(div().text_color(theme.text_muted).child("##### "));
-                }
-                row.child(
-                    div()
-                        .text_color(h_color)
-                        .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
-                )
+                    .h_full()
+                    .child(
+                        div()
+                            .text_color(h_color)
+                            .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
+                    )
             } else {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(
                     &spans,
@@ -573,23 +615,23 @@ pub(crate) fn render_live_styled_row(
             let h_style = if headings.h6.italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal };
 
             if sub_idx == 0 {
-                let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(7), 7, reveal);
-                let mut row = div()
+                let row_spans = with_heading_marker(
+                    crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(7), 7, reveal),
+                    "###### ",
+                );
+                div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .font_weight(h_weight)
                     .when(headings.h6.italic, |d| d.italic())
                     .text_size(px(h_size))
-                    .h_full();
-                if is_active_line {
-                    row = row.child(div().text_color(theme.text_muted).child("###### "));
-                }
-                row.child(
-                    div()
-                        .text_color(h_color)
-                        .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
-                )
+                    .h_full()
+                    .child(
+                        div()
+                            .text_color(h_color)
+                            .child(render_spans(row_spans, Some(h_color), Some(h_weight), Some(h_style))),
+                    )
             } else {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(
                     &spans,
@@ -680,7 +722,11 @@ pub(crate) fn render_live_styled_row(
                     .map(|col| {
                         let edge = callout_col == Some(col);
                         let width = if edge { bar_device_w } else { 3.0 };
-                        let (left, width) = crate::snap::snapped_rule(col * cell_w, width, scale);
+                        let bar_x = prefix_layout
+                            .as_ref()
+                            .and_then(|p| p.xs.get(col as usize).copied())
+                            .unwrap_or(col * cell_w);
+                        let (left, width) = crate::snap::snapped_rule(bar_x, width, scale);
                         let mut bar = div()
                             .absolute()
                             .left(px(left))
@@ -723,28 +769,43 @@ pub(crate) fn render_live_styled_row(
             };
             if sub_idx == 0 {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(marker_chars), marker_chars, reveal);
+                let prefix_w = prefix_layout.as_ref().map_or(marker_chars as f32 * cell_w, |p| p.total_w);
+                let indent_w = prefix_layout.as_ref().map_or(prefix_chars as f32 * cell_w, |p| p.indent_w);
                 let mut row = div()
                     .relative()
                     .flex()
                     .flex_row()
                     .items_center()
                     .h_full()
-                    .children(bars)
-                    .child(div().text_color(marker_color).child(prefix_text));
+                    .children(bars);
                 if let (Some(c), false) = (callout, is_active_line) {
                     let color = crate::markdown::callout_color(c.kind, theme.is_dark);
-                    // The column is wider than the glyph, and the spare cell is the
-                    // gap before the text; the glyph keeps the size it had.
-                    let column_w = cell_w * crate::markdown::CALLOUT_ICON_CELLS as f32;
                     let glyph_w = cell_w * 1.6;
                     row = row.child(
                         div()
-                            .w(px(column_w))
-                            .h_full()
                             .flex_shrink_0()
+                            .w(px(prefix_w))
+                            .h_full()
                             .flex()
+                            .flex_row()
                             .items_center()
-                            .child(icons::icon(callout_icon(c.kind), glyph_w, color)),
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(indent_w))
+                                    .whitespace_nowrap()
+                                    .text_color(marker_color)
+                                    .child(prefix_text),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .child(icons::icon(callout_icon(&c), glyph_w, color)),
+                            ),
                     );
                     // A titled callout is its own heading: the type name is not
                     // repeated, the title follows the icon. Only an untitled header
@@ -757,6 +818,15 @@ pub(crate) fn render_live_styled_row(
                                 .child(crate::markdown::callout_label(&c, lang)),
                         );
                     }
+                } else {
+                    row = row.child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(prefix_w))
+                            .whitespace_nowrap()
+                            .text_color(marker_color)
+                            .child(prefix_text),
+                    );
                 }
                 // An untitled header has nothing to paint after the label; letting
                 // `render_syntax_spans` see an empty span list would add its blank
@@ -774,6 +844,8 @@ pub(crate) fn render_live_styled_row(
                     marker_chars,
                     reveal,
                 );
+                let fallback_cols = prefix_chars + if callout.is_some() { crate::markdown::CALLOUT_ICON_CELLS } else { 0 };
+                let prefix_w = prefix_layout.as_ref().map_or(fallback_cols as f32 * cell_w, |p| p.total_w);
                 div()
                     .relative()
                     .flex()
@@ -781,7 +853,7 @@ pub(crate) fn render_live_styled_row(
                     .items_center()
                     .h_full()
                     .children(bars)
-                    .child(div().child(prefix_text))
+                    .child(div().flex_shrink_0().w(px(prefix_w)).whitespace_nowrap().child(prefix_text))
                     .child(content(row_spans))
             }
         }
@@ -802,6 +874,10 @@ pub(crate) fn render_live_styled_row(
             let task_color = if *checked { Some(theme.text_muted) } else { None };
             let guides = indent_guides();
 
+            let prefix_w = prefix_layout.as_ref().map_or(prefix_chars as f32 * cell_w, |p| p.total_w);
+            let indent_w = prefix_layout.as_ref().map_or(indent_chars as f32 * cell_w, |p| p.indent_w);
+            let list_w = prefix_layout.as_ref().map_or(list_chars as f32 * cell_w, |p| p.list_w);
+
             if sub_idx == 0 {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(prefix_chars), prefix_chars, reveal);
                 // The caret or the selection sitting on the marker reveals its
@@ -810,8 +886,8 @@ pub(crate) fn render_live_styled_row(
                 // text.
                 let marker = if reveal.shows(0, prefix_chars) {
                     div()
-                        .flex_shrink_0()
-                        .w(px((prefix_chars - indent_chars) as f32 * cell_w))
+                        .flex_1()
+                        .min_w_0()
                         .whitespace_nowrap()
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(if *checked { theme.success } else { theme.text_muted })
@@ -819,11 +895,11 @@ pub(crate) fn render_live_styled_row(
                 } else {
                     let box_size = (cell_w * 2.0).clamp(12.0, 18.0);
                     div()
-                        .flex_shrink_0()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .w(px((prefix_chars - indent_chars) as f32 * cell_w))
                         .whitespace_nowrap()
                         // An unordered item keeps the dot the list paints in
                         // place of its raw marker; a numbered one is still the
@@ -834,7 +910,7 @@ pub(crate) fn render_live_styled_row(
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .w(px(list_chars as f32 * cell_w))
+                                .w(px(list_w))
                                 .when(ordered, |d| {
                                     d.font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme.accent)
@@ -856,7 +932,7 @@ pub(crate) fn render_live_styled_row(
                                             ),
                                     )
                                     .when(list_chars > 1, |d| {
-                                        d.child(div().w(px((list_chars as f32 - 1.0) * cell_w)))
+                                        d.child(div().flex_1())
                                     })
                                 }),
                         )
@@ -885,7 +961,7 @@ pub(crate) fn render_live_styled_row(
                                         }),
                                 ),
                         )
-                        .when(space_after, |d| d.child(div().flex_shrink_0().w(px(cell_w))))
+                        .when(space_after, |d| d.child(div().flex_1()))
                 };
                 div()
                     .relative()
@@ -894,8 +970,16 @@ pub(crate) fn render_live_styled_row(
                     .items_center()
                     .h_full()
                     .children(guides)
-                    .child(div().flex_shrink_0().w(px(indent_chars as f32 * cell_w)).child(indent.to_string()))
-                    .child(marker)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(prefix_w))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(div().flex_shrink_0().w(px(indent_w)).child(indent.to_string()))
+                            .child(marker),
+                    )
                     .child(
                         div()
                             .when(*checked, |s| s.text_color(theme.text_muted).line_through())
@@ -919,7 +1003,7 @@ pub(crate) fn render_live_styled_row(
                     .child(
                         div()
                             .flex_shrink_0()
-                            .w(px(prefix_chars as f32 * cell_w))
+                            .w(px(prefix_w))
                             .whitespace_nowrap()
                             .child(" ".repeat(prefix_chars)),
                     )
@@ -954,6 +1038,9 @@ pub(crate) fn render_live_styled_row(
             // source marker instead.
             let shows_dot = bullet_text != bullet;
 
+            let prefix_w = prefix_layout.as_ref().map_or((indent_chars + 2) as f32 * cell_w, |p| p.total_w);
+            let indent_w = prefix_layout.as_ref().map_or(indent_chars as f32 * cell_w, |p| p.indent_w);
+
             if sub_idx == 0 {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(prefix_len), prefix_len, reveal);
                 div()
@@ -966,39 +1053,47 @@ pub(crate) fn render_live_styled_row(
                     .child(
                         div()
                             .flex_shrink_0()
-                            .w(px(indent_chars as f32 * cell_w))
-                            .child(indent.to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
+                            .w(px(prefix_w))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .w(px(2.0 * cell_w))
-                            .when(shows_dot, |d| {
-                                d.child(
-                                    div()
-                                        .w(px(cell_w))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(indent_w))
+                                    .child(indent.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .when(shows_dot, |d| {
+                                        d.child(
                                             div()
-                                                .w(px(cell_w * 0.6))
-                                                .h(px(cell_w * 0.6))
-                                                .rounded_full()
-                                                .bg(theme.accent),
-                                        ),
-                                )
-                                .child(div().w(px(cell_w)))
-                            })
-                            .when(!shows_dot, |d| {
-                                d.whitespace_nowrap()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme.accent)
-                                    .child(bullet_text.to_string())
-                            }),
+                                                .w(px(cell_w))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    div()
+                                                        .w(px(cell_w * 0.6))
+                                                        .h(px(cell_w * 0.6))
+                                                        .rounded_full()
+                                                        .bg(theme.accent),
+                                                ),
+                                        )
+                                        .child(div().flex_1())
+                                    })
+                                    .when(!shows_dot, |d| {
+                                        d.whitespace_nowrap()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(theme.accent)
+                                            .child(bullet_text.to_string())
+                                    }),
+                            ),
                     )
                     .child(render_spans(row_spans, None, None, None))
             } else {
@@ -1016,7 +1111,13 @@ pub(crate) fn render_live_styled_row(
                     .items_center()
                     .h_full()
                     .children(guides)
-                    .child(div().child(format!("{}  ", indent)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(prefix_w))
+                            .whitespace_nowrap()
+                            .child(format!("{}  ", indent)),
+                    )
                     .child(render_spans(row_spans, None, None, None))
             }
         }
@@ -1036,6 +1137,9 @@ pub(crate) fn render_live_styled_row(
             let spans = crate::markdown::parse_inline_syntax_spans(rest);
             let guides = indent_guides();
 
+            let prefix_w = prefix_layout.as_ref().map_or(prefix_chars as f32 * cell_w, |p| p.total_w);
+            let indent_w = prefix_layout.as_ref().map_or(indent_chars as f32 * cell_w, |p| p.indent_w);
+
             if sub_idx == 0 {
                 let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, 0, char_end.saturating_sub(prefix_chars), prefix_chars, reveal);
                 div()
@@ -1045,15 +1149,23 @@ pub(crate) fn render_live_styled_row(
                     .items_center()
                     .h_full()
                     .children(guides)
-                    .child(div().flex_shrink_0().w(px(indent_chars as f32 * cell_w)).child(indent.to_string()))
                     .child(
                         div()
                             .flex_shrink_0()
-                            .w(px(num_chars as f32 * cell_w))
-                            .whitespace_nowrap()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme.accent)
-                            .child(num_part.to_string()),
+                            .w(px(prefix_w))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(div().flex_shrink_0().w(px(indent_w)).child(indent.to_string()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_nowrap()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(theme.accent)
+                                    .child(num_part.to_string()),
+                            ),
                     )
                     .child(render_spans(row_spans, None, None, None))
             } else {
@@ -1075,7 +1187,7 @@ pub(crate) fn render_live_styled_row(
                     .child(
                         div()
                             .flex_shrink_0()
-                            .w(px(prefix_chars as f32 * cell_w))
+                            .w(px(prefix_w))
                             .whitespace_nowrap()
                             .child(spaces),
                     )

@@ -197,6 +197,7 @@ impl TabSession {
                     &self.raw_tables,
                     &self.drag_revealed_tables,
                     &self.table_cell_cols,
+                    &self.table_h_overflow,
                     reveal_state,
                     cursor_line,
                     cursor_col,

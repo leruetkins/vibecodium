@@ -53,6 +53,7 @@ impl AppView {
             },
             numbered: caption.numbered,
             position_menu_open: false,
+            position_menu_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
         });
         if let Some(state) = self.caption_editor.as_mut() {
             state
@@ -157,6 +158,10 @@ impl AppView {
         let lang = self.config.ui.language.as_str();
         let above = state.position == "above";
         let menu_open = state.position_menu_open;
+        if !menu_open {
+            state.position_menu_bounds.set(None);
+        }
+        let menu_bounds_cell = state.position_menu_bounds.clone();
         let position_label = crate::i18n::t(
             if above {
                 "editor.image.caption_above_image"
@@ -237,32 +242,46 @@ impl AppView {
             )
             .when(menu_open, |d| {
                 d.child(
-                    div()
-                        .id("caption-position-menu")
-                        .absolute()
-                        .top(px(37.0))
-                        .left_0()
-                        .w(px(132.0))
-                        .p(px(3.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .rounded_md()
-                        .bg(theme.bg_card)
-                        .border_1()
-                        .border_color(theme.border)
-                        .child(option(
-                            "caption-pos-above",
-                            crate::i18n::t("editor.image.caption_above_image", lang),
-                            above,
-                            true,
-                        ))
-                        .child(option(
-                            "caption-pos-below",
-                            crate::i18n::t("editor.image.caption_below_image", lang),
-                            !above,
-                            false,
-                        )),
+                    gpui::deferred(
+                        div()
+                            .id("caption-position-menu")
+                            .absolute()
+                            .when(above, |m| m.bottom_full().mb(px(3.0)))
+                            .when(!above, |m| m.top_full().mt(px(3.0)))
+                            .left_0()
+                            .w(px(132.0))
+                            .p(px(3.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .rounded_md()
+                            .bg(theme.bg_card)
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(
+                                gpui::canvas(
+                                    move |bounds, _, _| {
+                                        menu_bounds_cell.set(Some(bounds));
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .child(option(
+                                "caption-pos-above",
+                                crate::i18n::t("editor.image.caption_above_image", lang),
+                                above,
+                                true,
+                            ))
+                            .child(option(
+                                "caption-pos-below",
+                                crate::i18n::t("editor.image.caption_below_image", lang),
+                                !above,
+                                false,
+                            )),
+                    )
+                    .with_priority(999),
                 )
             });
 
@@ -321,12 +340,22 @@ impl AppView {
             .flex_row()
             .items_center()
             .gap(px(8.0))
-            // A little air under the line, plus room for the dropdown list.
-            .pb(px(if menu_open { 62.0 } else { 6.0 }))
+            // A little air under the line; the dropdown renders in a deferred
+            // layer so it never pushes the editor out of its fixed slot.
+            .pb(px(6.0))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
                 cx.stop_propagation();
             }))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if this.caption_editor.as_ref().is_some_and(|state| {
+                    state.position_menu_open
+                        && state
+                            .position_menu_bounds
+                            .get()
+                            .is_some_and(|bounds| bounds.contains(&event.position))
+                }) {
+                    return;
+                }
                 this.save_caption_editor(cx);
                 window.focus(&this.focus_handle);
             }))

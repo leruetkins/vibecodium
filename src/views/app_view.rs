@@ -32,7 +32,7 @@ mod plugins;
 mod mouse;
 mod table_ops;
 mod nav;
-mod note_preview;
+pub(crate) mod note_preview;
 mod find;
 mod graph;
 mod notes;
@@ -221,7 +221,9 @@ pub struct AppView {
     pub command_palette_blink: BlinkManager,
     pub command_palette_scroll_handle: ScrollHandle,
     pub plugin_modal_scroll_handle: ScrollHandle,
+    pub plugin_modal_secondary_scroll_handle: ScrollHandle,
     pub plugin_modal_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
+    pub plugin_modal_scrollbar_drag_target: u8,
     pub plugin_modal_middle_active: bool,
     pub plugin_modal_smart_last_y: std::cell::Cell<Option<f32>>,
     pub plugin_modal_smart_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -346,6 +348,7 @@ pub struct AppView {
         std::cell::RefCell<HashMap<u64, Arc<RowShapedLayout>>>,
     pub(crate) manual_table_col_widths: HashMap<usize, Vec<f32>>,
     pub(crate) table_col_resize_drag: Option<TableColResizeDrag>,
+    pub(crate) table_h_scrollbar_drag: Option<TableHScrollbarDrag>,
     pub config: crate::settings::AppConfig,
     pub last_saved_geometry: Option<(f32, f32, Option<f32>, Option<f32>, bool)>,
     pub initial_scroll_done: bool,
@@ -442,6 +445,9 @@ pub struct AppView {
     pub recent_files_sort_order: crate::views::sidebar::recent_files::RecentFilesSortOrder,
     pub recent_files_scroll_handle: ScrollHandle,
     pub recent_files_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
+    pub calendar: crate::views::sidebar::CalendarSidebarState,
+    pub calendar_note_preview: Option<note_preview::NotePreviewState>,
+    pub calendar_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
     /// Scroll state of the graph handshake route list.
     pub handshake_scroll_handle: ScrollHandle,
     pub handshake_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
@@ -541,11 +547,18 @@ impl AppView {
         };
         let right_sidebar_collapsed = state.session.right_sidebar_collapsed;
         let sidebar_mode = state.session.sidebar_mode.clone();
-        let sidebar_mode = if matches!(sidebar_mode, crate::views::sidebar::SidebarMode::Plugin(_)) {
+        let calendar_enabled = state
+            .vault
+            .as_ref()
+            .is_some_and(|v| v.is_core_plugin_enabled(crate::plugins::calendar::CALENDAR_PLUGIN_ID));
+        let sidebar_mode = if matches!(sidebar_mode, crate::views::sidebar::SidebarMode::Plugin(_))
+            || (sidebar_mode == crate::views::sidebar::SidebarMode::Calendar && !calendar_enabled)
+        {
             crate::views::sidebar::SidebarMode::Files
         } else {
             sidebar_mode
         };
+        let calendar = crate::views::sidebar::CalendarSidebarState::new(state.workspace_path.as_deref());
         let recent_files_sort_order = state.session.recent_files_sort_order;
         let expanded_bookmark_groups = state.session.expanded_bookmark_groups.clone();
         let always_on_top = state.session.always_on_top;
@@ -664,6 +677,7 @@ impl AppView {
             command_palette_blink: BlinkManager::new(),
             command_palette_scroll_handle: ScrollHandle::new(),
             plugin_modal_scroll_handle: ScrollHandle::new(),
+            plugin_modal_secondary_scroll_handle: ScrollHandle::new(),
             word_wrap,
             show_invisibles,
             last_wrap_cols: 80,
@@ -710,6 +724,7 @@ impl AppView {
             last_sync_done: None,
             sidebar_middle_active: false,
             plugin_modal_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
+            plugin_modal_scrollbar_drag_target: 0,
             plugin_modal_middle_active: false,
             plugin_modal_smart_last_y: std::cell::Cell::new(None),
             plugin_modal_smart_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default())),
@@ -787,6 +802,9 @@ impl AppView {
             recent_files_sort_order,
             recent_files_scroll_handle: ScrollHandle::new(),
             recent_files_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
+            calendar,
+            calendar_note_preview: None,
+            calendar_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
             handshake_scroll_handle: ScrollHandle::new(),
             handshake_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
             handshake_scroll_last_y: None,
@@ -827,6 +845,7 @@ impl AppView {
             row_shape_cache: std::cell::RefCell::new(HashMap::new()),
             manual_table_col_widths: HashMap::new(),
             table_col_resize_drag: None,
+            table_h_scrollbar_drag: None,
             applied_window_shadow: None,
         };
         this.editor_blink.enable(BlinkTarget::Editor, cx);
@@ -838,6 +857,7 @@ impl AppView {
                 crate::settings::SettingsEvent::ConfigChanged => {
                     this.config = model.read(cx).config.clone();
                     this.show_invisibles = this.config.editor.show_invisibles;
+                    this.calendar.invalidate_cache();
                     // Font sizes / families changed: every cached shaped row
                     // is stale; the content-hash key covers sizes, but the
                     // family is hashed too — a wholesale clear is simplest
@@ -899,6 +919,7 @@ impl AppView {
             || self.is_resizing_right_sidebar
             || self.split_drag_state.is_some()
             || self.table_col_resize_drag.is_some()
+            || self.table_h_scrollbar_drag.is_some()
     }
 
     pub(crate) fn start_table_col_resize(

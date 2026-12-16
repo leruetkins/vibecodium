@@ -430,3 +430,53 @@
         assert_eq!(config.templates.date_format, "DD.MM.YYYY");
         assert_eq!(config.templates.time_format, "HH:mm:ss");
     }
+
+    #[test]
+    fn test_editor_code_font_family_setting() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.editor.code_font_family, None);
+        let descriptor = get_setting_by_id("editor.codeFontFamily").expect("editor.codeFontFamily must exist");
+        assert_eq!(descriptor.id, "editor.codeFontFamily");
+        assert_eq!(
+            get_setting_by_id("editor.code_font_family").map(|s| s.id),
+            Some("editor.codeFontFamily")
+        );
+
+        set_config_value(&mut config, "editor.codeFontFamily", serde_json::json!("Consolas")).unwrap();
+        assert_eq!(config.editor.code_font_family.as_deref(), Some("Consolas"));
+        let serialized = serde_json::to_string(&config).unwrap();
+        assert!(serialized.contains(r#""codeFontFamily":"Consolas""#));
+
+        set_config_value(&mut config, "editor.codeFontFamily", serde_json::json!(null)).unwrap();
+        assert_eq!(config.editor.code_font_family, None);
+    }
+
+    #[test]
+    fn test_editor_table_font_settings() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.editor.table_font_family, None);
+        assert_eq!(config.editor.table_font_size, None);
+        assert!(get_setting_by_id("editor.tableFontFamily").is_some());
+        assert!(get_setting_by_id("editor.tableFontSize").is_some());
+        assert_eq!(
+            get_setting_by_id("editor.table_font_family").map(|s| s.id),
+            Some("editor.tableFontFamily")
+        );
+        assert_eq!(
+            get_setting_by_id("editor.table_font_size").map(|s| s.id),
+            Some("editor.tableFontSize")
+        );
+
+        set_config_value(&mut config, "editor.tableFontFamily", serde_json::json!("Consolas")).unwrap();
+        set_config_value(&mut config, "editor.tableFontSize", serde_json::json!(12)).unwrap();
+        assert_eq!(config.editor.table_font_family.as_deref(), Some("Consolas"));
+        assert_eq!(config.editor.table_font_size, Some(12));
+        let serialized = serde_json::to_string(&config).unwrap();
+        assert!(serialized.contains(r#""tableFontFamily":"Consolas""#));
+        assert!(serialized.contains(r#""tableFontSize":12"#));
+
+        set_config_value(&mut config, "editor.tableFontFamily", serde_json::json!(null)).unwrap();
+        set_config_value(&mut config, "editor.tableFontSize", serde_json::json!(null)).unwrap();
+        assert_eq!(config.editor.table_font_family, None);
+        assert_eq!(config.editor.table_font_size, None);
+    }

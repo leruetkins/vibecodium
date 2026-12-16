@@ -12,6 +12,8 @@ impl AppView {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let editor_font = self.editor_font_family();
+        let code_font = self.code_font_family();
+        let table_font = self.table_font_family();
         let typography = self.editor_typography();
         let line_char_width = self.editor_char_width(cx);
 
@@ -731,32 +733,15 @@ impl AppView {
                         } else if this.is_dragging_h_scrollbar {
                             let x: f32 = event.position.x.into();
                             this.handle_h_scrollbar_drag(x, cx);
+                        } else if this.table_h_scrollbar_drag.is_some() {
+                            let x: f32 = event.position.x.into();
+                            this.handle_table_h_scrollbar_drag(x, cx);
                         } else if let Some(drag) = this.table_col_resize_drag.clone() {
                             let x: f32 = event.position.x.into();
                             let delta = x - drag.start_x;
-                            // A table may not grow past the note column: otherwise its
-                            // right edge runs under the pale width-limit band or off the
-                            // pane edge instead of stopping at it.
-                            let win_w: f32 = window.viewport_size().width.into();
-                            let char_w = if line_char_width > 1.0 { line_char_width } else { 7.7 };
-                            let room = (this.compute_wrap_cols_for_leaf(leaf_id, win_w, line_char_width)
-                                as f32
-                                * char_w)
-                                .max(160.0);
-                            let other_widths: f32 = this
-                                .manual_table_col_widths
-                                .get(&drag.table_first_line)
-                                .map(|widths| {
-                                    widths
-                                        .iter()
-                                        .enumerate()
-                                        .filter(|(idx, _)| *idx != drag.col_idx)
-                                        .map(|(_, w)| *w)
-                                        .sum()
-                                })
-                                .unwrap_or(0.0);
-                            let max_w = (room - other_widths).max(40.0);
-                            let new_w = (drag.start_width + delta).clamp(40.0, max_w);
+                            // Columns may grow past the pane width; overflowing
+                            // tables get their own horizontal scrollbar.
+                            let new_w = (drag.start_width + delta).max(40.0);
                             if let Some(widths) = this.manual_table_col_widths.get_mut(&drag.table_first_line) {
                                 if drag.col_idx < widths.len() {
                                     widths[drag.col_idx] = new_w;
@@ -798,6 +783,7 @@ impl AppView {
                             this.save_settings(cx);
                         }
                         this.table_col_resize_drag = None;
+                        this.table_h_scrollbar_drag = None;
                         if let Some(view) = this.state.active_view_mut() {
                             if view.selection_anchor == Some(view.cursor_offset) {
                                 view.selection_anchor = None;
@@ -826,6 +812,7 @@ impl AppView {
                             this.save_settings(cx);
                         }
                         this.table_col_resize_drag = None;
+                        this.table_h_scrollbar_drag = None;
                         cx.notify();
                     }))
                     .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, _, cx| {
@@ -846,6 +833,8 @@ impl AppView {
 
             let headings = &typography.headings;
             let heading_widths = Self::resolve_heading_char_widths(cx.text_system(), &editor_font, &typography, line_char_width);
+            let code_char_w = Self::resolve_code_char_width(cx.text_system(), &code_font, &typography, line_char_width);
+            let table_char_w = Self::resolve_table_char_width(cx.text_system(), &table_font, &typography, line_char_width);
             let text_system = window.text_system().clone();
             let hide_current_line_on_selection = self.config.editor.hide_current_line_on_selection;
             let has_selection = selection_range.as_ref().map_or(false, |sel| sel.start < sel.end)
@@ -943,26 +932,31 @@ impl AppView {
                     crate::markdown::InlineReveal::None
                 };
                 let (_, row_char_w, _, _, _) =
-                    Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths));
+                    Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths), Some(code_char_w));
                 let row_layout = if let Some(tbl) = view.grid_table_at(doc, &tables, line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
                     let table_layout = Self::get_or_compute_table_layout(
                         &self.table_layouts,
                         window.text_system(),
                         &|idx| lines_arc.get(idx).map(|s| s.as_str()),
                         tbl,
-                        &editor_font,
+                        &table_font,
                         self.manual_table_col_widths.get(&tbl.first_line).map(|w| w.as_slice()),
-                        line_char_width,
+                        table_char_w,
                         Self::table_room_px(view, line_char_width),
                         &typography,
                     );
                     let cursor_col = if is_act_line && line_idx == cursor_line { Some(active_col_in_row) } else { None };
-                    shape_table_row(window.text_system(), line, tbl, line_idx, cursor_col, &table_layout, &typography.headings, &editor_font, row_char_w)
+                    shape_table_row(window.text_system(), line, tbl, line_idx, cursor_col, &table_layout, &typography.headings, &table_font, table_char_w)
                 } else {
                     let raw_row = tables
                         .at(line_idx)
                         .map_or(false, |t| view.table_raw_now(doc, t, cursor_line, self.ctrl_preview_selection || !self.edit_mode));
-                    shape_row(&text_system, line, &classified, v, is_act_line || raw_row, &reveal, &typography, &editor_font, row_char_w)
+                    let row_font = if matches!(&classified, crate::markdown::LineKind::CodeLine(_)) {
+                        &code_font
+                    } else {
+                        &editor_font
+                    };
+                    shape_row(&text_system, line, &classified, v, is_act_line || raw_row, &reveal, &typography, row_font, row_char_w, pixel_scale)
                 };
 
                 if line.is_empty() {
@@ -1021,9 +1015,9 @@ impl AppView {
                                 window.text_system(),
                                 &|idx| lines_arc.get(idx).map(|s| s.as_str()),
                                 tbl,
-                                &editor_font,
+                                &table_font,
                                 self.manual_table_col_widths.get(&tbl.first_line).map(|w| w.as_slice()),
-                                line_char_width,
+                                table_char_w,
                                 Self::table_room_px(view, line_char_width),
                                 &typography,
                             );
@@ -1099,6 +1093,8 @@ impl AppView {
             let mut find_highlight_budget = 2000usize;
             let mut max_visible_row_w: f32 = 0.0;
             let raw_scroll_x = self.scroll_x_for_leaf(leaf_id);
+            let base_text_start_x = text_start_x + raw_scroll_x;
+            let avail_text_w = self.avail_table_w_for_leaf(leaf_id, window_w, show_scrollbar);
 
             for v_idx in visible_range {
                 let v = &visual_rows_arc[v_idx];
@@ -1200,11 +1196,14 @@ impl AppView {
                 let callout_last = callout.map_or(false, |block| block.last) && v.is_last_sub;
                 let row_len = v.char_end.saturating_sub(v.char_start);
 
-                let (h_metrics_row_h, row_char_w, _row_font_size, _cursor_h, _cursor_top) = if self.source_mode {
-                    (typography.row_height, line_char_width, typography.base_font_size, 18.0, 3.0)
-                } else {
-                    Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths))
-                };
+                let (h_metrics_row_h, row_char_w, row_font_size, _cursor_h, _cursor_top) =
+                    Self::heading_typography_metrics_with_widths(
+                        &effective_classified,
+                        &typography,
+                        line_char_width,
+                        Some(&heading_widths),
+                        Some(code_char_w),
+                    );
                 let grid_tbl = if self.source_mode {
                     None
                 } else {
@@ -1216,13 +1215,44 @@ impl AppView {
                         window.text_system(),
                         &|idx| lines_arc.get(idx).map(|s| s.as_str()),
                         tbl,
-                        &editor_font,
+                        &table_font,
                         self.manual_table_col_widths.get(&tbl.first_line).map(|w| w.as_slice()),
-                        line_char_width,
+                        table_char_w,
                         Self::table_room_px(view, line_char_width),
                         &typography,
                     )
                 });
+                let (tbl_has_h_scroll, tbl_max_scroll_x, tbl_scroll_x) = match (&grid_tbl, &table_layout) {
+                    (Some(tbl), Some(tl)) => {
+                        let max_s = (tl.total_width - avail_text_w).max(0.0);
+                        let has = max_s > 0.5;
+                        let sx = if has {
+                            view.table_scroll_x_for(tbl.first_line).min(max_s)
+                        } else {
+                            0.0
+                        };
+                        (has, max_s, sx)
+                    }
+                    _ => (false, 0.0, 0.0),
+                };
+                let row_scroll_x = if grid_tbl.is_some() { tbl_scroll_x } else { raw_scroll_x };
+                let row_text_start_x = if grid_tbl.is_some() {
+                    base_text_start_x - tbl_scroll_x
+                } else {
+                    text_start_x
+                };
+                let row_hit_min_x = if grid_tbl.is_some() {
+                    base_text_start_x
+                } else {
+                    text_start_x
+                };
+                let row_text_size = if is_code_line {
+                    row_font_size
+                } else if grid_tbl.is_some() {
+                    typography.table_font_size
+                } else {
+                    typography.base_font_size
+                };
                 let is_tbl_sep = grid_tbl.map_or(false, |tbl| v.line_idx == tbl.sep_line());
                 // Table row heights come from the row geometry itself: a row
                 // is as tall as the wrapped lines of its tallest cell, and the
@@ -1278,11 +1308,18 @@ impl AppView {
                 } else {
                     0.0
                 };
+                let row_font = if is_code_line {
+                    &code_font
+                } else if grid_tbl.is_some() {
+                    &table_font
+                } else {
+                    &editor_font
+                };
                 let row_layout: Arc<RowShapedLayout> = if let Some(tbl) = grid_tbl {
                     let cursor_col = if is_active_line && v.line_idx == cursor_line { Some(active_col_in_row) } else { None };
-                    Arc::new(shape_table_row(window.text_system(), line, tbl, v.line_idx, cursor_col, table_layout.as_ref().unwrap(), &typography.headings, &editor_font, row_char_w))
+                    Arc::new(shape_table_row(window.text_system(), line, tbl, v.line_idx, cursor_col, table_layout.as_ref().unwrap(), &typography.headings, &table_font, table_char_w))
                 } else {
-                    Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &effective_classified, v, is_active_line, &reveal, &typography, &editor_font, row_char_w)
+                    Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &effective_classified, v, is_active_line, &reveal, &typography, row_font, row_char_w, pixel_scale)
                 };
                 // Underline the ephemeral dictation draft. The text itself is
                 // already part of this row's shaping (spliced into the window
@@ -1324,6 +1361,7 @@ impl AppView {
                 let reveal_down = reveal.clone();
                 let typography_down = typography.clone();
                 let editor_font_down = editor_font.clone();
+                let code_font_down = code_font.clone();
                 let edit_mode_down = self.edit_mode;
                 let is_active_down = is_active_line;
                 let exact_cursor_down = self.config.editor.exact_reveal_cursor;
@@ -1331,11 +1369,11 @@ impl AppView {
                     row_layout.clone()
                 } else if is_active_line {
                     if let Some(tbl) = grid_tbl {
-                        Arc::new(shape_table_row(window.text_system(), line, tbl, v.line_idx, None, table_layout.as_ref().unwrap(), &typography.headings, &editor_font, row_char_w))
+                        Arc::new(shape_table_row(window.text_system(), line, tbl, v.line_idx, None, table_layout.as_ref().unwrap(), &typography.headings, &table_font, table_char_w))
                     } else {
                         // The preview variant (markers hidden) is hashed as a fully
                         // hidden reveal — a separate cache entry.
-                        Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &classified, v, false, &crate::markdown::InlineReveal::None, &typography, &editor_font, row_char_w)
+                        Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &classified, v, false, &crate::markdown::InlineReveal::None, &typography, row_font, row_char_w, pixel_scale)
                     }
                 } else {
                     row_layout.clone()
@@ -1936,6 +1974,18 @@ impl AppView {
                 // than the window that paints its header.
                 let code_body_lines = copy_payload
                     .map(|(block_id, fence_line)| doc.code_block_body_lines(block_id, fence_line));
+                // The count moved into the fold button at the right end of the
+                // header, so the text is built here and the row paints no count
+                // of its own (previews without a fold button keep the old one).
+                let code_lines_label = code_body_lines.map(|lines| {
+                    let lang = self.config.ui.language.as_str();
+                    let key = match crate::i18n::plural_form(lang, lines as u64) {
+                        0 => "editor.code_lines_one",
+                        1 => "editor.code_lines_few",
+                        _ => "editor.code_lines_many",
+                    };
+                    crate::i18n::t_fmt(key, lang, &[&lines.to_string()])
+                });
                 let block_collapsed = copy_payload
                     .is_some_and(|(block_id, _)| view.is_code_block_collapsed(block_id));
                 // Folding a block whose body holds the caret would leave the
@@ -2028,7 +2078,7 @@ impl AppView {
                         0.0
                     };
                     let hl_h = if is_sep {
-                        1.0
+                        0.0
                     } else if image_text_band {
                         h_metrics_row_h
                     } else if grid_tbl.is_some() {
@@ -2140,9 +2190,9 @@ impl AppView {
                                 + this.current_scroll_top_f64()
                                 - row_doc_top) as f32
                                 - row_edge_top;
-                            let col_in_row = if click_x > text_start_x {
+                            let col_in_row = if click_x > row_hit_min_x {
                                 let layout = if ctrl_held { &row_layout_preview_down } else { &row_layout_down };
-                                let column = layout.column_for_xy(click_x - text_start_x, row_local_y);
+                                let column = layout.column_for_xy(click_x - row_text_start_x, row_local_y);
                                 if (ctrl_held || !this.edit_mode) && event.click_count == 1 {
                                     if let Some((_, _, tag_name)) = layout.tag_ranges().iter().find(|(s, e, _)| column >= *s && column < *e) {
                                         this.open_tag_search(tag_name, window, cx);
@@ -2196,6 +2246,11 @@ impl AppView {
                                         let (cursor_line, _) = view.line_col(doc);
                                         let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
                                         if view.grid_table_at(doc, &tables, v_line_idx, cursor_line, false).is_none() {
+                                            let row_font_down = if matches!(&classified, crate::markdown::LineKind::CodeLine(_)) {
+                                                &code_font_down
+                                            } else {
+                                                &editor_font_down
+                                            };
                                             let rev_layout = shape_row(
                                                 window.text_system(),
                                                 line,
@@ -2204,8 +2259,9 @@ impl AppView {
                                                 true,
                                                 &new_reveal,
                                                 &typography_down,
-                                                &editor_font_down,
+                                                row_font_down,
                                                 row_char_w,
+                                                window.scale_factor(),
                                             );
                                             if click_x > text_start_x {
                                                 let rev_col = rev_layout.column_for_x(click_x - text_start_x);
@@ -2285,9 +2341,9 @@ impl AppView {
                                     + this.current_scroll_top_f64()
                                     - row_doc_top) as f32
                                     - row_edge_top;
-                                let (col_in_row, block_col) = if click_x > text_start_x {
+                                let (col_in_row, block_col) = if click_x > row_hit_min_x {
                                     let layout = if this.ctrl_preview_selection { &row_layout_preview_move } else { &row_layout_move };
-                                    let x_in_row = click_x - text_start_x;
+                                    let x_in_row = click_x - row_text_start_x;
                                     let column = layout.column_for_xy(x_in_row, row_local_y);
                                     (
                                         layout.line_char_for_column(column).saturating_sub(v_char_start).min(row_len),
@@ -2414,9 +2470,14 @@ impl AppView {
                                 as f32;
                             let col_btn_top =
                                 row_y_in_slice + crate::markdown::TABLE_EDGE_MARGIN - above;
-                            let col_btn_h = (table_h - 2.0 * crate::markdown::TABLE_EDGE_MARGIN)
+                            let h_scroll_margin = if tbl_has_h_scroll {
+                                crate::markdown::TABLE_H_SCROLL_MARGIN
+                            } else {
+                                0.0
+                            };
+                            let col_btn_h = (table_h - 2.0 * crate::markdown::TABLE_EDGE_MARGIN - h_scroll_margin)
                                 .max(typography.table_line_height);
-                            let scroll_x = if raw_scroll_x > 0.0 { raw_scroll_x } else { 0.0 };
+                            let scroll_x = tbl_scroll_x;
                             table_add_col_overlays.push(
                                 div()
                                     .id(gpui::ElementId::Name(format!("table-add-col-{}", v_idx).into()))
@@ -2482,6 +2543,13 @@ impl AppView {
                 // line upwards the pointer sweeps this zone on the way into the
                 // table, so the strip would pop up under the selection: it stays
                 // out of the way until the drag ends.
+                let tbl_h_scroll_margin = if tbl_has_h_scroll {
+                    crate::markdown::TABLE_H_SCROLL_MARGIN
+                } else {
+                    0.0
+                };
+                let tbl_last_content_h = (row_h - crate::markdown::TABLE_EDGE_MARGIN - tbl_h_scroll_margin)
+                    .max(typography.table_line_height);
                 let add_row_btn = if is_editing && !self.is_mouse_selecting {
                     if let Some(tbl) = grid_tbl {
                         if v_line_idx == tbl.last_line {
@@ -2494,8 +2562,8 @@ impl AppView {
                                     .group(group_name.clone())
                                     .absolute()
                                     .left_0()
-                                    .top(px((row_h - crate::markdown::TABLE_EDGE_MARGIN).max(typography.table_line_height) - 1.0))
-                                    .w(px(total_w))
+                                    .top(px(tbl_last_content_h - 1.0))
+                                    .w(px(total_w.min(avail_text_w)))
                                     .h(px(13.0))
                                     .cursor_pointer()
                                     .child(
@@ -2555,7 +2623,30 @@ impl AppView {
                     .map(|columns| columns.as_slice())
                     .unwrap_or(&[]);
 
-                let table_render_arg = grid_tbl.map(|tbl| (tbl, table_layout.as_ref().unwrap().as_ref(), if is_active_line && v_line_idx == cursor_line { Some(active_col_in_row) } else { None }, v_line_idx, row_h));
+                let table_h_scrollbar = if let Some(tbl) = grid_tbl {
+                    if v_line_idx == tbl.last_line && tbl_has_h_scroll {
+                        let track_top = tbl_last_content_h + if wide_scrollbar { 13.0 } else { 14.0 };
+                        Some(self.render_table_h_scrollbar(
+                            lid_tag,
+                            tbl.first_line,
+                            track_top,
+                            base_text_start_x,
+                            avail_text_w,
+                            tbl_scroll_x,
+                            tbl_max_scroll_x,
+                            wide_scrollbar,
+                            is_leaf_active,
+                            theme,
+                            cx,
+                        ))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                let table_render_arg = grid_tbl.map(|tbl| (tbl, table_layout.as_ref().unwrap().as_ref(), if is_active_line && v_line_idx == cursor_line { Some(active_col_in_row) } else { None }, v_line_idx, row_h, tbl_has_h_scroll));
 
                 let is_tbl_sep = grid_tbl.map_or(false, |tbl| v_line_idx == tbl.sep_line());
                 let line_num_top = if image_text_band {
@@ -2659,8 +2750,14 @@ impl AppView {
                                 d.h(px(row_h)).line_height(px(row_h))
                             })
                             .py_0()
-                            .font_family(editor_font.clone())
-                            .text_size(px(typography.base_font_size))
+                            .font_family(if is_code_line {
+                                code_font.clone()
+                            } else if grid_tbl.is_some() {
+                                table_font.clone()
+                            } else {
+                                editor_font.clone()
+                            })
+                            .text_size(px(row_text_size))
                             .cursor(gpui::CursorStyle::IBeam)
                             // The current-line highlight is a child of the row, so a
                             // block wash over the content box would paint on top of
@@ -2701,7 +2798,7 @@ impl AppView {
                                     .flex_row()
                                     .when(grid_tbl.is_none(), |d| d.items_center())
                                     .when(grid_tbl.is_some(), |d| d.items_start())
-                                    .when(raw_scroll_x > 0.0, |d| d.left(px(-raw_scroll_x)))
+                                    .when(row_scroll_x > 0.0, |d| d.left(px(-row_scroll_x)))
                                     .children(backdrop_rects)
                                     .children(grammar_layer)
                                     .children(whitespace_layer)
@@ -2836,7 +2933,7 @@ impl AppView {
                                         self.source_mode || is_in_active_block,
                                         &typography.headings,
                                         theme,
-                                        &editor_font,
+                                        row_font,
                                         custom_ui_node,
                                         custom_plugin_id,
                                         is_first_code_line,
@@ -2859,7 +2956,8 @@ impl AppView {
                                         self.config.ui.language.as_str(),
                                         true,
                                         "row",
-                                        code_body_lines,
+                                        None,
+                                        typography.base_font_size,
                                     )
                                     .into_any_element(),
                                     }),
@@ -2870,7 +2968,6 @@ impl AppView {
                             // with the painted text rather than the row box.
                             .children(preview_underlines)
                             .when(raw_btn.is_some(), |s| s.child(raw_btn.unwrap()))
-                            .when(add_row_btn.is_some(), |s| s.child(add_row_btn.unwrap()))
                             .when(is_caret_row && ((!caret_is_inactive && is_editor_focused && self.editor_blink.visible()) || caret_is_inactive), |s| {
                                 let cursor_col = row_layout.column_for_line_char(v_char_start + caret_col_in_row);
                                 let cursor_x = crate::snap::snap_x(
@@ -2914,6 +3011,8 @@ impl AppView {
                                 )
                             }),
                             )
+                            .when(add_row_btn.is_some(), |s| s.child(add_row_btn.unwrap()))
+                            .when(table_h_scrollbar.is_some(), |s| s.child(table_h_scrollbar.unwrap()))
                             .when(show_fold, |s| {
                                 let (block_id, _) = copy_payload.unwrap();
                                 let fence_line = v.line_idx;
@@ -2926,6 +3025,7 @@ impl AppView {
                                         .h(px(row_h))
                                         .flex()
                                         .items_center()
+                                        .gap_1()
                                         .px(px(3.0))
                                         .rounded_sm()
                                         .cursor(gpui::CursorStyle::PointingHand)
@@ -2970,7 +3070,15 @@ impl AppView {
                                             },
                                             12.0,
                                             theme.text_muted,
-                                        )),
+                                        ))
+                                        .when(code_lines_label.is_some(), |s| {
+                                            s.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(theme.text_muted)
+                                                    .child(code_lines_label.clone().unwrap_or_default()),
+                                            )
+                                        }),
                                 )
                             })
                             .when(copy_payload.is_some(), |s| {
@@ -3300,13 +3408,7 @@ impl AppView {
                 editor_container = editor_container.child(scrollbar_track);
             }
 
-            let pane_w = self.pane_width_for_leaf(leaf_id, window_w);
-            let width_ratio = leaf_id
-                .map(|lid| self.state.workspace.horizontal_width_ratio_of_leaf(lid))
-                .unwrap_or(1.0);
-            let divider_w = if width_ratio < 0.999 { 4.0 } else { 0.0 };
             let row_pad_r = if self.word_wrap { 8.0 } else { 0.0 };
-            let avail_text_w = (pane_w - divider_w - pad_left - pad_right - 8.0 - row_pad_r - line_number_width).max(40.0);
             let max_scroll_x = if !self.word_wrap {
                 (max_visible_row_w - avail_text_w).max(0.0).max(raw_scroll_x)
             } else {

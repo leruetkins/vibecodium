@@ -245,3 +245,132 @@
             other => panic!("ожидался styled-узел, получено {:?}", other),
         }
     }
+
+    #[test]
+    fn test_split_preview_css_produces_row_and_resolves_vars() {
+        let temp = TempDir::new("css_split_e2e");
+        let plugin_dir = temp.path.join("split-plugin");
+        fs::create_dir_all(&plugin_dir).unwrap();
+
+        fs::write(
+            plugin_dir.join("manifest.json"),
+            r#"{"id":"split-plugin","name":"Split","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            plugin_dir.join("styles.css"),
+            r#"
+                .ef-body { display: flex; height: 420px; }
+                .ef-list-pane { width: 44%; border-right: 1px solid var(--background-modifier-border); }
+                .ef-preview-pane {
+                    flex: 1;
+                    display: flex;
+                    flex-direction: column;
+                    background: var(--background-secondary-alt, var(--background-secondary));
+                }
+                .ef-body--no-preview .ef-preview-pane { display: none; }
+            "#,
+        )
+        .unwrap();
+        fs::write(
+            plugin_dir.join("main.js"),
+            r#"
+                const plugin = new Plugin(app, { id: "split-plugin" });
+                plugin.registerMarkdownCodeBlockProcessor("split", (source) => {
+                    const bytes = new TextEncoder().encode("тест").length;
+                    const body = createDiv({ cls: "ef-body" });
+                    if (source.trim() === "hide") body.addClass("ef-body--no-preview");
+                    const left = body.createDiv({ cls: "ef-list-pane" });
+                    left.setText("L:" + bytes);
+                    const right = body.createDiv({ cls: "ef-preview-pane" });
+                    right.createDiv({ cls: "ef-preview-header" }).setText("R");
+                    return __velement_to_uinode(body);
+                });
+            "#,
+        )
+        .unwrap();
+
+        let host_state = Arc::new(PluginHostState::new());
+        let (api_tx, mut api_rx) = futures::channel::mpsc::unbounded();
+        let snapshot = Arc::new(arc_swap::ArcSwap::from_pointee(crate::state::Snapshot::default()));
+        let handles = load_installed_plugins(&temp.path, None, api_tx, snapshot, &host_state);
+        assert_eq!(handles.len(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        let _ = handles[0]
+            .host_events_tx
+            .unbounded_send(crate::plugins::api::HostEvent::ProcessCodeBlock {
+                language: "split".to_string(),
+                source: "show".to_string(),
+                block_id: 11,
+            });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        let mut tree = None;
+        while let Ok(req) = api_rx.try_recv() {
+            if let crate::plugins::api::ApiRequest::SetCodeBlockView { block_id: 11, tree: t } = req.request {
+                tree = Some(t);
+                break;
+            }
+        }
+        let tree = tree.expect("split block tree missing");
+        match tree {
+            crate::plugins::ui::UiNode::Styled { style, child } => {
+                assert_eq!(style.flex_direction, Some(crate::plugins::ui::StyleFlexDirection::Row));
+                assert_eq!(style.height, Some(crate::plugins::ui::Len::Px(420.0)));
+                match *child {
+                    crate::plugins::ui::UiNode::Row { children, .. } => {
+                        assert_eq!(children.len(), 2);
+                        match &children[0] {
+                            crate::plugins::ui::UiNode::Styled { style, .. } => {
+                                assert_eq!(style.width, Some(crate::plugins::ui::Len::Pct(44.0)));
+                                assert_eq!(style.border_widths.map(|b| b.right), Some(1.0));
+                                assert!(style.border_color.is_some());
+                            }
+                            other => panic!("expected left styled, got {other:?}"),
+                        }
+                        match &children[1] {
+                            crate::plugins::ui::UiNode::Styled { style, child } => {
+                                assert_eq!(style.flex_grow, Some(1.0));
+                                assert_eq!(style.flex_direction, Some(crate::plugins::ui::StyleFlexDirection::Column));
+                                assert!(style.background.is_some(), "nested var() background must resolve");
+                                assert!(!style.hidden);
+                                assert!(matches!(**child, crate::plugins::ui::UiNode::Column { .. }));
+                            }
+                            other => panic!("expected right styled, got {other:?}"),
+                        }
+                    }
+                    other => panic!("expected Row for .ef-body, got {other:?}"),
+                }
+            }
+            other => panic!("expected Styled root, got {other:?}"),
+        }
+
+        let _ = handles[0]
+            .host_events_tx
+            .unbounded_send(crate::plugins::api::HostEvent::ProcessCodeBlock {
+                language: "split".to_string(),
+                source: "hide".to_string(),
+                block_id: 12,
+            });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let mut hidden_tree = None;
+        while let Ok(req) = api_rx.try_recv() {
+            if let crate::plugins::api::ApiRequest::SetCodeBlockView { block_id: 12, tree: t } = req.request {
+                hidden_tree = Some(t);
+                break;
+            }
+        }
+        let hidden_tree = hidden_tree.expect("hidden split block tree missing");
+        let preview_hidden = match hidden_tree {
+            crate::plugins::ui::UiNode::Styled { child, .. } => match *child {
+                crate::plugins::ui::UiNode::Row { children, .. } => match &children[1] {
+                    crate::plugins::ui::UiNode::Styled { style, .. } => style.hidden,
+                    _ => false,
+                },
+                _ => false,
+            },
+            _ => false,
+        };
+        assert!(preview_hidden, ".ef-body--no-preview .ef-preview-pane must resolve to display: none");
+    }

@@ -1031,6 +1031,200 @@ impl SettingsView {
                 ),
                 cx,
             ),
+            {
+                let current_code_font = config
+                    .editor
+                    .code_font_family
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| self.t("settings.editor.code_font_follow"));
+                self.render_setting_row_with_id(
+                    Some("editor.codeFontFamily"),
+                    &self.t("settings.editor.code_font_family"),
+                    Some(&self.t("settings.editor.code_font_family_desc")),
+                    div()
+                        .relative()
+                        .child(
+                            div()
+                                .id("select-editor-code-font-btn")
+                                .cursor_pointer()
+                                .child(self.render_select_pill(&current_code_font))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.code_font_popup_is_open() {
+                                        this.close_code_font_popup(cx);
+                                    } else {
+                                        this.open_code_font_popup(window, cx);
+                                    }
+                                })),
+                        )
+                        .when_some(self.code_font_popup.clone(), |parent, popup| {
+                            parent.child(
+                                gpui::deferred(
+                                    div()
+                                        .id("editor-code-font-dropdown-menu")
+                                        .absolute()
+                                        .top_full()
+                                        .right_0()
+                                        .mt_1()
+                                        .child(popup),
+                                )
+                                .with_priority(999),
+                            )
+                        }),
+                    cx,
+                )
+            },
+            self.render_setting_row_with_id(
+                Some("editor.codeFontSize"),
+                &self.t("settings.editor.code_font_size"),
+                Some(&self.t("settings.editor.code_font_size_desc")),
+                self.render_stepper(
+                    "editor-code-font-size",
+                    &self.t_fmt(
+                        "settings.units.px",
+                        &[&config
+                            .editor
+                            .code_font_size
+                            .unwrap_or(config.editor.font.font_size_base)
+                            .clamp(
+                                crate::settings::CODE_FONT_SIZE_MIN,
+                                crate::settings::CODE_FONT_SIZE_MAX,
+                            )
+                            .to_string()],
+                    ),
+                    |this: &mut SettingsView, cx| {
+                        let current = this
+                            .config
+                            .editor
+                            .code_font_size
+                            .unwrap_or(this.config.editor.font.font_size_base)
+                            .clamp(
+                                crate::settings::CODE_FONT_SIZE_MIN,
+                                crate::settings::CODE_FONT_SIZE_MAX,
+                            );
+                        if current > crate::settings::CODE_FONT_SIZE_MIN {
+                            this.config.editor.code_font_size = Some(current - 1);
+                            this.save_settings(cx);
+                        }
+                    },
+                    |this: &mut SettingsView, cx| {
+                        let current = this
+                            .config
+                            .editor
+                            .code_font_size
+                            .unwrap_or(this.config.editor.font.font_size_base)
+                            .clamp(
+                                crate::settings::CODE_FONT_SIZE_MIN,
+                                crate::settings::CODE_FONT_SIZE_MAX,
+                            );
+                        if current < crate::settings::CODE_FONT_SIZE_MAX {
+                            this.config.editor.code_font_size = Some(current + 1);
+                            this.save_settings(cx);
+                        }
+                    },
+                    cx,
+                ),
+                cx,
+            ),
+            {
+                let current_table_font = config
+                    .editor
+                    .table_font_family
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| self.t("settings.editor.table_font_follow"));
+                self.render_setting_row_with_id(
+                    Some("editor.tableFontFamily"),
+                    &self.t("settings.editor.table_font_family"),
+                    Some(&self.t("settings.editor.table_font_family_desc")),
+                    div()
+                        .relative()
+                        .child(
+                            div()
+                                .id("select-editor-table-font-btn")
+                                .cursor_pointer()
+                                .child(self.render_select_pill(&current_table_font))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.table_font_popup_is_open() {
+                                        this.close_table_font_popup(cx);
+                                    } else {
+                                        this.open_table_font_popup(window, cx);
+                                    }
+                                })),
+                        )
+                        .when_some(self.table_font_popup.clone(), |parent, popup| {
+                            parent.child(
+                                gpui::deferred(
+                                    div()
+                                        .id("editor-table-font-dropdown-menu")
+                                        .absolute()
+                                        .top_full()
+                                        .right_0()
+                                        .mt_1()
+                                        .child(popup),
+                                )
+                                .with_priority(999),
+                            )
+                        }),
+                    cx,
+                )
+            },
+            self.render_setting_row_with_id(
+                Some("editor.tableFontSize"),
+                &self.t("settings.editor.table_font_size"),
+                Some(&self.t("settings.editor.table_font_size_desc")),
+                self.render_stepper(
+                    "editor-table-font-size",
+                    &self.t_fmt(
+                        "settings.units.px",
+                        &[&config
+                            .editor
+                            .table_font_size
+                            .unwrap_or(config.editor.font.font_size_base)
+                            .clamp(
+                                crate::settings::TABLE_FONT_SIZE_MIN,
+                                crate::settings::TABLE_FONT_SIZE_MAX,
+                            )
+                            .to_string()],
+                    ),
+                    |this: &mut SettingsView, cx| {
+                        let current = this
+                            .config
+                            .editor
+                            .table_font_size
+                            .unwrap_or(this.config.editor.font.font_size_base)
+                            .clamp(
+                                crate::settings::TABLE_FONT_SIZE_MIN,
+                                crate::settings::TABLE_FONT_SIZE_MAX,
+                            );
+                        if current > crate::settings::TABLE_FONT_SIZE_MIN {
+                            this.config.editor.table_font_size = Some(current - 1);
+                            this.save_settings(cx);
+                        }
+                    },
+                    |this: &mut SettingsView, cx| {
+                        let current = this
+                            .config
+                            .editor
+                            .table_font_size
+                            .unwrap_or(this.config.editor.font.font_size_base)
+                            .clamp(
+                                crate::settings::TABLE_FONT_SIZE_MIN,
+                                crate::settings::TABLE_FONT_SIZE_MAX,
+                            );
+                        if current < crate::settings::TABLE_FONT_SIZE_MAX {
+                            this.config.editor.table_font_size = Some(current + 1);
+                            this.save_settings(cx);
+                        }
+                    },
+                    cx,
+                ),
+                cx,
+            ),
             self.render_setting_row_with_id(
                 Some("editor.lineHeight"),
                 &self.t("settings.editor.line_height"),
@@ -2342,6 +2536,12 @@ impl SettingsView {
                 self.t("settings.plugins.core.folder_hierarchy.desc"),
                 true,
             ),
+            (
+                "calendar",
+                self.t("settings.plugins.core.calendar.name"),
+                self.t("settings.plugins.core.calendar.desc"),
+                true,
+            ),
         ];
 
         let rows: Vec<gpui::Div> = plugins
@@ -2378,6 +2578,8 @@ impl SettingsView {
                                     }
                                     if tid == "editor-toolbar" {
                                         crate::plugins::editor_toolbar::sync_editor_toolbar_with_vault(&app.state, Some(vault));
+                                    } else if tid == "calendar" {
+                                        app.refresh_calendar_plugin_settings();
                                     }
                                     app.state.status_text = crate::i18n::t_args(
                                         "settings.plugins.core.status_updated",
@@ -2391,7 +2593,7 @@ impl SettingsView {
                         }
                     }));
 
-                let action_container = if id == "editor-toolbar" || id == "folder-hierarchy" {
+                let action_container = if id == "editor-toolbar" || id == "folder-hierarchy" || id == "calendar" {
                     let target_tab = id.to_string();
                     let btn_id: gpui::SharedString = format!("core-settings-{}", id).into();
                     let gear_btn = div()
@@ -2416,6 +2618,7 @@ impl SettingsView {
                     "editor-toolbar" => Some("corePlugins.editorToolbar"),
                     "file-recovery" => Some("corePlugins.fileRecovery"),
                     "folder-hierarchy" => Some("corePlugins.folderHierarchy"),
+                    "calendar" => Some("corePlugins.calendar"),
                     _ => None,
                 };
                 self.render_setting_row_with_id(setting_id, &name, Some(&desc), action_container, cx)
@@ -3136,6 +3339,9 @@ impl SettingsView {
         }
         if plugin_id == "folder-hierarchy" {
             return self.render_folder_hierarchy_settings(window, cx);
+        }
+        if plugin_id == "calendar" {
+            return self.render_calendar_settings(window, cx);
         }
 
         let theme = &self.theme;

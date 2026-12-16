@@ -46,13 +46,13 @@
         );
         assert_eq!(
             TableRowVisualKind::Header { lines: 2 }.height(20.0),
-            62.0
+            60.0
         );
         assert_eq!(
             TableRowVisualKind::LastRow { lines: 4 }.height(20.0),
-            102.0
+            100.0
         );
-        assert_eq!(TableRowVisualKind::Delimiter.height(20.0), 1.0);
+        assert_eq!(TableRowVisualKind::Delimiter.height(20.0), 0.0);
     }
 
     #[test]
@@ -68,25 +68,104 @@
         let typography = crate::settings::EditorTypography::from_editor(&editor);
 
         assert_eq!(
-            visual_row_height("plain line", Some(&typography), false, None),
+            visual_row_height("plain line", Some(&typography), false, None, None),
             32.0,
             "a body row must use the configured row height"
         );
         assert_eq!(
-            visual_row_height("plain line", Some(&typography), true, None),
+            visual_row_height("plain line", Some(&typography), true, None, None),
             32.0,
             "source mode uses the same row height"
         );
         let h1_size = typography.headings.h1.font_size as f32;
         assert_eq!(
-            visual_row_height("# heading", Some(&typography), false, None),
+            visual_row_height("# heading", Some(&typography), false, None, None),
             heading_row_height(h1_size, typography.row_height)
         );
         assert_eq!(
-            visual_row_height("plain line", None, false, None),
+            visual_row_height("plain line", None, false, None, None),
             24.0,
             "without typography the reference geometry stays in force"
         );
+    }
+
+    /// A code block body line is as tall as its own font size implies, both
+    /// when the window is built and when a line is updated in place; the fence
+    /// header and prose keep the editor row height.
+    #[test]
+    fn code_line_height_follows_the_code_font_size() {
+        let editor = crate::settings::EditorSettings {
+            line_height: 1.8,
+            code_font_size: Some(12),
+            font: crate::settings::FontSettings {
+                font_size_base: 18,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let typography = crate::settings::EditorTypography::from_editor(&editor);
+        assert_eq!(typography.row_height, 32.0);
+        assert_eq!(typography.code_row_height, 20.0);
+
+        let code = Some((crate::markdown::CodeBlockKind::InsideCode, Some("rust")));
+        assert_eq!(
+            visual_row_height("let x = 1;", Some(&typography), false, None, code),
+            20.0,
+            "code body rows use the code row height"
+        );
+        assert_eq!(
+            visual_row_height("let x = 1;", Some(&typography), true, None, code),
+            20.0,
+            "source mode keeps the same code row height"
+        );
+        assert_eq!(
+            visual_row_height("```rust", Some(&typography), false, None, None),
+            32.0,
+            "a fence header is chrome and keeps the editor row height"
+        );
+
+        let lines = vec!["```rust", "let x = 1;", "```"];
+        let mut scanner = CodeScanner::new();
+        let code_states: Vec<Option<CodeBlockState>> =
+            lines.iter().map(|line| scanner.step(line)).collect();
+        let rows = build_visual_rows(&lines, false, 0);
+        let index = VisualRowHeightIndex::from_rows_with_tables_and_hidden(
+            &lines,
+            &rows,
+            Some(&typography),
+            false,
+            &code_states,
+            |_| false,
+            |_, _| None,
+            |_, _| None,
+        );
+        assert_eq!(index.height_of(0), 32.0, "opening fence keeps the editor row height");
+        assert_eq!(index.height_of(1), 20.0, "code body row uses the code font height");
+        assert_eq!(index.height_of(2), 32.0, "closing fence keeps the editor row height");
+    }
+
+    /// A code line paints every cell at the code font size, so its wrap budget
+    /// shrinks or grows in proportion to the base size.
+    #[test]
+    fn code_line_wrap_budget_follows_the_code_font_size() {
+        let editor = crate::settings::EditorSettings {
+            line_height: 1.8,
+            code_font_size: Some(12),
+            font: crate::settings::FontSettings {
+                font_size_base: 16,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let typography = crate::settings::EditorTypography::from_editor(&editor);
+        let code = LineKind::CodeLine("let x = 1;");
+        assert_eq!(
+            wrap_cols_for_line(&code, &typography, 80),
+            106,
+            "smaller code text fits more cells into the same note width"
+        );
+        let plain = LineKind::Paragraph("plain");
+        assert_eq!(wrap_cols_for_line(&plain, &typography, 80), 80);
     }
 
     #[test]
@@ -1266,6 +1345,46 @@
     }
 
     #[test]
+    fn callout_icon_follows_the_type_like_the_original_app() {
+        // The original Aquilum app draws one glyph per callout type, and aliases
+        // share the glyph of the type they stand for.
+        let cases = [
+            ("note", CalloutIcon::Pencil),
+            ("abstract", CalloutIcon::ClipboardList),
+            ("summary", CalloutIcon::ClipboardList),
+            ("tldr", CalloutIcon::ClipboardList),
+            ("info", CalloutIcon::Info),
+            ("todo", CalloutIcon::CircleCheck),
+            ("tip", CalloutIcon::Flame),
+            ("hint", CalloutIcon::Flame),
+            ("important", CalloutIcon::Flame),
+            ("success", CalloutIcon::Check),
+            ("check", CalloutIcon::Check),
+            ("done", CalloutIcon::Check),
+            ("question", CalloutIcon::CircleHelp),
+            ("help", CalloutIcon::CircleHelp),
+            ("faq", CalloutIcon::CircleHelp),
+            ("warning", CalloutIcon::TriangleAlert),
+            ("caution", CalloutIcon::TriangleAlert),
+            ("attention", CalloutIcon::TriangleAlert),
+            ("failure", CalloutIcon::X),
+            ("fail", CalloutIcon::X),
+            ("missing", CalloutIcon::X),
+            ("danger", CalloutIcon::Zap),
+            ("error", CalloutIcon::Zap),
+            ("bug", CalloutIcon::Bug),
+            ("example", CalloutIcon::List),
+            ("quote", CalloutIcon::Quote),
+            ("cite", CalloutIcon::Quote),
+        ];
+        for (name, icon) in cases {
+            let line = format!("> [!{name}]");
+            let callout = callout_prefix(&line).unwrap_or_else(|| panic!("{name} is a callout"));
+            assert_eq!(callout_icon(&callout), icon, "{name}");
+        }
+    }
+
+    #[test]
     fn painted_callout_header_shows_its_type_where_the_marker_was() {
         // An untitled callout takes its label as its title: the marker cells become
         // the type's icon, `Note` and padding, exactly as wide as the source marker.
@@ -2440,6 +2559,7 @@
             &rows,
             None,
             false,
+            &[],
             |line| line == 1,
             |_, _| None,
             |_, _| None,

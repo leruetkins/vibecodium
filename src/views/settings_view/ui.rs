@@ -202,6 +202,10 @@ impl SettingsView {
             show_ignored: false,
             font_popup: None,
             font_popup_subscription: None,
+            code_font_popup: None,
+            code_font_popup_subscription: None,
+            table_font_popup: None,
+            table_font_popup_subscription: None,
             ui_font_popup: None,
             ui_font_popup_subscription: None,
             theme_popup: None,
@@ -471,6 +475,14 @@ impl SettingsView {
         }
         if self.font_popup.is_some() {
             self.close_font_popup(cx);
+            return true;
+        }
+        if self.code_font_popup.is_some() {
+            self.close_code_font_popup(cx);
+            return true;
+        }
+        if self.table_font_popup.is_some() {
+            self.close_table_font_popup(cx);
             return true;
         }
         if self.theme_popup.is_some() {
@@ -1109,6 +1121,164 @@ impl SettingsView {
 
     pub fn font_popup_is_open(&self) -> bool {
         self.font_popup.is_some()
+    }
+
+    pub fn open_code_font_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let follow_label = self.t("settings.editor.code_font_follow");
+        let mut tabs: Vec<TabEntry> = vec![TabEntry {
+            id: 0,
+            title: SharedString::from(follow_label),
+            subtitle: None,
+            icon: icons::ICON_TYPE,
+            font_family: None,
+            dot_color: None,
+            trailing_icon: None,
+        }];
+        tabs.extend(crate::fonts::EDITOR_FONT_CHOICES.iter().enumerate().map(|(id, name)| TabEntry {
+            id: id + 1,
+            title: SharedString::from(*name),
+            subtitle: None,
+            icon: icons::ICON_TYPE,
+            font_family: Some(SharedString::from(*name)),
+            dot_color: None,
+            trailing_icon: None,
+        }));
+        let current = self
+            .config
+            .editor
+            .code_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let active_ix = current
+            .and_then(|name| {
+                crate::fonts::EDITOR_FONT_CHOICES
+                    .iter()
+                    .position(|choice| *choice == name)
+                    .map(|ix| ix + 1)
+            })
+            .unwrap_or(0);
+        let theme = self.theme.clone();
+
+        let popup = cx.new(|cx| TabListPopup::new(tabs, Some(active_ix), theme, None, None, None, cx));
+        let subscription = cx.subscribe_in(
+            &popup,
+            window,
+            |this, _popup, event: &TabListEvent, _window, cx| {
+                match event {
+                    TabListEvent::Activate(id) => {
+                        if *id == 0 {
+                            this.config.editor.code_font_family = None;
+                            this.save_settings(cx);
+                        } else if let Some(name) = crate::fonts::EDITOR_FONT_CHOICES.get(*id - 1) {
+                            this.config.editor.code_font_family = Some(name.to_string());
+                            this.save_settings(cx);
+                        }
+                        this.close_code_font_popup(cx);
+                    }
+                    TabListEvent::FoldTabs
+                    | TabListEvent::BookmarkTabs
+                    | TabListEvent::CloseAllTabs => {}
+                    TabListEvent::Dismiss => this.close_code_font_popup(cx),
+                }
+            },
+        );
+
+        window.focus(&popup.read(cx).focus_handle());
+        self.code_font_popup = Some(popup);
+        self.code_font_popup_subscription = Some(subscription);
+        cx.notify();
+    }
+
+    pub fn close_code_font_popup(&mut self, cx: &mut Context<Self>) {
+        if self.code_font_popup.take().is_none() {
+            return;
+        }
+        self.code_font_popup_subscription = None;
+        cx.notify();
+    }
+
+    pub fn code_font_popup_is_open(&self) -> bool {
+        self.code_font_popup.is_some()
+    }
+
+    pub fn open_table_font_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let follow_label = self.t("settings.editor.table_font_follow");
+        let mut tabs: Vec<TabEntry> = vec![TabEntry {
+            id: 0,
+            title: SharedString::from(follow_label),
+            subtitle: None,
+            icon: icons::ICON_TYPE,
+            font_family: None,
+            dot_color: None,
+            trailing_icon: None,
+        }];
+        tabs.extend(crate::fonts::EDITOR_FONT_CHOICES.iter().enumerate().map(|(id, name)| TabEntry {
+            id: id + 1,
+            title: SharedString::from(*name),
+            subtitle: None,
+            icon: icons::ICON_TYPE,
+            font_family: Some(SharedString::from(*name)),
+            dot_color: None,
+            trailing_icon: None,
+        }));
+        let current = self
+            .config
+            .editor
+            .table_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let active_ix = current
+            .and_then(|name| {
+                crate::fonts::EDITOR_FONT_CHOICES
+                    .iter()
+                    .position(|choice| *choice == name)
+                    .map(|ix| ix + 1)
+            })
+            .unwrap_or(0);
+        let theme = self.theme.clone();
+
+        let popup = cx.new(|cx| TabListPopup::new(tabs, Some(active_ix), theme, None, None, None, cx));
+        let subscription = cx.subscribe_in(
+            &popup,
+            window,
+            |this, _popup, event: &TabListEvent, _window, cx| {
+                match event {
+                    TabListEvent::Activate(id) => {
+                        if *id == 0 {
+                            this.config.editor.table_font_family = None;
+                            this.save_settings(cx);
+                        } else if let Some(name) = crate::fonts::EDITOR_FONT_CHOICES.get(*id - 1) {
+                            this.config.editor.table_font_family = Some(name.to_string());
+                            this.save_settings(cx);
+                        }
+                        this.close_table_font_popup(cx);
+                    }
+                    TabListEvent::FoldTabs
+                    | TabListEvent::BookmarkTabs
+                    | TabListEvent::CloseAllTabs => {}
+                    TabListEvent::Dismiss => this.close_table_font_popup(cx),
+                }
+            },
+        );
+
+        window.focus(&popup.read(cx).focus_handle());
+        self.table_font_popup = Some(popup);
+        self.table_font_popup_subscription = Some(subscription);
+        cx.notify();
+    }
+
+    pub fn close_table_font_popup(&mut self, cx: &mut Context<Self>) {
+        if self.table_font_popup.take().is_none() {
+            return;
+        }
+        self.table_font_popup_subscription = None;
+        cx.notify();
+    }
+
+    pub fn table_font_popup_is_open(&self) -> bool {
+        self.table_font_popup.is_some()
     }
 
     pub fn open_ui_font_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {

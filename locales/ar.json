@@ -40,7 +40,8 @@
       "plugin_settings": "إعدادات البرنامج المساعد",
       "editor_toolbar": "شريط أدوات المحرر",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "إعدادات الواجهة",
@@ -111,6 +112,16 @@
       "font_family_desc": "Monospace أو الخط النسبي",
       "font_size": "حجم خط المحرر",
       "font_size_desc": "حجم الخط للقراءة والتحرير",
+      "code_font_family": "خط كتلة الكود",
+      "code_font_family_desc": "عائلة خط الكود داخل كتل الكود، مستقلة عن خط المحرر",
+      "code_font_follow": "مثل المحرر",
+      "code_font_size": "حجم خط كتلة الكود",
+      "code_font_size_desc": "حجم خط الكود داخل كتل الكود، مستقل عن حجم نص المحرر",
+      "table_font_family": "خط الجدول",
+      "table_font_family_desc": "عائلة خط النص داخل خلايا الجدول، مستقلة عن خط المحرر",
+      "table_font_follow": "مثل المحرر",
+      "table_font_size": "حجم خط الجدول",
+      "table_font_size_desc": "حجم خط النص داخل خلايا الجدول، مستقل عن حجم نص المحرر",
       "line_height": "ارتفاع الخط",
       "line_height_desc": "تباعد الأسطر في المحرر",
       "line_numbers": "أرقام الخط",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "إظهار مناطق حد العرض",
           "desc": "شرائط باهتة على جانبي عمود الملاحظة. عند الإيقاف يمتد تمييز السطر الحالي على عرض المحرر بالكامل"
+        },
+        "codeFontSize": {
+          "title": "حجم خط كتلة الكود",
+          "desc": "حجم خطوط جسم كتلة الكود بالبكسل، مستقل عن الحجم الأساسي للمحرر"
+        },
+        "tableFontSize": {
+          "title": "حجم خط الجدول",
+          "desc": "حجم خط نص خلايا الجدول بالبكسل، مستقل عن الحجم الأساسي للمحرر"
         },
         "fontSizeBase": {
           "title": "حجم خط المحرر",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "لا يمكن حفظ الصورة",
       "broken": "لم يتم العثور على الصورة",
       "large_file": "تم إدراج صورة كبيرة كما هي",
-      "drop_not_image": "يمكن إدراج ملفات الصور فقط"
+      "drop_not_image": "يمكن إدراج ملفات الصور فقط",
+      "layers_empty": "لا توجد طبقات"
     },
     "create_note": "قم بإنشاء ملاحظة",
     "open_file": "اذهب إلى الملف",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

@@ -30,16 +30,62 @@
 
         let body = classify_line("plain text", None);
         let (row_h, char_w, font_size, _, _) =
-            AppView::heading_typography_metrics_with_widths(&body, &typography, 8.0, None);
+            AppView::heading_typography_metrics_with_widths(&body, &typography, 8.0, None, None);
         assert_eq!(row_h, 32.0);
         assert_eq!(font_size, 18.0);
         assert_eq!(char_w, 8.0, "body rows keep the measured cell width");
 
         let heading = classify_line("# heading", None);
         let (heading_row_h, _, heading_size, _, _) =
-            AppView::heading_typography_metrics_with_widths(&heading, &typography, 8.0, None);
+            AppView::heading_typography_metrics_with_widths(&heading, &typography, 8.0, None, None);
         assert_eq!(heading_size, typography.headings.h1.font_size as f32);
         assert!(heading_row_h >= row_h);
+    }
+
+    /// Code body rows take the separate code font size: their row height, font
+    /// size and cell width all follow it, so shaping, selection and hit-testing
+    /// share one geometry.
+    #[test]
+    fn code_row_metrics_use_the_code_font_size() {
+        let editor = crate::settings::EditorSettings {
+            line_height: 1.8,
+            code_font_size: Some(12),
+            font: crate::settings::FontSettings {
+                font_size_base: 18,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let typography = crate::settings::EditorTypography::from_editor(&editor);
+        let code = classify_line("let x = 1;", Some((crate::markdown::CodeBlockKind::InsideCode, Some("rust"))));
+        let (row_h, char_w, font_size, _, _) =
+            AppView::heading_typography_metrics_with_widths(&code, &typography, 8.0, None, None);
+        assert_eq!(row_h, typography.code_row_height);
+        assert_eq!(row_h, 20.0);
+        assert_eq!(font_size, 12.0);
+        assert_eq!(char_w, 8.0 * 12.0 / 18.0, "code cells scale with the code font size");
+        let (_, measured_char_w, _, _, _) =
+            AppView::heading_typography_metrics_with_widths(&code, &typography, 8.0, None, Some(7.25));
+        assert_eq!(measured_char_w, 7.25, "a measured code advance wins over size scaling");
+
+        let plain = classify_line("plain text", None);
+        let (plain_row_h, plain_char_w, plain_size, _, _) =
+            AppView::heading_typography_metrics_with_widths(&plain, &typography, 8.0, None, None);
+        assert_eq!(plain_row_h, typography.row_height);
+        assert_eq!(plain_size, 18.0);
+        assert_eq!(plain_char_w, 8.0);
+    }
+
+    #[test]
+    fn editor_font_choices_include_ui_fonts() {
+        assert!(crate::fonts::EDITOR_FONT_CHOICES.contains(&"Inter"));
+        assert!(crate::fonts::EDITOR_FONT_CHOICES.contains(&"Segoe UI"));
+        for name in crate::fonts::UI_FONT_CHOICES {
+            assert!(
+                crate::fonts::EDITOR_FONT_CHOICES.contains(name),
+                "editor font choices must include the UI font {name}"
+            );
+        }
     }
 
     /// Dotted and dash-dot marks are separate shapes a few device pixels tall, so
@@ -160,7 +206,7 @@
                         char_end: line.chars().count(),
                     };
                     let kind = classify_line(line, None);
-                    let layout = shape_row(window.text_system(), line, &kind, &v, false, &crate::markdown::InlineReveal::None, &crate::settings::EditorTypography::reference(), &font_family, cell_w);
+                    let layout = shape_row(window.text_system(), line, &kind, &v, false, &crate::markdown::InlineReveal::None, &crate::settings::EditorTypography::reference(), &font_family, cell_w, window.scale_factor());
                     let columns = layout.columns();
                     let end_x = layout.x_for_column(columns);
 
@@ -234,7 +280,7 @@
                         char_end: line.chars().count(),
                     };
                     let kind = classify_line(line, None);
-                    let layout = shape_row(window.text_system(), line, &kind, &v, false, &crate::markdown::InlineReveal::None, &crate::settings::EditorTypography::reference(), &font_family, cell_w);
+                    let layout = shape_row(window.text_system(), line, &kind, &v, false, &crate::markdown::InlineReveal::None, &crate::settings::EditorTypography::reference(), &font_family, cell_w, window.scale_factor());
 
                     // Independently shape the very same painted text and read the glyph
                     // positions straight out of the layout.
@@ -351,8 +397,9 @@
                         &crate::settings::EditorTypography::reference(),
                         &font_family,
                         cell_w,
+                        window.scale_factor(),
                     );
-                    let expected = prefix_cols as f32 * cell_w;
+                    let expected = crate::snap::snap_x(prefix_cols as f32 * cell_w, window.scale_factor());
                     let actual = layout.x_for_column(prefix_cols);
                     assert!(
                         (actual - expected).abs() < 0.01,
@@ -412,6 +459,7 @@
                         &crate::settings::EditorTypography::reference(),
                         &font_family,
                         cell_w,
+                        window.scale_factor(),
                     );
                     assert_eq!(
                         layout.line_char_for_column(0),
@@ -425,6 +473,348 @@
                     );
                     assert!(layout.x_for_column(prefix_cols) > 0.0);
                 }
+
+                cx.quit();
+                use gpui::AppContext;
+                struct DummyView;
+                impl gpui::Render for DummyView {
+                    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                        gpui::div()
+                    }
+                }
+                cx.new(|_| DummyView)
+            });
+        });
+    }
+
+    /// Rendered rows from `render_live_styled_row` must place their content at
+    /// the exact X coordinates `shape_row` predicts — for proportional fonts
+    /// (`Inter`, `Segoe UI`) as well as monospace ones (`Roboto Mono`,
+    /// `Droid Sans Mono`). Covers lists, numbered lists, tasks, quotes, callouts,
+    /// active headings, and wrapped continuation lines.
+    #[test]
+    fn rendered_prefix_rows_align_with_shape_row_across_fonts() {
+        gpui::Application::new().run(|cx: &mut gpui::App| {
+            crate::fonts::register_embedded_fonts(cx);
+            let records: std::rc::Rc<
+                std::cell::RefCell<Vec<(String, &'static str, bool, bool, f32, f32, f32, f32)>>,
+            > = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let records_view = records.clone();
+
+            struct PrefixAlignView {
+                focus_handle: FocusHandle,
+                records: std::rc::Rc<
+                    std::cell::RefCell<Vec<(String, &'static str, bool, bool, f32, f32, f32, f32)>>,
+                >,
+            }
+            impl gpui::Render for PrefixAlignView {
+                fn render(
+                    &mut self,
+                    window: &mut gpui::Window,
+                    _cx: &mut gpui::Context<Self>,
+                ) -> impl gpui::IntoElement {
+                    let theme = Theme::light();
+                    let typography = crate::settings::EditorTypography::reference();
+                    let scale = window.scale_factor();
+                    self.records.borrow_mut().clear();
+                    let mut root = div().flex().flex_col().w(px(2000.0));
+
+                    let cases: &[(&str, bool, bool)] = &[
+                        ("- Уровень 1", false, false),
+                        ("- Уровень 1", true, false),
+                        ("  - Уровень 2", false, false),
+                        ("    - Уровень 3", true, false),
+                        ("      - Уровень 4", false, false),
+                        ("      - Уровень 4", false, true),
+                        ("1. Первый", false, false),
+                        ("  1. Вложенный нумерованный", false, false),
+                        ("    10. Десятый пункт", true, false),
+                        ("100. Сто", false, true),
+                        ("- [ ] Задача", false, false),
+                        ("- [ ] Задача", true, false),
+                        ("  - [x] Готовая задача", false, false),
+                        ("  1. [ ] Нумерованная задача", false, false),
+                        ("  - [ ] Перенос задачи", false, true),
+                        ("> Обычная цитата", false, false),
+                        ("> > Вложенная цитата", false, false),
+                        ("> > Вложенная цитата", true, false),
+                        ("> [!info] Заголовок выноски", false, false),
+                        ("> [!info] Заголовок выноски", true, false),
+                        ("> [!info] Перенос выноски", false, true),
+                        ("# Заголовок H1", true, false),
+                    ];
+
+                    for font_name in ["Inter", "Segoe UI", "Roboto Mono", "Droid Sans Mono"] {
+                        let font_family: SharedString = font_name.into();
+                        let font_id =
+                            window.text_system().resolve_font(&gpui::font(font_family.clone()));
+                        let cell_w = window
+                            .text_system()
+                            .advance(font_id, px(typography.base_font_size), 'x')
+                            .map(|s| f32::from(s.width))
+                            .unwrap_or(7.7);
+
+                        for &(line, active, is_cont) in cases {
+                            let kind = classify_line(line, None);
+                            let len = line.chars().count();
+                            let v = if is_cont {
+                                VisualRow {
+                                    line_idx: 0,
+                                    sub_idx: 1,
+                                    is_last_sub: true,
+                                    char_start: len.saturating_sub(5),
+                                    char_end: len,
+                                }
+                            } else {
+                                VisualRow {
+                                    line_idx: 0,
+                                    sub_idx: 0,
+                                    is_last_sub: true,
+                                    char_start: 0,
+                                    char_end: len,
+                                }
+                            };
+                            let reveal = if active {
+                                crate::markdown::InlineReveal::All
+                            } else {
+                                crate::markdown::InlineReveal::None
+                            };
+                            let (row_h, row_char_w, row_text_size, _, _) =
+                                AppView::heading_typography_metrics_with_widths(
+                                    &kind,
+                                    &typography,
+                                    cell_w,
+                                    None,
+                                    None,
+                                );
+                            let layout = shape_row(
+                                window.text_system(),
+                                line,
+                                &kind,
+                                &v,
+                                active,
+                                &reveal,
+                                &typography,
+                                &font_family,
+                                row_char_w,
+                                scale,
+                            );
+                            let mut prev_x = -0.001f32;
+                            for col in 0..=layout.columns() {
+                                let x = layout.x_for_column(col);
+                                assert!(
+                                    x >= prev_x - 0.001,
+                                    "{font_name} {line:?}: x_for_column({col}) went backwards ({prev_x} -> {x})"
+                                );
+                                prev_x = x;
+                            }
+
+                            let raw_content_w = f32::from(layout.layout.width);
+                            let expected_end = layout.prefix_w
+                                + crate::snap::snap_x(raw_content_w.ceil(), scale);
+                            let layout_prefix_w = layout.prefix_w;
+                            let records_cb = self.records.clone();
+                            let font_owned = font_name.to_string();
+                            let row_div = render_live_styled_row(
+                                line,
+                                &kind,
+                                v.char_start,
+                                v.char_end,
+                                v.line_idx,
+                                v.sub_idx,
+                                v.is_last_sub,
+                                active,
+                                &reveal,
+                                false,
+                                &typography.headings,
+                                &theme,
+                                &font_family,
+                                None,
+                                None,
+                                false,
+                                None,
+                                &self.focus_handle,
+                                None,
+                                None,
+                                false,
+                                None,
+                                false,
+                                false,
+                                None,
+                                false,
+                                window,
+                                None,
+                                None,
+                                row_char_w,
+                                &[],
+                                None,
+                                "en",
+                                false,
+                                "test-row",
+                                None,
+                                typography.base_font_size,
+                            );
+                            root = root.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .whitespace_nowrap()
+                                    .h(px(row_h))
+                                    .line_height(px(row_h))
+                                    .font_family(font_family.clone())
+                                    .text_size(px(row_text_size))
+                                    .child(row_div)
+                                    .child(
+                                        gpui::canvas(
+                                            move |bounds, _, _| {
+                                                records_cb.borrow_mut().push((
+                                                    font_owned.clone(),
+                                                    line,
+                                                    active,
+                                                    is_cont,
+                                                    f32::from(bounds.origin.x),
+                                                    expected_end,
+                                                    layout_prefix_w,
+                                                    raw_content_w,
+                                                ));
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .w(px(1.0))
+                                        .h_full(),
+                                    ),
+                            );
+                        }
+                    }
+                    root
+                }
+            }
+
+            let handle = cx
+                .open_window(gpui::WindowOptions::default(), |_window, cx| {
+                    let focus_handle = cx.focus_handle();
+                    cx.new(|_| PrefixAlignView {
+                        focus_handle,
+                        records: records_view,
+                    })
+                })
+                .expect("open test window");
+            let _ = cx.update_window(handle.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+            });
+            let measured = records.borrow();
+            assert_eq!(measured.len(), 4 * 22, "expected all 4 fonts x 22 cases to lay out");
+            for (font_name, line, active, is_cont, actual_end, expected_end, prefix_w, content_w) in measured.iter() {
+                assert!(
+                    (actual_end - expected_end).abs() <= 0.02,
+                    "{font_name} {line:?} (active={active}, cont={is_cont}): \
+                     rendered end {actual_end:.3}px vs expected {expected_end:.3}px (diff {:+.3}px, prefix_w={prefix_w:.4}, content_w={content_w:.4})",
+                    actual_end - expected_end
+                );
+            }
+            cx.quit();
+        });
+    }
+
+    /// With Inter selected, list whitespace dots stay aligned with the indent
+    /// grid (skipping guide columns), full-line selections cover the entire
+    /// rendered text, and clicking the task checkbox hits `[box_start, box_start + 3)`.
+    #[test]
+    fn inter_lists_keep_whitespace_dots_selection_and_checkbox_hits_aligned() {
+        gpui::Application::new().run(|cx: &mut gpui::App| {
+            crate::fonts::register_embedded_fonts(cx);
+            let _ = cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+                let font_family: SharedString = "Inter".into();
+                let typography = crate::settings::EditorTypography::reference();
+                let font_id = window.text_system().resolve_font(&gpui::font(font_family.clone()));
+                let cell_w = window
+                    .text_system()
+                    .advance(font_id, px(typography.base_font_size), 'x')
+                    .map(|s| f32::from(s.width))
+                    .unwrap_or(7.7);
+                let scale = window.scale_factor();
+
+                let bullet_line = "      - Уровень 4";
+                let bullet_kind = classify_line(bullet_line, None);
+                let bullet_v = VisualRow {
+                    line_idx: 0,
+                    sub_idx: 0,
+                    is_last_sub: true,
+                    char_start: 0,
+                    char_end: bullet_line.chars().count(),
+                };
+                let bullet_layout = shape_row(
+                    window.text_system(),
+                    bullet_line,
+                    &bullet_kind,
+                    &bullet_v,
+                    false,
+                    &crate::markdown::InlineReveal::None,
+                    &typography,
+                    &font_family,
+                    cell_w,
+                    scale,
+                );
+                let guides = [0.5_f32, 2.5, 4.5];
+                let quads = whitespace_dot_quads(
+                    bullet_line,
+                    &bullet_layout,
+                    typography.row_height,
+                    scale,
+                    &guides,
+                    None,
+                    false,
+                    0.0,
+                );
+                assert_eq!(quads.len(), 3, "only non-guide leading spaces (cols 1, 3, 5) get dots");
+                for (quad, expected_col) in quads.iter().zip([1usize, 3, 5]) {
+                    let expected_cx = (expected_col as f32 + 0.5) * cell_w;
+                    let quad_cx = quad.0 + quad.2 / 2.0;
+                    assert!(
+                        (quad_cx - expected_cx).abs() <= 1.0 / scale + 0.05,
+                        "whitespace dot for col {expected_col} at {quad_cx:.2}px vs cell center {expected_cx:.2}px"
+                    );
+                }
+                let (sel_x, sel_w) = bullet_layout.selection_rect(0, bullet_layout.columns(), scale);
+                assert_eq!(sel_x, 0.0);
+                assert!(
+                    (sel_w - bullet_layout.width()).abs() <= 0.5 / scale + 0.02,
+                    "full-line selection width {sel_w:.3} must match row width {:.3}",
+                    bullet_layout.width()
+                );
+
+                let task_line = "  - [ ] Проверить задачу";
+                let task = crate::markdown::task_prefix(task_line).unwrap();
+                let task_kind = classify_line(task_line, None);
+                let task_v = VisualRow {
+                    line_idx: 0,
+                    sub_idx: 0,
+                    is_last_sub: true,
+                    char_start: 0,
+                    char_end: task_line.chars().count(),
+                };
+                let task_layout = shape_row(
+                    window.text_system(),
+                    task_line,
+                    &task_kind,
+                    &task_v,
+                    false,
+                    &crate::markdown::InlineReveal::None,
+                    &typography,
+                    &font_family,
+                    cell_w,
+                    scale,
+                );
+                let box_start = task.indent_chars + task.list_chars();
+                let box_center_x = (box_start as f32 + 1.5) * cell_w;
+                let clicked_col = task_layout.column_for_x(box_center_x);
+                let clicked_char = task_layout.line_char_for_column(clicked_col);
+                assert!(
+                    clicked_char >= box_start && clicked_char < box_start + 3,
+                    "clicking checkbox at x={box_center_x:.2} hit char {clicked_char} instead of [{box_start}..{})",
+                    box_start + 3
+                );
 
                 cx.quit();
                 use gpui::AppContext;
@@ -470,7 +860,7 @@
                         char_end: line.chars().count(),
                     };
                     let kind = classify_line(line, None);
-                    let layout = shape_row(window.text_system(), line, &kind, &v, false, &crate::markdown::InlineReveal::None, &crate::settings::EditorTypography::reference(), &font_family, cell_w);
+                    let layout = shape_row(window.text_system(), line, &kind, &v, false, &crate::markdown::InlineReveal::None, &crate::settings::EditorTypography::reference(), &font_family, cell_w, window.scale_factor());
                     let columns = layout.columns();
                     let end_x = layout.x_for_column(columns);
 
@@ -598,7 +988,7 @@
                 headings.h1.bold = true;
                 headings.h1.italic = false;
                 let typography = test_typography(&headings);
-                let geom = shape_row(window.text_system(), line, &kind, &v, true, &crate::markdown::InlineReveal::All, &typography, &font_family, 24.0);
+                let geom = shape_row(window.text_system(), line, &kind, &v, true, &crate::markdown::InlineReveal::All, &typography, &font_family, 24.0, window.scale_factor());
                 // Column 0 is the upright "# " marker, column 3 the first italic char.
                 let up_cell = geom.x_for_column(1) - geom.x_for_column(0);
                 let it_cell = geom.x_for_column(4) - geom.x_for_column(3);
@@ -1380,9 +1770,9 @@
             |_, _| None,
         );
 
-        assert_eq!(height_index.height_of(0), 42.0, "header row height must be 42.0 (28.0 + 14.0 mt)");
-        assert_eq!(height_index.height_of(1), 1.0, "delimiter row height must be 1.0 (matching 1px border)");
-        assert_eq!(height_index.height_of(2), 42.0, "last row height must be 42.0 (28.0 + 14.0 mb)");
+        assert_eq!(height_index.height_of(0), 40.0, "header row height must be 40.0 (28.0 + 12.0 mt)");
+        assert_eq!(height_index.height_of(1), 0.0, "delimiter row height must be 0.0 (header paints its own bottom border)");
+        assert_eq!(height_index.height_of(2), 40.0, "last row height must be 40.0 (28.0 + 12.0 mb)");
     }
 
     /// A wrapped table cell must paint its lines at the height the row
@@ -1692,6 +2082,7 @@
                             &crate::settings::EditorTypography::reference(),
                             &font_family,
                             cell_w,
+                            window.scale_factor(),
                         );
                         let callout = crate::markdown::callout_prefix(line);
                         let quote = crate::markdown::quote_prefix(line).expect("a quote line");
@@ -1700,28 +2091,31 @@
 
                         // The marker region is the renderer's own upright block:
                         // the quote prefix, then the icon — and the type name only
-                        // when the callout has no title.
-                        let prefix_w = if let Some(c) = callout {
-                            if active {
-                                f32::from(shape(&line[..c.bytes], gpui::FontWeight::NORMAL, gpui::FontStyle::Normal).width)
-                            } else {
-                                let spaces = f32::from(shape(&" ".repeat(prefix_chars), gpui::FontWeight::NORMAL, gpui::FontStyle::Normal).width);
-                                let label = if c.title.is_empty() {
-                                    f32::from(shape(
-                                        &crate::markdown::callout_label_padded(&c, prefix_chars + crate::markdown::CALLOUT_ICON_CELLS),
-                                        gpui::FontWeight::BOLD,
-                                        gpui::FontStyle::Normal,
-                                    ).width)
+                        // when the callout has no title. Both `render_live_styled_row`
+                        // and `shape_row` snap the prefix box to the device grid.
+                        let prefix_w = crate::snap::snap_x(
+                            if let Some(c) = callout {
+                                if active {
+                                    (c.chars as f32 * cell_w).max(f32::from(shape(&line[..c.bytes], gpui::FontWeight::NORMAL, gpui::FontStyle::Normal).width))
                                 } else {
-                                    0.0
-                                };
-                                spaces + cell_w * crate::markdown::CALLOUT_ICON_CELLS as f32 + label
-                            }
-                        } else if active {
-                            f32::from(shape(prefix, gpui::FontWeight::NORMAL, gpui::FontStyle::Normal).width)
-                        } else {
-                            f32::from(shape(&" ".repeat(prefix_chars), gpui::FontWeight::NORMAL, gpui::FontStyle::Normal).width)
-                        };
+                                    let label = if c.title.is_empty() {
+                                        f32::from(shape(
+                                            &crate::markdown::callout_label_padded(&c, prefix_chars + crate::markdown::CALLOUT_ICON_CELLS),
+                                            gpui::FontWeight::BOLD,
+                                            gpui::FontStyle::Normal,
+                                        ).width)
+                                    } else {
+                                        0.0
+                                    };
+                                    (prefix_chars + crate::markdown::CALLOUT_ICON_CELLS) as f32 * cell_w + label
+                                }
+                            } else if active {
+                                (prefix_chars as f32 * cell_w).max(f32::from(shape(prefix, gpui::FontWeight::NORMAL, gpui::FontStyle::Normal).width))
+                            } else {
+                                prefix_chars as f32 * cell_w
+                            },
+                            window.scale_factor(),
+                        );
 
                         // A callout header is a bold upright label; quoted prose is
                         // upright too. Both are passed to `render_syntax_spans` as its
@@ -2273,7 +2667,7 @@
     }
 
     #[test]
-    fn test_manual_table_widths_shrink_with_the_room() {
+    fn test_manual_table_widths_keep_width_past_room() {
         gpui::Application::new().run(|cx: &mut gpui::App| {
             crate::fonts::register_embedded_fonts(cx);
             let _ = cx.open_window(gpui::WindowOptions::default(), |window, cx| {
@@ -2285,18 +2679,17 @@
                 let lines = vec!["| a | b |", "|---|---|", "| 1 | 2 |"];
                 let get_line = |idx: usize| lines.get(idx).copied();
                 let manual = vec![400.0, 400.0]; // a table widened by dragging
-                let font = gpui::SharedString::from("Consolas");
 
-                // The pane shrank after the drag: the table must shrink with the
-                // room instead of hanging past the pale band or the pane edge.
+                // Manual widths stay at the dragged sizes even when narrower
+                // panes cause the table to scroll horizontally beneath `+`.
                 let layout = compute_table_layout(
-                    window.text_system(), &get_line, &block, &font, Some(&manual), 7.7, 600.0, 14.0, 20.0,
+                    window.text_system(), &get_line, &block, &gpui::SharedString::from("Consolas"), Some(&manual), 7.7, 600.0, 14.0, 20.0,
                 );
                 let total: f32 = layout.col_widths.iter().sum();
-                assert!((total - 600.0).abs() < 0.01, "table must fit the room, got {total}");
+                assert!((total - 800.0).abs() < 0.01, "table must keep manual width 800, got {total}");
                 assert!(
-                    (layout.col_widths[0] - layout.col_widths[1]).abs() < 0.01,
-                    "manual proportions must be kept: {:?}",
+                    (layout.col_widths[0] - 400.0).abs() < 0.01 && (layout.col_widths[1] - 400.0).abs() < 0.01,
+                    "manual widths must be kept: {:?}",
                     layout.col_widths
                 );
 
@@ -2402,6 +2795,7 @@ fn unicode_spaces_produce_whitespace_dot_quads() {
                 &typography,
                 &font,
                 7.7,
+                window.scale_factor(),
             );
             let quads = whitespace_dot_quads(line, &row, 24.0, 1.0, &[], None, false, 0.0);
             assert_eq!(quads.len(), 6, "space + 5x U+2002 must each get a whitespace dot");
@@ -2551,4 +2945,661 @@ fn frame_border_px_snaps_to_rounded_scale_pixels() {
             px_w * scale
         );
     }
+}
+
+#[test]
+fn table_header_and_body_seam_has_no_gap_or_clipping() {
+    use gpui::{div, px, ParentElement, Styled, Render, Context, Window, IntoElement};
+    #[derive(Clone)]
+    struct RowBounds {
+        shift: f32,
+        row_idx: usize,
+        is_outer: bool,
+        bounds: gpui::Bounds<gpui::Pixels>,
+    }
+    let bounds_log: std::rc::Rc<std::cell::RefCell<Vec<RowBounds>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let bounds_view = bounds_log.clone();
+
+    gpui::Application::new().run(move |cx: &mut gpui::App| {
+        crate::fonts::register_embedded_fonts(cx);
+        struct TableSeamView {
+            focus_handle: gpui::FocusHandle,
+            log: std::rc::Rc<std::cell::RefCell<Vec<RowBounds>>>,
+        }
+        impl Render for TableSeamView {
+            fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                let theme = crate::theme::Theme::light();
+                let font = gpui::SharedString::from("Inter");
+                let typography = crate::settings::EditorTypography::default();
+                let lines = vec![
+                    "| A | B |",
+                    "|---|---|",
+                    "| 1 | 2 |",
+                ];
+                let block = crate::table::TableBlock {
+                    first_line: 0,
+                    last_line: 2,
+                    aligns: vec![crate::table::Align::None, crate::table::Align::None],
+                };
+                let get_line = |idx: usize| lines.get(idx).copied();
+                let layout = compute_table_layout(
+                    window.text_system(),
+                    &get_line,
+                    &block,
+                    &font,
+                    None,
+                    7.7,
+                    720.0,
+                    typography.table_font_size,
+                    typography.table_line_height,
+                );
+                let mut root = div().size_full().bg(theme.bg_editor);
+                for step in 0..20 {
+                    let shift = -1.0 + step as f32 * 0.1;
+                    let mut col = div().relative().w_full().flex().flex_col().top(px(shift));
+                    for (i, line) in lines.iter().enumerate() {
+                        let kind = if i == 1 {
+                            crate::markdown::TableRowVisualKind::Delimiter
+                        } else if i == 0 {
+                            crate::markdown::TableRowVisualKind::Header { lines: 1 }
+                        } else {
+                            crate::markdown::TableRowVisualKind::LastRow { lines: 1 }
+                        };
+                        let row_h = kind.height(typography.table_line_height);
+                        let table_render = Some((&block, &layout, None, i, row_h, false));
+                        let classified = crate::markdown::classify_line(line, None);
+                        let mut row_inner = super::paint::render_live_styled_row(
+                            line,
+                            &classified,
+                            0,
+                            line.chars().count(),
+                            i,
+                            0,
+                            true,
+                            false,
+                            &crate::markdown::InlineReveal::None,
+                            false,
+                            &typography.headings,
+                            &theme,
+                            &font,
+                            None,
+                            None,
+                            false,
+                            None,
+                            &self.focus_handle,
+                            None,
+                            None,
+                            false,
+                            table_render,
+                            false,
+                            false,
+                            None,
+                            false,
+                            window,
+                            None,
+                            None,
+                            7.7,
+                            &[],
+                            None,
+                            "en",
+                            false,
+                            "seam",
+                            None,
+                            typography.base_font_size,
+                        );
+                        let log_inner = self.log.clone();
+                        row_inner = row_inner.child(
+                            gpui::canvas(
+                                move |bounds, _, _| {
+                                    log_inner.borrow_mut().push(RowBounds {
+                                        shift,
+                                        row_idx: i,
+                                        is_outer: false,
+                                        bounds,
+                                    });
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        );
+                        let log_outer = self.log.clone();
+                        let row_div = div()
+                            .w_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .h(px(row_h))
+                            .pl_2()
+                            .child(
+                                div()
+                                    .relative()
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_row()
+                                    .items_start()
+                                    .flex_1()
+                                    .h(px(row_h))
+                                    .line_height(px(row_h))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h_full()
+                                            .flex()
+                                            .flex_row()
+                                            .items_start()
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .h_full()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_start()
+                                                    .child(row_inner),
+                                            ),
+                                    )
+                                    .child(
+                                        gpui::canvas(
+                                            move |bounds, _, _| {
+                                                log_outer.borrow_mut().push(RowBounds {
+                                                    shift,
+                                                    row_idx: i,
+                                                    is_outer: true,
+                                                    bounds,
+                                                });
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    ),
+                            );
+                        col = col.child(row_div);
+                    }
+                    root = root.child(div().h(px(120.0)).w_full().child(col));
+                }
+                root
+            }
+        }
+
+        let opts = gpui::WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        };
+        let handle = cx
+            .open_window(opts, |_window, cx| {
+                cx.new(|cx| TableSeamView {
+                    focus_handle: cx.focus_handle(),
+                    log: bounds_view,
+                })
+            })
+            .expect("open seam test window");
+        let mut scale = 1.0;
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            scale = window.scale_factor();
+            let _ = window.draw(cx);
+        });
+        let entries = bounds_log.borrow();
+        let mut checked = 0usize;
+        for step in 0..20 {
+            let shift = -1.0 + step as f32 * 0.1;
+            let find = |row_idx: usize, is_outer: bool| {
+                entries
+                    .iter()
+                    .find(|e| (e.shift - shift).abs() < 1e-4 && e.row_idx == row_idx && e.is_outer == is_outer)
+                    .map(|e| e.bounds)
+                    .expect("missing row bounds")
+            };
+            let hdr_outer = find(0, true);
+            let hdr_inner = find(0, false);
+            let delim_outer = find(1, true);
+            let body_outer = find(2, true);
+            let body_inner = find(2, false);
+
+            let dev = |p: gpui::Pixels| (f32::from(p) * scale).round() as i32;
+            assert_eq!(
+                dev(hdr_outer.bottom()),
+                dev(hdr_inner.bottom()),
+                "header inner must not be clipped by line-content at shift={shift:.2}"
+            );
+            assert_eq!(
+                dev(delim_outer.size.height),
+                0,
+                "delimiter row must take 0 height at shift={shift:.2}"
+            );
+            assert_eq!(
+                dev(hdr_inner.bottom()),
+                dev(body_inner.origin.y),
+                "header bottom and body top must touch with 0px gap at shift={shift:.2}"
+            );
+            assert_eq!(
+                dev(hdr_outer.bottom()),
+                dev(body_outer.origin.y),
+                "header and body outer row boxes must touch with 0px gap at shift={shift:.2}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 20);
+        cx.quit();
+    });
+}
+
+#[test]
+fn wide_table_reserves_scrollbar_below_add_row_strip() {
+    use gpui::{div, px, ParentElement, Styled, Render, Context, Window, IntoElement};
+    let records: std::rc::Rc<std::cell::RefCell<Vec<(&'static str, gpui::Bounds<gpui::Pixels>)>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let records_view = records.clone();
+
+    gpui::Application::new().run(move |cx: &mut gpui::App| {
+        crate::fonts::register_embedded_fonts(cx);
+        struct WideTableView {
+            focus_handle: gpui::FocusHandle,
+            log: std::rc::Rc<std::cell::RefCell<Vec<(&'static str, gpui::Bounds<gpui::Pixels>)>>>,
+        }
+        impl Render for WideTableView {
+            fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                let theme = crate::theme::Theme::light();
+                let font = gpui::SharedString::from("Inter");
+                let typography = crate::settings::EditorTypography::default();
+                let lines = vec![
+                    "| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 |",
+                    "|---|---|---|---|---|---|---|---|",
+                    "| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |",
+                ];
+                let block = crate::table::TableBlock {
+                    first_line: 0,
+                    last_line: 2,
+                    aligns: vec![crate::table::Align::None; 8],
+                };
+                let get_line = |idx: usize| lines.get(idx).copied();
+                let room = 400.0;
+                let layout = compute_table_layout(
+                    window.text_system(),
+                    &get_line,
+                    &block,
+                    &font,
+                    None,
+                    7.7,
+                    room,
+                    typography.table_font_size,
+                    typography.table_line_height,
+                );
+                assert!(layout.total_width > room, "8 columns must overflow 400px room, got {}", layout.total_width);
+                let row_h = crate::markdown::TableRowVisualKind::LastRowScrolled { lines: 1 }
+                    .height(typography.table_line_height);
+                let content_h = (row_h - crate::markdown::TABLE_EDGE_MARGIN - crate::markdown::TABLE_H_SCROLL_MARGIN)
+                    .max(typography.table_line_height);
+                let line = lines[2];
+                let classified = crate::markdown::classify_line(line, None);
+                let mut row_inner = super::paint::render_live_styled_row(
+                    line,
+                    &classified,
+                    0,
+                    line.chars().count(),
+                    2,
+                    0,
+                    true,
+                    false,
+                    &crate::markdown::InlineReveal::None,
+                    false,
+                    &typography.headings,
+                    &theme,
+                    &font,
+                    None,
+                    None,
+                    false,
+                    None,
+                    &self.focus_handle,
+                    None,
+                    None,
+                    false,
+                    Some((&block, &layout, None, 2, row_h, true)),
+                    false,
+                    false,
+                    None,
+                    false,
+                    window,
+                    None,
+                    None,
+                    7.7,
+                    &[],
+                    None,
+                    "en",
+                    false,
+                    "wide",
+                    None,
+                    typography.base_font_size,
+                );
+                let log_cells = self.log.clone();
+                row_inner = row_inner.child(
+                    gpui::canvas(
+                        move |bounds, _, _| {
+                            log_cells.borrow_mut().push(("cells", bounds));
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+                let log_outer = self.log.clone();
+                let log_add = self.log.clone();
+                let log_scroll = self.log.clone();
+                let add_row = div()
+                    .absolute()
+                    .left_0()
+                    .top(px(content_h - 1.0))
+                    .w(px(room))
+                    .h(px(13.0))
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _, _| {
+                                log_add.borrow_mut().push(("add_row", bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                let scroll_bar = div()
+                    .absolute()
+                    .left_0()
+                    .top(px(content_h + 14.0))
+                    .w(px(room))
+                    .h(px(12.0))
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _, _| {
+                                log_scroll.borrow_mut().push(("scroll_bar", bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                div().size_full().bg(theme.bg_editor).child(
+                    div()
+                        .w(px(room))
+                        .h(px(row_h))
+                        .relative()
+                        .overflow_hidden()
+                        .child(row_inner)
+                        .child(add_row)
+                        .child(scroll_bar)
+                        .child(
+                            gpui::canvas(
+                                move |bounds, _, _| {
+                                    log_outer.borrow_mut().push(("outer", bounds));
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
+                )
+            }
+        }
+
+        let opts = gpui::WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        };
+        let handle = cx
+            .open_window(opts, |_window, cx| {
+                cx.new(|cx| WideTableView {
+                    focus_handle: cx.focus_handle(),
+                    log: records_view,
+                })
+            })
+            .expect("open wide table test window");
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            let _ = window.draw(cx);
+        });
+        let list = records.borrow();
+        let find = |name: &str| {
+            list.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, b)| *b)
+                .expect(name)
+        };
+        let outer = find("outer");
+        let cells = find("cells");
+        let add_row = find("add_row");
+        let scroll_bar = find("scroll_bar");
+        assert!(f32::from(add_row.origin.y) >= f32::from(cells.bottom()) - 1.5);
+        assert!(f32::from(scroll_bar.origin.y) > f32::from(add_row.bottom()));
+        assert!(f32::from(scroll_bar.bottom()) <= f32::from(outer.bottom()) + 0.5);
+        cx.quit();
+    });
+}
+
+#[test]
+fn caption_editor_menu_unclipped_below_and_opens_upward_above() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "aquilum-caption-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    let att_dir = temp_root.join("attachments");
+    std::fs::create_dir_all(&att_dir).expect("create temp attachments dir");
+    let img_buf = image::RgbaImage::from_pixel(160, 160, image::Rgba([220, 230, 245, 255]));
+    img_buf
+        .save(att_dir.join("small.png"))
+        .expect("write test png");
+    std::fs::write(temp_root.join("note.md"), "# Note\n\n![[small.png]]\n")
+        .expect("write test note");
+
+    let vault_for_run = temp_root.clone();
+    gpui::Application::new().run(move |cx: &mut gpui::App| {
+        crate::fonts::register_embedded_fonts(cx);
+        let opts = gpui::WindowOptions {
+            show: false,
+            focus: false,
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(1200.0), px(900.0)),
+            ))),
+            ..Default::default()
+        };
+        let handle = cx
+            .open_window(opts, |_window, cx| {
+                cx.new(|cx| AppView::new(cx, Some(vault_for_run.clone())))
+            })
+            .expect("open AppView test window");
+
+        let _ = cx.update_window(handle.into(), |root, window, cx| {
+            let _ = window.draw(cx);
+            let app_entity = root
+                .downcast::<AppView>()
+                .expect("root view is AppView");
+            app_entity.update(cx, |view, cx| {
+                view.open_caption_editor_at_line(2, window, cx);
+                let state = view.caption_editor.as_mut().expect("caption editor open");
+                state.position = "below".to_string();
+                state.position_menu_open = true;
+            });
+            let _ = window.draw(cx);
+
+            let (below_img_rect, below_menu_bounds) = app_entity.read_with(cx, |view, _| {
+                let rect = view
+                    .image_block_screen_rect(2, window)
+                    .expect("image rect below");
+                let menu = view
+                    .caption_editor
+                    .as_ref()
+                    .and_then(|s| s.position_menu_bounds.get())
+                    .expect("below menu bounds");
+                (rect, menu)
+            });
+            assert_eq!(below_img_rect.2, 160.0);
+            assert!(
+                f32::from(below_menu_bounds.origin.y) >= below_img_rect.1 + below_img_rect.3,
+                "below dropdown should sit below the image: menu_y={} img_bottom={}",
+                f32::from(below_menu_bounds.origin.y),
+                below_img_rect.1 + below_img_rect.3
+            );
+            assert!(
+                f32::from(below_menu_bounds.size.height) >= 50.0,
+                "below dropdown must not be clipped: h={}",
+                f32::from(below_menu_bounds.size.height)
+            );
+
+            app_entity.update(cx, |view, _cx| {
+                let state = view.caption_editor.as_mut().expect("caption editor open");
+                state.position = "above".to_string();
+                state.position_menu_open = true;
+            });
+            let _ = window.draw(cx);
+
+            let (above_img_rect, above_menu_bounds) = app_entity.read_with(cx, |view, _| {
+                let rect = view
+                    .image_block_screen_rect(2, window)
+                    .expect("image rect above");
+                let menu = view
+                    .caption_editor
+                    .as_ref()
+                    .and_then(|s| s.position_menu_bounds.get())
+                    .expect("above menu bounds");
+                (rect, menu)
+            });
+            assert!(
+                f32::from(above_menu_bounds.bottom()) <= above_img_rect.1 - 20.0,
+                "above dropdown should open upward above caption row: menu_bottom={} img_top={}",
+                f32::from(above_menu_bounds.bottom()),
+                above_img_rect.1
+            );
+            assert!(
+                f32::from(above_menu_bounds.size.height) >= 50.0,
+                "above dropdown must not be clipped: h={}",
+                f32::from(above_menu_bounds.size.height)
+            );
+        });
+        cx.quit();
+    });
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn image_size_drag_resizes_live_keeps_centered_and_updates_row_height() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "aquilum-resize-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    let att_dir = temp_root.join("attachments");
+    std::fs::create_dir_all(&att_dir).expect("create temp attachments dir");
+    let img_buf = image::RgbaImage::from_pixel(160, 160, image::Rgba([220, 230, 245, 255]));
+    img_buf
+        .save(att_dir.join("small.png"))
+        .expect("write test png");
+    std::fs::write(
+        temp_root.join("note.md"),
+        "# Note\n\n![[small.png]]\n\nFollowing line\n",
+    )
+    .expect("write test note");
+
+    let vault_for_run = temp_root.clone();
+    gpui::Application::new().run(move |cx: &mut gpui::App| {
+        crate::fonts::register_embedded_fonts(cx);
+        let opts = gpui::WindowOptions {
+            show: false,
+            focus: false,
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(1200.0), px(900.0)),
+            ))),
+            ..Default::default()
+        };
+        let handle = cx
+            .open_window(opts, |_window, cx| {
+                cx.new(|cx| AppView::new(cx, Some(vault_for_run.clone())))
+            })
+            .expect("open AppView resize test window");
+
+        let _ = cx.update_window(handle.into(), |root, window, cx| {
+            let _ = window.draw(cx);
+            let app_entity = root
+                .downcast::<AppView>()
+                .expect("root view is AppView");
+            let (orig_rect, orig_row_h, orig_next_top) = app_entity.read_with(cx, |view, _| {
+                let rect = view.image_block_screen_rect(2, window).expect("orig rect");
+                let v = view.state.active_view().expect("active view");
+                let r_img = v.window.first_row_of_line(2).expect("img row");
+                let r_next = v.window.first_row_of_line(4).expect("next row");
+                (
+                    rect,
+                    v.window.height_index.height_of(r_img),
+                    v.window.height_index.top_of(r_next),
+                )
+            });
+            assert_eq!(orig_rect.2, 160.0);
+            assert_eq!(orig_rect.3, 160.0);
+
+            // Start dragging the right edge outward by +100px -> centered +200px total width.
+            app_entity.update(cx, |view, cx| {
+                view.select_image_line(2);
+                view.size_drag = Some(crate::views::image_ui::SizeDrag {
+                    line: 2,
+                    max_width: 800.0,
+                    start: (500.0, 300.0),
+                    start_size: (160.0, 160.0),
+                    current: (160.0, 160.0),
+                    sign: (1.0, 0.0),
+                    lock: true,
+                    edit: Default::default(),
+                    show_original: false,
+                });
+                view.image_size_drag_move(gpui::point(px(600.0), px(300.0)), false, cx);
+            });
+            let _ = window.draw(cx);
+
+            let (drag_rect, drag_row_h, drag_next_top) = app_entity.read_with(cx, |view, _| {
+                let rect = view.image_block_screen_rect(2, window).expect("drag rect");
+                let v = view.state.active_view().expect("active view");
+                let r_img = v.window.first_row_of_line(2).expect("img row");
+                let r_next = v.window.first_row_of_line(4).expect("next row");
+                (
+                    rect,
+                    v.window.height_index.height_of(r_img),
+                    v.window.height_index.top_of(r_next),
+                )
+            });
+            assert_eq!(drag_rect.2, 360.0);
+            assert_eq!(drag_rect.3, 360.0);
+            assert!(
+                ((drag_rect.0 + drag_rect.2 / 2.0) - (orig_rect.0 + orig_rect.2 / 2.0)).abs() < 0.5,
+                "image must stay centered while dragging: orig_cx={} drag_cx={}",
+                orig_rect.0 + orig_rect.2 / 2.0,
+                drag_rect.0 + drag_rect.2 / 2.0
+            );
+            assert!(
+                (drag_row_h - (orig_row_h + 200.0)).abs() < 0.5,
+                "row height must grow live by 200px: orig={} drag={}",
+                orig_row_h,
+                drag_row_h
+            );
+            assert!(
+                (drag_next_top - (orig_next_top + 200.0)).abs() < 0.5,
+                "following rows must shift down live: orig={} drag={}",
+                orig_next_top,
+                drag_next_top
+            );
+
+            app_entity.update(cx, |view, cx| {
+                view.image_size_drag_end(cx);
+            });
+            let _ = window.draw(cx);
+            let line_text = app_entity.read_with(cx, |view, _| {
+                view.state.active_document().expect("doc").line_text(2)
+            });
+            assert_eq!(line_text, "![[small.png|360]]");
+        });
+        cx.quit();
+    });
+    let _ = std::fs::remove_dir_all(&temp_root);
 }

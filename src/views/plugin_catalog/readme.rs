@@ -7,8 +7,8 @@ use std::io::Read;
 
 use crate::markdown::{
     callout_blocks, classify_line, list_block_guide_columns, table_row_wrap_lines,
-    visual_row_height, wrap_line_ranges, CodeScanner, InlineReveal, TableRowVisualKind,
-    VisualRow, TABLE_EDGE_MARGIN,
+    visual_row_height, wrap_cols_for_line, wrap_line_ranges, CodeScanner, InlineReveal,
+    TableRowVisualKind, VisualRow, TABLE_EDGE_MARGIN,
 };
 use crate::table::{split_row, TableIndex};
 use crate::views::app_view::{
@@ -352,6 +352,8 @@ impl PluginCatalogView {
         let theme = &self.theme;
         let typography = &self.editor_typography;
         let font = &self.editor_font;
+        let code_font = &self.code_font;
+        let table_font = &self.table_font;
         let char_w = self.readme_char_width(cx).max(1.0);
         let scale = window.scale_factor();
 
@@ -386,6 +388,10 @@ impl PluginCatalogView {
 
         let heading_widths =
             AppView::resolve_heading_char_widths(cx.text_system(), font, typography, char_w);
+        let code_char_w =
+            AppView::resolve_code_char_width(cx.text_system(), code_font, typography, char_w);
+        let table_char_w =
+            AppView::resolve_table_char_width(cx.text_system(), table_font, typography, char_w);
         let opener: std::rc::Rc<dyn Fn(&str, &mut gpui::App)> =
             std::rc::Rc::new(|url, app| app.open_url(url));
         let lang = if self.is_ru { "ru" } else { "en" };
@@ -410,6 +416,7 @@ impl PluginCatalogView {
                 typography,
                 char_w,
                 Some(&heading_widths),
+                Some(code_char_w),
             );
             let callout = callouts.get(line_idx).copied().flatten();
             let guide = guides
@@ -439,16 +446,6 @@ impl PluginCatalogView {
                 None
             };
             if grid_tbl.is_some_and(|tbl| line_idx == tbl.sep_line()) {
-                rows.push(
-                    div()
-                        .id(gpui::ElementId::Name(
-                            format!("catalog-readme-row-{}-0", line_idx).into(),
-                        ))
-                        .w_full()
-                        .h(px(1.0))
-                        .bg(theme.border_subtle)
-                        .into_any_element(),
-                );
                 continue;
             }
 
@@ -459,9 +456,9 @@ impl PluginCatalogView {
                     window.text_system(),
                     &|idx| lines.get(idx).map(|line| line.as_str()),
                     tbl,
-                    font,
+                    table_font,
                     None,
-                    char_w,
+                    table_char_w,
                     content_w,
                     typography,
                 );
@@ -499,8 +496,8 @@ impl PluginCatalogView {
                     None,
                     layout.as_ref(),
                     &typography.headings,
-                    font,
-                    row_char_w,
+                    table_font,
+                    table_char_w,
                 );
                 table_layout = Some(layout);
                 (
@@ -515,8 +512,13 @@ impl PluginCatalogView {
                     true,
                 )
             } else {
-                let row_h = visual_row_height(line, Some(typography), false, None);
-                let ranges = wrap_line_ranges(line, wrap_cols);
+                let row_h = visual_row_height(line, Some(typography), false, None, code_state);
+                let line_wrap_cols = if is_code_line {
+                    wrap_cols_for_line(&classified, typography, wrap_cols)
+                } else {
+                    wrap_cols
+                };
+                let ranges = wrap_line_ranges(line, line_wrap_cols);
                 let sub_count = ranges.len();
                 let plans = ranges
                     .iter()
@@ -530,6 +532,7 @@ impl PluginCatalogView {
                             char_start,
                             char_end,
                         };
+                        let row_font = if is_code_line { code_font } else { font };
                         let shaped = shape_row(
                             window.text_system(),
                             line,
@@ -538,8 +541,9 @@ impl PluginCatalogView {
                             false,
                             &InlineReveal::None,
                             typography,
-                            font,
+                            row_font,
                             row_char_w,
+                            scale,
                         );
                         ReadmeRowPlan {
                             sub_idx,
@@ -563,6 +567,7 @@ impl PluginCatalogView {
                             None,
                             line_idx,
                             plan.row_h,
+                            false,
                         )
                     })
                 });
@@ -612,7 +617,7 @@ impl PluginCatalogView {
                     false,
                     &typography.headings,
                     theme,
-                    font,
+                    if is_table { table_font } else { font },
                     None,
                     None,
                     false,
@@ -636,6 +641,7 @@ impl PluginCatalogView {
                     false,
                     "catalog-readme",
                     code_body_lines,
+                    typography.base_font_size,
                 )
                 .into_any_element();
 
@@ -651,8 +657,20 @@ impl PluginCatalogView {
                     .w_full()
                     .h(px(plan.row_h))
                     .line_height(px(plan.row_h))
-                    .font_family(font.clone())
-                    .text_size(px(typography.base_font_size))
+                    .font_family(if is_code_line {
+                        code_font.clone()
+                    } else if is_table {
+                        table_font.clone()
+                    } else {
+                        font.clone()
+                    })
+                    .text_size(px(if is_code_line {
+                        typography.code_font_size
+                    } else if is_table {
+                        typography.table_font_size
+                    } else {
+                        typography.base_font_size
+                    }))
                     .whitespace_nowrap();
                 if is_opening_fence {
                     row = row.bg(theme.code_bg).rounded_t_md();

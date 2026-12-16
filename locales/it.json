@@ -40,7 +40,8 @@
       "plugin_settings": "Impostazioni del plugin",
       "editor_toolbar": "Barra degli strumenti dell'editor",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "Impostazioni dell'interfaccia",
@@ -111,6 +112,16 @@
       "font_family_desc": "Carattere a spaziatura fissa o proporzionale",
       "font_size": "Dimensione carattere dell'editor",
       "font_size_desc": "Dimensione del carattere per la lettura e la modifica",
+      "code_font_family": "Carattere dei blocchi di codice",
+      "code_font_family_desc": "Famiglia di caratteri per il codice nei blocchi di codice, indipendente dal carattere dell’editor",
+      "code_font_follow": "Come nell’editor",
+      "code_font_size": "Dimensione carattere dei blocchi di codice",
+      "code_font_size_desc": "Dimensione del testo del codice nei blocchi di codice, indipendente dalla dimensione del testo dell'editor",
+      "table_font_family": "Carattere delle tabelle",
+      "table_font_family_desc": "Famiglia di caratteri per il testo nelle celle della tabella, indipendente dal carattere dell’editor",
+      "table_font_follow": "Come nell’editor",
+      "table_font_size": "Dimensione carattere delle tabelle",
+      "table_font_size_desc": "Dimensione del testo nelle celle della tabella, indipendente dalla dimensione del testo dell'editor",
       "line_height": "Altezza della linea",
       "line_height_desc": "Interlinea nell'editor",
       "line_numbers": "Numeri di riga",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "Mostra le zone di limite larghezza",
           "desc": "Fasce chiare su entrambi i lati della colonna della nota. Se disattivato, l'evidenziazione della riga corrente copre tutta la larghezza dell'editor"
+        },
+        "codeFontSize": {
+          "title": "Dimensione carattere dei blocchi di codice",
+          "desc": "Dimensione in pixel delle righe di codice, indipendente dalla dimensione base dell'editor"
+        },
+        "tableFontSize": {
+          "title": "Dimensione carattere delle tabelle",
+          "desc": "Dimensione in pixel del testo delle celle della tabella, indipendente dalla dimensione base dell'editor"
         },
         "fontSizeBase": {
           "title": "Dimensione carattere dell'editor",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "Impossibile salvare l'immagine",
       "broken": "Immagine non trovata",
       "large_file": "Immagine grande inserita così com'è",
-      "drop_not_image": "È possibile inserire solo file di immagine"
+      "drop_not_image": "È possibile inserire solo file di immagine",
+      "layers_empty": "Nessun livello"
     },
     "create_note": "Crea una nota",
     "open_file": "Vai al dossier",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

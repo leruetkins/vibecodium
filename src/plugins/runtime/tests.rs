@@ -1642,3 +1642,138 @@
 
         let _ = handle.host_events_tx.unbounded_send(HostEvent::Unload);
     }
+
+    #[test]
+    fn test_modal_reopen_clears_old_element_ids_from_registry() {
+        let manifest = PluginManifest {
+            id: "modal-reopen-plugin".into(),
+            name: "Modal Reopen Test".into(),
+            version: "1.0.0".into(),
+            min_app_version: None,
+            description: "".into(),
+            author: "".into(),
+            permissions: PluginPermissions::default(),
+        };
+
+        let (api_tx, mut api_rx) = unbounded();
+        let snapshot = Arc::new(arc_swap::ArcSwap::from_pointee(Snapshot::default()));
+
+        let script = r#"
+            const { Modal, Plugin } = require("obsidian");
+            class TestModal extends Modal {
+                onOpen() {
+                    this.contentEl.empty();
+                    this.contentEl.createEl("div", { text: "Header" });
+                    this.contentEl.createEl("div", { text: "Stats" });
+                    const list = this.contentEl.createEl("div");
+                    const cb = list.createEl("input", { type: "checkbox" });
+                    cb.addEventListener("change", () => {
+                        const btn = document.getElementById("ef-delete-btn");
+                        if (btn) {
+                            btn.disabled = !cb.checked;
+                            btn.textContent = cb.checked ? "Delete (1)" : "Delete (0)";
+                        }
+                    });
+                    const footer = this.contentEl.createEl("div");
+                    footer.createEl("button", {
+                        attr: { id: "ef-delete-btn", disabled: "true" },
+                        text: "Delete (0)"
+                    });
+                }
+                onClose() {
+                    this.contentEl.empty();
+                }
+            }
+            module.exports = class ReopenPlugin extends Plugin {
+                onload() {
+                    this.addCommand({
+                        id: "open-modal",
+                        name: "Open Modal",
+                        callback: () => new TestModal(this.app).open()
+                    });
+                }
+            };
+        "#;
+
+        let handle = spawn_plugin_runtime(manifest, script.to_string(), api_tx, snapshot).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+
+        // 1. Open modal #1
+        let _ = handle.host_events_tx.unbounded_send(HostEvent::ExecuteCommand {
+            command_id: "modal-reopen-plugin:open-modal".into(),
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        while api_rx.try_recv().is_ok() {}
+
+        // 2. Close modal #1 (must clean all 4 children, including footer at index 3)
+        let _ = handle.host_events_tx.unbounded_send(HostEvent::UiEvent {
+            view_id: 1,
+            node_id: "modal".into(),
+            event: "close".into(),
+            value: None,
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        while api_rx.try_recv().is_ok() {}
+
+        // 3. Re-open modal #2 and extract its checkbox id
+        let _ = handle.host_events_tx.unbounded_send(HostEvent::ExecuteCommand {
+            command_id: "modal-reopen-plugin:open-modal".into(),
+        });
+        std::thread::sleep(Duration::from_millis(50));
+
+        fn find_checkbox_id(node: &crate::plugins::ui::UiNode) -> Option<String> {
+            match node {
+                crate::plugins::ui::UiNode::Checkbox { id, .. } => Some(id.clone()),
+                crate::plugins::ui::UiNode::Column { children, .. }
+                | crate::plugins::ui::UiNode::Row { children, .. } => {
+                    children.iter().find_map(find_checkbox_id)
+                }
+                crate::plugins::ui::UiNode::Styled { child, .. } => find_checkbox_id(child),
+                _ => None,
+            }
+        }
+        fn find_delete_btn(node: &crate::plugins::ui::UiNode) -> Option<(String, bool)> {
+            match node {
+                crate::plugins::ui::UiNode::Button { label, disabled, .. } if label.starts_with("Delete") => {
+                    Some((label.clone(), *disabled))
+                }
+                crate::plugins::ui::UiNode::Column { children, .. }
+                | crate::plugins::ui::UiNode::Row { children, .. } => {
+                    children.iter().find_map(find_delete_btn)
+                }
+                crate::plugins::ui::UiNode::Styled { child, .. } => find_delete_btn(child),
+                _ => None,
+            }
+        }
+
+        let mut checkbox_id = None;
+        while let Ok(call) = api_rx.try_recv() {
+            if let ApiRequest::SetViewTree { view_id: 1, tree } = call.request {
+                if let Some(id) = find_checkbox_id(&tree) {
+                    checkbox_id = Some(id);
+                }
+            }
+        }
+        let cb_id = checkbox_id.expect("Modal #2 checkbox id should exist");
+
+        // 4. Check the box in modal #2: document.getElementById("ef-delete-btn") must target modal #2's button
+        let _ = handle.host_events_tx.unbounded_send(HostEvent::UiEvent {
+            view_id: 1,
+            node_id: cb_id,
+            event: "change".into(),
+            value: Some("true".into()),
+        });
+        std::thread::sleep(Duration::from_millis(50));
+
+        let mut latest_btn = None;
+        while let Ok(call) = api_rx.try_recv() {
+            if let ApiRequest::SetViewTree { view_id: 1, tree } = call.request {
+                if let Some(btn) = find_delete_btn(&tree) {
+                    latest_btn = Some(btn);
+                }
+            }
+        }
+        assert_eq!(latest_btn, Some(("Delete (1)".to_string(), false)));
+
+        let _ = handle.host_events_tx.unbounded_send(HostEvent::Unload);
+    }

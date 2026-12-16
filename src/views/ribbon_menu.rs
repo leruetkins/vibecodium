@@ -63,7 +63,7 @@ impl AppView {
             ("ribbon-graph", icons::ICON_GRAPH),
             ("ribbon-canvas", icons::ICON_CANVAS),
             ("ribbon-new-note", icons::ICON_NOTE_CREATE),
-            ("ribbon-calendar", icons::ICON_CALENDAR),
+            ("ribbon-calendar", icons::ICON_CALENDAR_PLUS),
             ("ribbon-template", icons::ICON_COPY),
             ("ribbon-commands", icons::ICON_TERMINAL),
             ("ribbon-drawing", icons::ICON_DRAWING),

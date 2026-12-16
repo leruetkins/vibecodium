@@ -132,6 +132,27 @@ pub fn resolve_for_note(
     Some(image)
 }
 
+/// Computes the row height for an image block given a display size.
+/// Shared by lock_height and live interactive resize drag.
+pub fn block_height_for_size(
+    edit: &ImageEdit,
+    width: f32,
+    height: f32,
+    show_original: bool,
+) -> f32 {
+    // Captions are hidden while the full original is shown for editing; the
+    // row then matches the picture exactly so the floating frame lines up.
+    let caption = if show_original {
+        0.0
+    } else {
+        // The caption slot is always at least as tall as the inline editor, so
+        // opening it never moves the picture or the text below.
+        let content = (caption_height(edit, width) - 6.0).max(0.0);
+        content.max(CAPTION_SLOT_H) + 6.0 + CAPTION_SEPARATION
+    };
+    (height + caption + BLOCK_PADDING * 2.0 + TOOLBAR_RESERVE).max(MIN_BLOCK_HEIGHT)
+}
+
 /// Height of an image block, in px, for the visual-row height index.
 pub fn block_height(
     note_path: &Path,
@@ -147,17 +168,7 @@ pub fn block_height(
     let crop = if show_original { None } else { visible_crop(&edit, natural) };
     let visible = crop.map_or(natural, |crop| crop.visible_size());
     let (width, height) = reference.display_size(visible, text_width(wrap_cols));
-    // Captions are hidden while the full original is shown for editing; the
-    // row then matches the picture exactly so the floating frame lines up.
-    let caption = if show_original {
-        0.0
-    } else {
-        // The caption slot is always at least as tall as the inline editor, so
-        // opening it never moves the picture or the text below.
-        let content = (caption_height(&edit, width) - 6.0).max(0.0);
-        content.max(CAPTION_SLOT_H) + 6.0 + CAPTION_SEPARATION
-    };
-    Some((height + caption + BLOCK_PADDING * 2.0 + TOOLBAR_RESERVE).max(MIN_BLOCK_HEIGHT))
+    Some(block_height_for_size(&edit, width, height, show_original))
 }
 
 /// Height of the inline caption editor content (field row + breathing room).

@@ -40,7 +40,8 @@
       "plugin_settings": "Ustawienia wtyczki",
       "editor_toolbar": "Pasek narzędzi edytora",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "Ustawienia interfejsu",
@@ -111,6 +112,16 @@
       "font_family_desc": "Czcionka o stałej szerokości lub proporcjonalna",
       "font_size": "Rozmiar czcionki edytora",
       "font_size_desc": "Rozmiar czcionki do czytania i edytowania",
+      "code_font_family": "Czcionka bloków kodu",
+      "code_font_family_desc": "Rodzina czcionek dla kodu w blokach kodu, niezależna od czcionki edytora",
+      "code_font_follow": "Jak w edytorze",
+      "code_font_size": "Rozmiar czcionki bloków kodu",
+      "code_font_size_desc": "Rozmiar tekstu kodu w blokach kodu, niezależny od rozmiaru tekstu edytora",
+      "table_font_family": "Czcionka tabel",
+      "table_font_family_desc": "Rodzina czcionek dla tekstu w komórkach tabel, niezależna od czcionki edytora",
+      "table_font_follow": "Jak w edytorze",
+      "table_font_size": "Rozmiar czcionki tabel",
+      "table_font_size_desc": "Rozmiar tekstu w komórkach tabel, niezależny od rozmiaru tekstu edytora",
       "line_height": "Wysokość linii",
       "line_height_desc": "Odstępy między wierszami w edytorze",
       "line_numbers": "Numery linii",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "Pokaż strefy ograniczenia szerokości",
           "desc": "Blade pasy po obu stronach kolumny notatki. Gdy wyłączone, podświetlenie bieżącej linii rozciąga się na całą szerokość edytora"
+        },
+        "codeFontSize": {
+          "title": "Rozmiar czcionki bloków kodu",
+          "desc": "Rozmiar w pikselach linii kodu, niezależny od bazowego rozmiaru edytora"
+        },
+        "tableFontSize": {
+          "title": "Rozmiar czcionki tabel",
+          "desc": "Rozmiar w pikselach tekstu komórek tabel, niezależny od bazowego rozmiaru edytora"
         },
         "fontSizeBase": {
           "title": "Rozmiar czcionki edytora",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "Nie można zapisać obrazu",
       "broken": "Nie znaleziono obrazu",
       "large_file": "Duży obraz wstawiony tak, jak jest",
-      "drop_not_image": "Można wstawiać tylko pliki obrazów"
+      "drop_not_image": "Można wstawiać tylko pliki obrazów",
+      "layers_empty": "Brak warstw"
     },
     "create_note": "Utwórz notatkę",
     "open_file": "Przejdź do pliku",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

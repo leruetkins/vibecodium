@@ -40,7 +40,8 @@
       "plugin_settings": "Eklenti ayarları",
       "editor_toolbar": "Düzenleyici Araç Çubuğu",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "Arayüz Ayarları",
@@ -111,6 +112,16 @@
       "font_family_desc": "Tek aralıklı veya orantılı yazı tipi",
       "font_size": "Düzenleyici Yazı Tipi Boyutu",
       "font_size_desc": "Okuma ve düzenleme için yazı tipi boyutu",
+      "code_font_family": "Kod bloğu yazı tipi",
+      "code_font_family_desc": "Kod bloklarındaki kod için yazı tipi ailesi, düzenleyici yazı tipinden bağımsız",
+      "code_font_follow": "Düzenleyiciyle aynı",
+      "code_font_size": "Kod bloğu yazı tipi boyutu",
+      "code_font_size_desc": "Kod bloklarındaki kodun yazı tipi boyutu, düzenleyici metin boyutundan bağımsız",
+      "table_font_family": "Tablo yazı tipi",
+      "table_font_family_desc": "Tablo hücrelerindeki metin için yazı tipi ailesi, düzenleyici yazı tipinden bağımsız",
+      "table_font_follow": "Düzenleyiciyle aynı",
+      "table_font_size": "Tablo yazı tipi boyutu",
+      "table_font_size_desc": "Tablo hücrelerindeki metnin yazı tipi boyutu, düzenleyici metin boyutundan bağımsız",
       "line_height": "Satır Yüksekliği",
       "line_height_desc": "Düzenleyicide satır aralığı",
       "line_numbers": "Satır Numaraları",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "Genişlik sınırı bölgelerini göster",
           "desc": "Not sütununun iki yanında soluk şeritler. Kapalıyken geçerli satır vurgusu editörün tam genişliğine yayılır"
+        },
+        "codeFontSize": {
+          "title": "Kod Bloğu Yazı Tipi Boyutu",
+          "desc": "Kod bloğu satırlarının piksel cinsinden yazı tipi boyutu, düzenleyicinin temel boyutundan bağımsız"
+        },
+        "tableFontSize": {
+          "title": "Tablo Yazı Tipi Boyutu",
+          "desc": "Tablo hücresi metninin piksel cinsinden yazı tipi boyutu, düzenleyicinin temel boyutundan bağımsız"
         },
         "fontSizeBase": {
           "title": "Düzenleyici Yazı Tipi Boyutu",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "Resim kaydedilemiyor",
       "broken": "Resim bulunamadı",
       "large_file": "Büyük resim olduğu gibi eklendi",
-      "drop_not_image": "Yalnızca resim dosyaları eklenebilir"
+      "drop_not_image": "Yalnızca resim dosyaları eklenebilir",
+      "layers_empty": "Katman yok"
     },
     "create_note": "Not oluştur",
     "open_file": "Dosyaya git",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

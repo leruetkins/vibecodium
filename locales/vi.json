@@ -40,7 +40,8 @@
       "plugin_settings": "Cài đặt plugin",
       "editor_toolbar": "Thanh công cụ soạn thảo",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "Cài đặt giao diện",
@@ -111,6 +112,16 @@
       "font_family_desc": "Phông chữ đơn cách hoặc tỷ lệ",
       "font_size": "Cỡ chữ của trình soạn thảo",
       "font_size_desc": "Cỡ chữ để đọc và chỉnh sửa",
+      "code_font_family": "Phông chữ khối mã",
+      "code_font_family_desc": "Họ phông chữ cho mã trong khối mã, độc lập với phông chữ của trình soạn thảo",
+      "code_font_follow": "Giống trình soạn thảo",
+      "code_font_size": "Cỡ chữ khối mã",
+      "code_font_size_desc": "Cỡ chữ của mã trong khối mã, độc lập với cỡ chữ văn bản của trình soạn thảo",
+      "table_font_family": "Phông chữ bảng",
+      "table_font_family_desc": "Họ phông chữ cho văn bản trong ô bảng, độc lập với phông chữ của trình soạn thảo",
+      "table_font_follow": "Giống trình soạn thảo",
+      "table_font_size": "Cỡ chữ bảng",
+      "table_font_size_desc": "Cỡ chữ của văn bản trong ô bảng, độc lập với cỡ chữ văn bản của trình soạn thảo",
       "line_height": "Chiều cao dòng",
       "line_height_desc": "Khoảng cách dòng trong trình soạn thảo",
       "line_numbers": "Số dòng",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "Hiển thị vùng giới hạn chiều rộng",
           "desc": "Dải nhạt ở hai bên cột ghi chú. Khi tắt, vùng sáng dòng hiện tại trải rộng toàn bộ chiều rộng trình soạn thảo"
+        },
+        "codeFontSize": {
+          "title": "Cỡ chữ khối mã",
+          "desc": "Cỡ chữ theo pixel của các dòng mã, độc lập với cỡ chữ cơ sở của trình soạn thảo"
+        },
+        "tableFontSize": {
+          "title": "Cỡ chữ bảng",
+          "desc": "Cỡ chữ theo pixel của văn bản trong ô bảng, độc lập với cỡ chữ cơ sở của trình soạn thảo"
         },
         "fontSizeBase": {
           "title": "Cỡ chữ của trình soạn thảo",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "Không thể lưu hình ảnh",
       "broken": "Không tìm thấy hình ảnh",
       "large_file": "Hình ảnh lớn được chèn nguyên trạng",
-      "drop_not_image": "Chỉ có thể chèn tập tin hình ảnh"
+      "drop_not_image": "Chỉ có thể chèn tập tin hình ảnh",
+      "layers_empty": "Không có lớp nào"
     },
     "create_note": "Tạo ghi chú",
     "open_file": "Đi đến tập tin",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

@@ -2,10 +2,11 @@
 //! per-row markdown renderer the editor uses, including mouse selection and
 //! clipboard copy.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, Context, IntoElement, MouseButton, ScrollWheelEvent, Window};
@@ -18,8 +19,47 @@ use crate::markdown::{InlineReveal, VisualRow};
 use crate::workspace::{EditorViewState, TabId};
 
 const PREVIEW_PAD: f32 = 18.0;
+const CALENDAR_PREVIEW_PAD: f32 = 10.0;
 const PREVIEW_HEADER_H: f32 = 48.0;
 const PREVIEW_SCROLLBAR_LANE: f32 = 14.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PreviewTarget {
+    Modal,
+    Calendar,
+}
+
+impl PreviewTarget {
+    pub(crate) fn body_id(self) -> &'static str {
+        match self {
+            Self::Modal => "note-preview-body",
+            Self::Calendar => "calendar-note-preview-body",
+        }
+    }
+
+    pub(crate) fn scrollbar_track_id(self) -> &'static str {
+        match self {
+            Self::Modal => "note-preview-scrollbar",
+            Self::Calendar => "calendar-note-preview-scrollbar",
+        }
+    }
+
+    pub(crate) fn row_id_prefix(self) -> &'static str {
+        match self {
+            Self::Modal => "note-preview-row",
+            Self::Calendar => "calendar-note-preview-row",
+        }
+    }
+
+    pub(crate) fn line_id(self, v_idx: usize) -> gpui::ElementId {
+        match self {
+            Self::Modal => gpui::ElementId::Name(format!("note-preview-line-{}", v_idx).into()),
+            Self::Calendar => {
+                gpui::ElementId::Name(format!("calendar-note-preview-line-{}", v_idx).into())
+            }
+        }
+    }
+}
 
 pub struct NotePreviewState {
     pub path: PathBuf,
@@ -33,6 +73,9 @@ pub struct NotePreviewState {
     pub is_mouse_selecting: bool,
     pub drag_started: bool,
     pub mouse_down: Option<(f32, f32)>,
+    pub(crate) body_bounds: Rc<Cell<(f32, f32, f32, f32)>>,
+    pub(crate) source_file_tree_version: u64,
+    pub(crate) source_doc_version: Option<u64>,
 }
 
 struct PreviewLayout {
@@ -42,6 +85,7 @@ struct PreviewLayout {
     body_h: f32,
     text_left: f32,
     content_w: f32,
+    pad: f32,
 }
 
 fn preview_layout(window: &Window) -> PreviewLayout {
@@ -59,6 +103,7 @@ fn preview_layout(window: &Window) -> PreviewLayout {
         body_h,
         text_left: panel_left + PREVIEW_PAD,
         content_w: (panel_w - 2.0 * PREVIEW_PAD - PREVIEW_SCROLLBAR_LANE).max(1.0),
+        pad: PREVIEW_PAD,
     }
 }
 
@@ -245,15 +290,106 @@ impl AppView {
         true
     }
 
-    fn show_note_preview(
+    fn preview_state(&self, target: PreviewTarget) -> Option<&NotePreviewState> {
+        match target {
+            PreviewTarget::Modal => self.note_preview.as_ref(),
+            PreviewTarget::Calendar => self.calendar_note_preview.as_ref(),
+        }
+    }
+
+    fn preview_state_mut(&mut self, target: PreviewTarget) -> Option<&mut NotePreviewState> {
+        match target {
+            PreviewTarget::Modal => self.note_preview.as_mut(),
+            PreviewTarget::Calendar => self.calendar_note_preview.as_mut(),
+        }
+    }
+
+    fn preview_drag(&self, target: PreviewTarget) -> crate::views::scrollbar::ScrollbarDrag {
+        match target {
+            PreviewTarget::Modal => self.note_preview_scrollbar_drag,
+            PreviewTarget::Calendar => self.calendar_preview_scrollbar_drag,
+        }
+    }
+
+    pub(super) fn preview_typography(
+        &self,
+        target: PreviewTarget,
+    ) -> crate::settings::EditorTypography {
+        match target {
+            PreviewTarget::Modal => self.editor_typography(),
+            PreviewTarget::Calendar => {
+                let mut compact = self.config.editor.clone();
+                compact.font.font_size_base = 12;
+                compact.line_height = compact.line_height.min(1.35);
+                compact.code_font_size = Some(11);
+                compact.table_font_size = Some(11);
+                compact.headings.h1.font_size = compact.headings.h1.font_size.min(18);
+                compact.headings.h2.font_size = compact.headings.h2.font_size.min(16);
+                compact.headings.h3.font_size = compact.headings.h3.font_size.min(15);
+                compact.headings.h4.font_size = compact.headings.h4.font_size.min(14);
+                compact.headings.h5.font_size = compact.headings.h5.font_size.min(13);
+                compact.headings.h6.font_size = compact.headings.h6.font_size.min(12);
+                crate::settings::EditorTypography::from_editor(&compact)
+            }
+        }
+    }
+
+    pub(super) fn preview_char_width(&self, target: PreviewTarget, cx: &gpui::App) -> f32 {
+        self.editor_char_width_for_size(self.preview_typography(target).base_font_size, cx)
+    }
+
+    fn preview_drag_mut(
         &mut self,
+        target: PreviewTarget,
+    ) -> &mut crate::views::scrollbar::ScrollbarDrag {
+        match target {
+            PreviewTarget::Modal => &mut self.note_preview_scrollbar_drag,
+            PreviewTarget::Calendar => &mut self.calendar_preview_scrollbar_drag,
+        }
+    }
+
+    fn preview_layout_for(&self, target: PreviewTarget, window: &Window) -> PreviewLayout {
+        match target {
+            PreviewTarget::Modal => preview_layout(window),
+            PreviewTarget::Calendar => {
+                let (bx, by, bw, bh) = self
+                    .calendar_note_preview
+                    .as_ref()
+                    .map(|s| s.body_bounds.get())
+                    .unwrap_or((0.0, 0.0, 0.0, 0.0));
+                let fallback_w = (self.sidebar_width - 36.0).max(120.0);
+                let panel_w = if bw > 1.0 { bw } else { fallback_w };
+                let panel_h = if bh > 1.0 { bh } else { 220.0 };
+                PreviewLayout {
+                    panel_w,
+                    panel_h,
+                    body_top: by,
+                    body_h: panel_h.max(1.0),
+                    text_left: bx + CALENDAR_PREVIEW_PAD,
+                    content_w: (panel_w - 2.0 * CALENDAR_PREVIEW_PAD - PREVIEW_SCROLLBAR_LANE)
+                        .max(1.0),
+                    pad: CALENDAR_PREVIEW_PAD,
+                }
+            }
+        }
+    }
+
+    pub(crate) fn preview_document_version(&self, path: &Path) -> Option<u64> {
+        let doc_id = self.state.find_document_by_path(path)?;
+        if !self.state.is_document_loaded(doc_id) {
+            return None;
+        }
+        self.state.documents.get(&doc_id).map(|doc| doc.version)
+    }
+
+    pub(crate) fn build_note_preview_state(
+        &self,
         path: &Path,
         fragment: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(full) = self.preview_document(path) else {
-            return false;
-        };
+        source_file_tree_version: u64,
+    ) -> Option<NotePreviewState> {
+        let full = self.preview_document(path)?;
+        let source_doc_version = self.preview_document_version(path);
         let title = path
             .file_stem()
             .and_then(|name| name.to_str())
@@ -268,7 +404,7 @@ impl AppView {
             None => (full, None),
         };
         let view = EditorViewState::new(TabId::new(), doc.id);
-        self.note_preview = Some(NotePreviewState {
+        Some(NotePreviewState {
             path: path.to_path_buf(),
             title,
             section,
@@ -279,7 +415,24 @@ impl AppView {
             is_mouse_selecting: false,
             drag_started: false,
             mouse_down: None,
-        });
+            body_bounds: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
+            source_file_tree_version,
+            source_doc_version,
+        })
+    }
+
+    fn show_note_preview(
+        &mut self,
+        path: &Path,
+        fragment: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(state) =
+            self.build_note_preview_state(path, fragment, self.state.file_tree_version)
+        else {
+            return false;
+        };
+        self.note_preview = Some(state);
         self.note_preview_scrollbar_drag.end();
         cx.notify();
         true
@@ -416,23 +569,32 @@ impl AppView {
         }
     }
 
-    fn note_preview_max_scroll(&self, body_h: f32) -> f64 {
-        let Some(state) = self.note_preview.as_ref() else {
+    fn note_preview_max_scroll_for(&self, target: PreviewTarget, body_h: f32) -> f64 {
+        let Some(state) = self.preview_state(target) else {
             return 0.0;
         };
         Self::editor_max_scroll(state.view.total_height(), f64::from(body_h))
     }
 
-    /// Rebuilds the visual cache for the card's panel width and clamps the
-    /// scroll to the freshly measured content.
+    /// Rebuilds the visual cache for the preview panel width and clamps scroll
+    /// to the freshly measured content.
     pub(super) fn prepare_note_preview(&mut self, window: &Window, cx: &gpui::App) {
-        let layout = preview_layout(window);
-        let typography = self.editor_typography();
+        self.prepare_note_preview_for(PreviewTarget::Modal, window, cx);
+    }
+
+    pub(crate) fn prepare_note_preview_for(
+        &mut self,
+        target: PreviewTarget,
+        window: &Window,
+        cx: &gpui::App,
+    ) {
+        let layout = self.preview_layout_for(target, window);
+        let typography = self.preview_typography(target);
         let wrap_cols = {
-            let char_w = self.editor_char_width(cx).max(1.0);
+            let char_w = self.preview_char_width(target, cx).max(1.0);
             ((layout.content_w / char_w).floor() as usize).max(8)
         };
-        let Some(state) = self.note_preview.as_mut() else {
+        let Some(state) = self.preview_state_mut(target) else {
             return;
         };
         let anchor_line = state
@@ -457,13 +619,23 @@ impl AppView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.note_preview_scrollbar_drag.active {
+        self.handle_note_preview_scrollbar_drag_in(PreviewTarget::Modal, pointer_y, window, cx);
+    }
+
+    pub(crate) fn handle_note_preview_scrollbar_drag_in(
+        &mut self,
+        target: PreviewTarget,
+        pointer_y: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = self.preview_drag(target);
+        if !drag.active {
             return;
         }
-        let layout = preview_layout(window);
-        let max = self.note_preview_max_scroll(layout.body_h) as f32;
-        let drag = self.note_preview_scrollbar_drag;
-        let Some(state) = self.note_preview.as_mut() else {
+        let layout = self.preview_layout_for(target, window);
+        let max = self.note_preview_max_scroll_for(target, layout.body_h) as f32;
+        let Some(state) = self.preview_state_mut(target) else {
             return;
         };
         let style = crate::views::scrollbar::ScrollbarStyle::default();
@@ -476,36 +648,38 @@ impl AppView {
         ) else {
             return;
         };
-        let target = geometry
+        let next_scroll = geometry
             .offset_after_drag(&drag, pointer_y)
             .clamp(0.0, max);
-        state.scroll_top = f64::from(target);
+        state.scroll_top = f64::from(next_scroll);
         cx.notify();
     }
 
-    fn set_note_preview_scroll(
+    fn set_note_preview_scroll_in(
         &mut self,
+        target: PreviewTarget,
         scroll: f64,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let layout = preview_layout(window);
-        let max = self.note_preview_max_scroll(layout.body_h);
-        if let Some(state) = self.note_preview.as_mut() {
+        let layout = self.preview_layout_for(target, window);
+        let max = self.note_preview_max_scroll_for(target, layout.body_h);
+        if let Some(state) = self.preview_state_mut(target) {
             state.scroll_top = scroll.clamp(0.0, max);
             cx.notify();
         }
     }
 
-    fn handle_note_preview_wheel(
+    fn handle_note_preview_wheel_in(
         &mut self,
+        target: PreviewTarget,
         event: &ScrollWheelEvent,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let layout = preview_layout(window);
-        let row_h = f64::from(self.editor_typography().row_height);
-        let Some(state) = self.note_preview.as_mut() else {
+        let layout = self.preview_layout_for(target, window);
+        let row_h = f64::from(self.preview_typography(target).row_height);
+        let Some(state) = self.preview_state_mut(target) else {
             return;
         };
         let delta = match event.delta {

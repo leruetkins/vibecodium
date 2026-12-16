@@ -460,3 +460,57 @@ use gpui::{div, px};
         }
         println!("  style props: {:?}", total.style_props);
     }
+
+    #[test]
+    fn style_parses_flex_and_borders_and_round_trips() {
+        let raw = BTreeMap::from([
+            ("display".to_string(), "flex".to_string()),
+            ("justifyContent".to_string(), "space-between".to_string()),
+            ("alignItems".to_string(), "flex-start".to_string()),
+            ("gap".to_string(), "12px".to_string()),
+            ("flex".to_string(), "1".to_string()),
+            ("flexShrink".to_string(), "0".to_string()),
+            ("border".to_string(), "1px solid #313244".to_string()),
+            ("borderBottom".to_string(), "none".to_string()),
+            ("boxShadow".to_string(), "inset 3px 0 0 #7c3aed".to_string()),
+            ("overflowY".to_string(), "auto".to_string()),
+        ]);
+        let style = NodeStyle::from_map(&raw);
+        assert_eq!(style.flex_direction, Some(StyleFlexDirection::Row));
+        assert_eq!(style.justify_content, Some(StyleJustifyContent::SpaceBetween));
+        assert_eq!(style.align_items, Some(StyleAlignItems::FlexStart));
+        assert_eq!(style.gap, Some(12.0));
+        assert_eq!(style.flex_grow, Some(1.0));
+        assert_eq!(style.flex_shrink, Some(0.0));
+        assert_eq!(
+            style.border_widths,
+            Some(Sides { top: 1.0, right: 1.0, bottom: 0.0, left: 1.0 })
+        );
+        assert_eq!(style.border_color, Some(0x3132_44ff));
+        assert_eq!(style.inset_left_bar, Some(InsetLeftBar { width: 3.0, color: Some(0x7c3a_edff) }));
+        assert!(style.overflow_scroll);
+        assert!(!style.overflow_hidden);
+
+        let theme_bar = NodeStyle::from_map(&BTreeMap::from([(
+            "boxShadow".to_string(),
+            "inset 3px 0 0 theme-accent".to_string(),
+        )]));
+        assert_eq!(theme_bar.inset_left_bar, Some(InsetLeftBar { width: 3.0, color: None }));
+        let theme_bar_json = serde_json::to_string(&theme_bar).unwrap();
+        let theme_bar_back: NodeStyle = serde_json::from_str(&theme_bar_json).unwrap();
+        assert_eq!(theme_bar, theme_bar_back);
+        assert!(style.affects_layout());
+
+        let node = UiNode::Styled {
+            style: style.clone(),
+            child: Box::new(UiNode::Row {
+                id: None,
+                class: Some("ef-body".into()),
+                gap: Gap::Small,
+                children: vec![],
+            }),
+        };
+        let json = serde_json::to_string(&node).unwrap();
+        let back: UiNode = serde_json::from_str(&json).unwrap();
+        assert_eq!(node, back, "flex/border round-trip drifted: {json}");
+    }

@@ -273,5 +273,8 @@ pub struct CaptionEditorState {
     pub position: String,
     pub numbered: bool,
     pub position_menu_open: bool,
+    /// Window-space bounds of the deferred position dropdown, so clicking an
+    /// option outside the editor box does not trigger `on_mouse_down_out`.
+    pub position_menu_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 

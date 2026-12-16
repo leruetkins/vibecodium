@@ -325,6 +325,18 @@ pub struct EditorSettings {
     /// Color (hex or preset name) of the document title input above the editor.
     #[serde(default = "default_title_color")]
     pub title_color: String,
+    /// Font size (px) of code block body lines. `None` follows the editor base
+    /// size, so code blocks keep scaling with the note until a size is chosen.
+    pub code_font_size: Option<u32>,
+    /// Font family of code block body lines. `None` follows the editor font
+    /// family, so code blocks keep the editor typeface until a family is chosen.
+    pub code_font_family: Option<String>,
+    /// Font size (px) of table cell text. `None` follows the editor base size,
+    /// so tables keep scaling with the note until a size is chosen.
+    pub table_font_size: Option<u32>,
+    /// Font family of table cell text. `None` follows the editor font family,
+    /// so tables keep the editor typeface until a family is chosen.
+    pub table_font_family: Option<String>,
     #[serde(flatten)]
     pub font: FontSettings,
 }
@@ -366,6 +378,10 @@ impl Default for EditorSettings {
             title_align: TitleAlignment::WindowLeft,
             title_font_size: default_title_font_size(),
             title_color: default_title_color(),
+            code_font_size: None,
+            code_font_family: None,
+            table_font_size: None,
+            table_font_family: None,
             font: FontSettings {
                 font_family: "iA Writer Mono".to_string(),
                 font_weight: 400,
@@ -1355,6 +1371,42 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         setting_type: SettingType::U32,
     },
     SettingDescriptor {
+        id: "editor.codeFontSize",
+        tab_id: "editor",
+        title_key: "settings.registry.editor.codeFontSize.title",
+        desc_key: "settings.registry.editor.codeFontSize.desc",
+        keywords: &["code", "font", "size", "block", "код", "шрифт", "размер", "блок"],
+        aliases: &["editor.code_font_size"],
+        setting_type: SettingType::U32,
+    },
+    SettingDescriptor {
+        id: "editor.codeFontFamily",
+        tab_id: "editor",
+        title_key: "settings.editor.code_font_family",
+        desc_key: "settings.editor.code_font_family_desc",
+        keywords: &["code", "font", "family", "block", "код", "шрифт", "гарнитура", "блок"],
+        aliases: &["editor.code_font_family"],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
+        id: "editor.tableFontSize",
+        tab_id: "editor",
+        title_key: "settings.registry.editor.tableFontSize.title",
+        desc_key: "settings.registry.editor.tableFontSize.desc",
+        keywords: &["table", "font", "size", "cell", "таблица", "шрифт", "размер", "ячейка"],
+        aliases: &["editor.table_font_size"],
+        setting_type: SettingType::U32,
+    },
+    SettingDescriptor {
+        id: "editor.tableFontFamily",
+        tab_id: "editor",
+        title_key: "settings.editor.table_font_family",
+        desc_key: "settings.editor.table_font_family_desc",
+        keywords: &["table", "font", "family", "cell", "таблица", "шрифт", "гарнитура", "ячейка"],
+        aliases: &["editor.table_font_family"],
+        setting_type: SettingType::String,
+    },
+    SettingDescriptor {
         id: "editor.fontFamily",
         tab_id: "editor",
         title_key: "settings.registry.editor.fontFamily.title",
@@ -1960,6 +2012,24 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         keywords: &[],
         aliases: &[],
         setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "corePlugins.calendar",
+        tab_id: "core-plugins",
+        title_key: "settings.plugins.core.calendar.name",
+        desc_key: "settings.plugins.core.calendar.desc",
+        keywords: &["calendar", "daily", "календарь", "ежедневные"],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "calendar.firstDayOfWeek",
+        tab_id: "calendar",
+        title_key: "settings.calendar.first_day",
+        desc_key: "settings.calendar.first_day_desc",
+        keywords: &["calendar", "week", "monday", "sunday", "календарь", "неделя"],
+        aliases: &[],
+        setting_type: SettingType::String,
     },
     SettingDescriptor {
         id: "folderHierarchy.linkFormat",

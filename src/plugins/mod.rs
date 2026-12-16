@@ -1,5 +1,6 @@
 pub mod api;
 pub mod bridge;
+pub mod calendar;
 pub mod code_block;
 pub mod compat;
 pub mod editor_toolbar;

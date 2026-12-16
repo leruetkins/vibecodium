@@ -92,6 +92,9 @@ impl SettingsTab {
             Self::PluginSettings(name) if name == "folder-hierarchy" => {
                 crate::i18n::t("settings.tabs.folder_hierarchy", lang)
             }
+            Self::PluginSettings(name) if name == "calendar" => {
+                crate::i18n::t("settings.tabs.calendar", lang)
+            }
             Self::PluginSettings(name) => name.clone(),
             _ => crate::i18n::t(self.key(), lang),
         }
@@ -118,6 +121,8 @@ impl SettingsTab {
                     icons::ICON_TYPE
                 } else if name == "folder-hierarchy" {
                     icons::ICON_LAYERS
+                } else if name == "calendar" {
+                    icons::ICON_CALENDAR
                 } else {
                     icons::ICON_SETTINGS
                 }

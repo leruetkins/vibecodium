@@ -878,7 +878,7 @@ impl AppView {
             TableKeyAction::SetCursor(line, col) => {
                 self.state.active_set_cursor_line_col(line, col);
                 self.refresh_view_after_cursor_move();
-                self.scroll_cursor_horizontally_into_view(_window.text_system());
+                self.scroll_cursor_horizontally_into_view(_window.text_system(), _window.scale_factor());
                 cx.notify();
                 return;
             }
@@ -1037,7 +1037,7 @@ impl AppView {
         // otherwise a row created at the very bottom (Enter) stays hidden
         // under the status bar until the next frame's rebuild.
         self.refresh_view_after_cursor_move();
-        self.scroll_cursor_horizontally_into_view(_window.text_system());
+        self.scroll_cursor_horizontally_into_view(_window.text_system(), _window.scale_factor());
         // Decided after the reveal ran: it is the only thing here that moves
         // the scroll, and it writes the final position directly, so the settle
         // frame is needed exactly when that write happened.

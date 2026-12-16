@@ -8,17 +8,31 @@ use super::{EditorSettings, HeadingStyle, HeadingsSettings};
 /// scaled by `base_font_size / REFERENCE_FONT_SIZE`.
 pub const REFERENCE_FONT_SIZE: f32 = 14.0;
 
+/// Bounds of the separate code block font size setting, in px.
+pub const CODE_FONT_SIZE_MIN: u32 = 10;
+pub const CODE_FONT_SIZE_MAX: u32 = 32;
+
+/// Bounds of the separate table font size setting, in px.
+pub const TABLE_FONT_SIZE_MIN: u32 = 10;
+pub const TABLE_FONT_SIZE_MAX: u32 = 32;
+
 /// Editor metrics derived from [`EditorSettings`].
 ///
 /// Row geometry is built without access to the text system, so every height it
 /// needs must come from numbers the settings already carry. `base_font_size` is
 /// the size body text is painted and shaped at; `row_height` and
-/// `table_line_height` are the heights those sizes imply; `headings` holds the
-/// heading sizes already scaled to the same base.
+/// `table_line_height` are the heights those sizes imply; `code_font_size` and
+/// `code_row_height` are the separate metrics of code block body lines;
+/// `table_font_size` and `table_line_height` are the separate metrics of table
+/// cell text; `headings` holds the heading sizes already scaled to the same
+/// base.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorTypography {
     pub base_font_size: f32,
     pub row_height: f32,
+    pub code_font_size: f32,
+    pub code_row_height: f32,
+    pub table_font_size: f32,
     pub table_line_height: f32,
     pub headings: HeadingsSettings,
 }
@@ -27,10 +41,21 @@ impl EditorTypography {
     pub fn from_editor(editor: &EditorSettings) -> Self {
         let base_font_size = (editor.font.font_size_base as f32).clamp(12.0, 32.0);
         let line_height = editor.line_height.clamp(1.2, 2.5);
+        let code_font_size = editor
+            .code_font_size
+            .map(|size| size.clamp(CODE_FONT_SIZE_MIN, CODE_FONT_SIZE_MAX) as f32)
+            .unwrap_or(base_font_size);
+        let table_font_size = editor
+            .table_font_size
+            .map(|size| size.clamp(TABLE_FONT_SIZE_MIN, TABLE_FONT_SIZE_MAX) as f32)
+            .unwrap_or(base_font_size);
         Self {
             base_font_size,
             row_height: device_grid_row(base_font_size * line_height),
-            table_line_height: device_grid_row(base_font_size * 20.0 / REFERENCE_FONT_SIZE),
+            code_font_size,
+            code_row_height: device_grid_row(code_font_size * line_height),
+            table_font_size,
+            table_line_height: device_grid_row(table_font_size * 20.0 / REFERENCE_FONT_SIZE),
             headings: scaled_headings(&editor.headings, base_font_size),
         }
     }
@@ -43,6 +68,9 @@ impl EditorTypography {
         Self {
             base_font_size: REFERENCE_FONT_SIZE,
             row_height: 24.0,
+            code_font_size: REFERENCE_FONT_SIZE,
+            code_row_height: 24.0,
+            table_font_size: REFERENCE_FONT_SIZE,
             table_line_height: 20.0,
             headings: HeadingsSettings::default(),
         }

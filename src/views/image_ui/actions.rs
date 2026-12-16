@@ -724,25 +724,21 @@ impl AppView {
         };
         let dx = f32::from(position.x) - drag.start.0;
         let dy = f32::from(position.y) - drag.start.1;
-        let (start_w, start_h) = drag.start_size;
-        let mut width = start_w + drag.sign.0 * dx;
-        let mut height = start_h + drag.sign.1 * dy;
-        if drag.sign.0 == 0.0 {
-            width = start_w;
+        drag.current = compute_drag_size(
+            drag.start_size,
+            (dx, dy),
+            drag.sign,
+            drag.max_width,
+            drag.lock,
+        );
+        if let Some(popover) = self
+            .image_popover
+            .as_mut()
+            .filter(|p| p.line == drag.line && p.kind == ImagePopoverKind::Size)
+        {
+            popover.width.set_text((drag.current.0.round() as u32).to_string());
+            popover.height.set_text((drag.current.1.round() as u32).to_string());
         }
-        if drag.sign.1 == 0.0 {
-            height = start_h;
-        }
-        width = width.clamp(16.0, drag.max_width.max(16.0));
-        height = height.clamp(16.0, 4000.0);
-        if drag.lock && start_w > 0.0 && start_h > 0.0 {
-            if drag.sign.0 != 0.0 {
-                height = (width * start_h / start_w).clamp(16.0, 4000.0);
-            } else {
-                width = (height * start_w / start_h).clamp(16.0, drag.max_width.max(16.0));
-            }
-        }
-        drag.current = (width.round(), height.round());
         self.size_drag = Some(drag);
         cx.notify();
     }
@@ -782,11 +778,18 @@ impl AppView {
                 }
             }
         }
+        if let Some(view) = self.state.active_view_mut() {
+            view.visual_cache_dirty = true;
+        }
         cx.notify();
     }
 
     pub fn close_image_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.size_drag = None;
+        if self.size_drag.take().is_some() {
+            if let Some(view) = self.state.active_view_mut() {
+                view.visual_cache_dirty = true;
+            }
+        }
         if self.image_popover.take().is_some() {
             window.focus(&self.focus_handle);
             cx.notify();

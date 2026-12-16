@@ -15,14 +15,22 @@ impl AppView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let radius = if image.show_original { 0.0 } else { image.radius_px() };
-        let width = image.width;
-        let height = image.height;
         let hover_line = line_idx;
         let editing = self
             .image_editor
             .as_ref()
             .filter(|editor| editor.line == line_idx && editor.target == image.reference.target);
+        let active_drag = self
+            .size_drag
+            .as_ref()
+            .filter(|drag| drag.line == line_idx && editing.is_none());
+        let width = active_drag.map_or(image.width, |drag| drag.current.0);
+        let height = active_drag.map_or(image.height, |drag| drag.current.1);
+        let radius = if image.show_original {
+            0.0
+        } else {
+            crate::images::radius_px(&image.edit, width, height)
+        };
         let editing_annotate = editing
             .map(|editor| editor.mode == crate::views::image_editor::ImageEditorMode::Annotate)
             .unwrap_or(false);
@@ -35,10 +43,18 @@ impl AppView {
             .caption_editor
             .as_ref()
             .is_some_and(|state| state.line == line_idx && state.path == image.path);
-        let caption_above_side = caption
+        let caption_above_side = if let Some(state) = self
+            .caption_editor
             .as_ref()
-            .map(|(_, position)| position == "above")
-            .unwrap_or(self.config.images.caption_position == "above");
+            .filter(|state| state.line == line_idx && state.path == image.path)
+        {
+            state.position == "above"
+        } else {
+            caption
+                .as_ref()
+                .map(|(_, position)| position == "above")
+                .unwrap_or(self.config.images.caption_position == "above")
+        };
         let caption_text = caption.as_ref().map(|(text, _)| text.clone());
         // Same formula as images::block_height: the slot never shrinks below
         // the inline editor, so the layout does not jump when it opens.
@@ -314,6 +330,8 @@ impl AppView {
             );
             let lock_default = size_popover.map(|popover| popover.lock).unwrap_or(true);
             let max_width = image.max_width.max(32.0);
+            let drag_edit = image.edit.clone();
+            let drag_show_original = image.show_original;
             let handles: [(&str, f32, f32, f32, f32, gpui::CursorStyle); 8] = [
                 ("nw", 1.0, 1.0, -1.0, -1.0, gpui::CursorStyle::ResizeUpLeftDownRight),
                 ("n", width / 2.0 - 4.0, 1.0, 0.0, -1.0, gpui::CursorStyle::ResizeUpDown),
@@ -325,6 +343,7 @@ impl AppView {
                 ("w", 1.0, height / 2.0 - 4.0, -1.0, 0.0, gpui::CursorStyle::ResizeLeftRight),
             ];
             for (name, left, top, sx, sy, cursor) in handles {
+                let handle_edit = drag_edit.clone();
                 wrapper = wrapper.child(
                     div()
                         .id(gpui::ElementId::Name(SharedString::from(format!(
@@ -356,6 +375,8 @@ impl AppView {
                                     current: (width, height),
                                     sign: (sx, sy),
                                     lock: lock_default && !event.modifiers.shift,
+                                    edit: handle_edit.clone(),
+                                    show_original: drag_show_original,
                                 });
                                 cx.notify();
                             }),
@@ -400,9 +421,7 @@ impl AppView {
         // inline caption editor is open the block grows to a usable minimum,
         // so a narrow picture cannot squeeze the text field.
         let caption_width = if caption_editing {
-            width
-                .max(CAPTION_EDITOR_MIN_W)
-                .min(image.max_width.max(width))
+            caption_editor_block_width(width, image.max_width)
         } else {
             width
         };
@@ -441,7 +460,9 @@ impl AppView {
             })));
         // The action bar lives in this band, not floating over the previous
         // paragraph. The band is always reserved so hover/selection never
-        // shifts the note.
+        // shifts the note. When the caption sits above the picture, the bar
+        // moves below the picture so caption controls and bar never overlap.
+        let toolbar_below = caption_above_side && !image.show_original;
         let mut band = div()
             .relative()
             .w(px(width))
@@ -454,7 +475,8 @@ impl AppView {
             band = band.child(
                 div()
                     .absolute()
-                    .top_0()
+                    .when(!toolbar_below, |d| d.top_0())
+                    .when(toolbar_below, |d| d.bottom_0())
                     .left_0()
                     .right_0()
                     .flex()
@@ -462,7 +484,12 @@ impl AppView {
                     .child(self.render_image_toolbar(image, line_idx, theme, cx)),
             );
         }
-        block = block.child(band);
+        let mut band = Some(band);
+        if !toolbar_below {
+            if let Some(band) = band.take() {
+                block = block.child(band);
+            }
+        }
         // A fixed-height slot holds either the static caption or the editor.
         // Its whole area is clickable, so the hitbox is taller than one text
         // line and the reserved room never reflows when the editor opens.
@@ -509,29 +536,21 @@ impl AppView {
                 block = block.child(caption_box);
             }
         }
-        let mut area = div()
+        let area = div()
             .relative()
             .w(px(width))
             .h(px(height))
             .flex_shrink_0()
             .child(wrapper);
-        if let Some(drag) = self.size_drag.as_ref().filter(|drag| drag.line == line_idx) {
-            area = area.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(px(drag.current.0))
-                    .h(px(drag.current.1))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(theme.accent),
-            );
-        }
         block = block.child(area);
         if !caption_above_side {
             if let Some(caption_box) = caption_box.take() {
                 block = block.child(caption_box);
+            }
+        }
+        if toolbar_below {
+            if let Some(band) = band.take() {
+                block = block.child(band);
             }
         }
         block.into_any_element()

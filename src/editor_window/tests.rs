@@ -183,9 +183,9 @@
         );
         let rows_of = |w: &EditorWindow, line: usize| w.visual_rows.iter().filter(|r| r.line_idx == line).count();
         assert_eq!(rows_of(&w, 3), 1, "a table row must never wrap");
-        assert_eq!(w.height_index.height_of(w.first_row_of_line(1).unwrap()), 42.0);
-        assert_eq!(w.height_index.height_of(w.first_row_of_line(2).unwrap()), 1.0);
-        assert_eq!(w.height_index.height_of(w.first_row_of_line(3).unwrap()), 42.0);
+        assert_eq!(w.height_index.height_of(w.first_row_of_line(1).unwrap()), 40.0);
+        assert_eq!(w.height_index.height_of(w.first_row_of_line(2).unwrap()), 0.0);
+        assert_eq!(w.height_index.height_of(w.first_row_of_line(3).unwrap()), 40.0);
 
         let edited = "| a very long cell that exceeds the wrap width by far | b |".to_string();
         assert!(w.update_single_line(3, edited.clone(), 0, None, table_kind));
@@ -195,9 +195,9 @@
 
         // Editing an ordinary line must keep the table rows' exact heights.
         assert!(w.update_single_line(0, "intro intro intro intro intro".to_string(), 0, None, table_kind));
-        assert_eq!(w.height_index.height_of(w.first_row_of_line(1).unwrap()), 42.0);
-        assert_eq!(w.height_index.height_of(w.first_row_of_line(2).unwrap()), 1.0);
-        assert_eq!(w.height_index.height_of(w.first_row_of_line(3).unwrap()), 42.0);
+        assert_eq!(w.height_index.height_of(w.first_row_of_line(1).unwrap()), 40.0);
+        assert_eq!(w.height_index.height_of(w.first_row_of_line(2).unwrap()), 0.0);
+        assert_eq!(w.height_index.height_of(w.first_row_of_line(3).unwrap()), 40.0);
     }
 
     /// At the document edges the window is one-sided instead of out of range.

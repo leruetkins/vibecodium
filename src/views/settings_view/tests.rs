@@ -19,6 +19,11 @@
         assert_eq!(toolbar_tab.title("ru"), "Панель инструментов");
         assert_eq!(toolbar_tab.title("en"), "Editor Toolbar");
 
+        let calendar_tab = SettingsTab::PluginSettings("calendar".to_string());
+        assert_eq!(calendar_tab.title("ru"), "Календарь");
+        assert_eq!(calendar_tab.title("en"), "Calendar");
+        assert_eq!(calendar_tab.icon(), icons::ICON_CALENDAR);
+
         let unnamed_tab = SettingsTab::PluginSettings(String::new());
         assert_eq!(unnamed_tab.title("en"), "Plugin settings");
 

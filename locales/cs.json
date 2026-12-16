@@ -40,7 +40,8 @@
       "plugin_settings": "Nastavení pluginu",
       "editor_toolbar": "Panel nástrojů editoru",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "Nastavení rozhraní",
@@ -111,6 +112,16 @@
       "font_family_desc": "Jednoprostorové nebo proporcionální písmo",
       "font_size": "Velikost písma editoru",
       "font_size_desc": "Velikost písma pro čtení a úpravy",
+      "code_font_family": "Písmo bloků kódu",
+      "code_font_family_desc": "Rodina písem pro kód v blocích kódu, nezávislá na písmu editoru",
+      "code_font_follow": "Stejné jako v editoru",
+      "code_font_size": "Velikost písma bloků kódu",
+      "code_font_size_desc": "Velikost textu kódu v blocích kódu, nezávislá na velikosti textu editoru",
+      "table_font_family": "Písmo tabulek",
+      "table_font_family_desc": "Rodina písem pro text v buňkách tabulek, nezávislá na písmu editoru",
+      "table_font_follow": "Stejné jako v editoru",
+      "table_font_size": "Velikost písma tabulek",
+      "table_font_size_desc": "Velikost textu v buňkách tabulek, nezávislá na velikosti textu editoru",
       "line_height": "Výška řádku",
       "line_height_desc": "Řádkování v editoru",
       "line_numbers": "Čísla řádků",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "Zobrazit zóny omezení šířky",
           "desc": "Světlé pruhy po obou stranách sloupce poznámky. Při vypnutí se zvýraznění aktuálního řádku roztáhne na celou šířku editoru"
+        },
+        "codeFontSize": {
+          "title": "Velikost písma bloků kódu",
+          "desc": "Velikost řádků kódu v pixelech, nezávislá na základní velikosti editoru"
+        },
+        "tableFontSize": {
+          "title": "Velikost písma tabulek",
+          "desc": "Velikost textu buněk tabulek v pixelech, nezávislá na základní velikosti editoru"
         },
         "fontSizeBase": {
           "title": "Velikost písma editoru",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "Obrázek nelze uložit",
       "broken": "Obrázek nenalezen",
       "large_file": "Velký obrázek vložen tak, jak je",
-      "drop_not_image": "Lze vložit pouze obrazové soubory"
+      "drop_not_image": "Lze vložit pouze obrazové soubory",
+      "layers_empty": "Žádné vrstvy"
     },
     "create_note": "Vytvořte poznámku",
     "open_file": "Přejděte do souboru",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

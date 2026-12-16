@@ -448,6 +448,7 @@ impl VaultCore {
             "word-counter".to_string(),
             "editor-toolbar".to_string(),
             "folder-hierarchy".to_string(),
+            "calendar".to_string(),
         ];
         let Ok(content) = std::fs::read_to_string(path) else {
             return default_list;

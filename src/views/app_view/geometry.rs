@@ -397,7 +397,35 @@ impl AppView {
         (view.window.wrap_cols as f32 * char_width).max(160.0)
     }
 
-    /// Painted column budgets of every table intersecting the window.
+    /// Exact visible width of `line-content` in logical px for `leaf_id`.
+    /// Tables wider than this clip inside `line-content` and need a horizontal
+    /// scrollbar beneath their `+` strip.
+    pub(super) fn avail_table_w_for_leaf(
+        &self,
+        leaf_id: Option<crate::workspace::LeafId>,
+        window_w: f32,
+        show_v_scrollbar: bool,
+    ) -> f32 {
+        let pane_w = self.pane_width_for_leaf(leaf_id, window_w);
+        let width_ratio = leaf_id
+            .map(|lid| self.state.workspace.horizontal_width_ratio_of_leaf(lid))
+            .unwrap_or(1.0);
+        let divider_w = if width_ratio < 0.999 { 4.0 } else { 0.0 };
+        let (note_margin_left, note_margin_right) = self.note_margins_for_leaf(leaf_id, window_w);
+        let pad_left = 32.0 + note_margin_left;
+        let track_w = if self.config.editor.wide_scrollbar { 16.0 } else { 14.0 };
+        let pad_right = if !self.word_wrap {
+            if show_v_scrollbar { track_w } else { 4.0 }
+        } else {
+            32.0 + note_margin_right
+        };
+        let row_pad_r = if self.word_wrap { 8.0 } else { 0.0 };
+        let line_number_width = Self::line_number_gutter_width(self.doc_lines_for_leaf(leaf_id));
+        (pane_w - divider_w - pad_left - pad_right - 8.0 - row_pad_r - line_number_width).max(40.0)
+    }
+
+    /// Painted column budgets and horizontal-overflow flags of every table
+    /// intersecting the window.
     ///
     /// The row geometry cannot measure text, so the renderer — the only side
     /// that can — hands it these numbers. They are the same `TableLayout`
@@ -411,11 +439,13 @@ impl AppView {
         view: &crate::workspace::EditorViewState,
         font: &SharedString,
         manual: &HashMap<usize, Vec<f32>>,
-        char_width: f32,
+        line_char_width: f32,
+        table_char_width: f32,
+        avail_w: f32,
         typography: &crate::settings::EditorTypography,
-    ) -> HashMap<usize, Vec<usize>> {
+    ) -> (HashMap<usize, Vec<usize>>, std::collections::HashSet<usize>) {
         if view.window.is_empty() {
-            return HashMap::new();
+            return (HashMap::new(), std::collections::HashSet::new());
         }
         Self::collect_table_cell_cols_for_range(
             table_layouts,
@@ -425,8 +455,9 @@ impl AppView {
             view.window.end_line,
             font,
             manual,
-            char_width,
-            Self::table_room_px(view, char_width),
+            table_char_width,
+            Self::table_room_px(view, line_char_width),
+            avail_w,
             typography,
         )
     }
@@ -442,9 +473,11 @@ impl AppView {
         manual: &HashMap<usize, Vec<f32>>,
         char_width: f32,
         room: f32,
+        avail_w: f32,
         typography: &crate::settings::EditorTypography,
-    ) -> HashMap<usize, Vec<usize>> {
+    ) -> (HashMap<usize, Vec<usize>>, std::collections::HashSet<usize>) {
         let mut out = HashMap::new();
+        let mut overflow = std::collections::HashSet::new();
         let tables = doc.ensure_table_index_for_window(start, end);
         for t in &tables.blocks {
             if t.last_line < start || t.first_line >= end {
@@ -467,9 +500,12 @@ impl AppView {
                 room,
                 typography,
             );
+            if layout.total_width > avail_w + 0.5 {
+                overflow.insert(t.first_line);
+            }
             out.insert(t.first_line, layout.col_chars.clone());
         }
-        out
+        (out, overflow)
     }
 
     /// Screen rectangle of a note image block. Used to place the size/radius
@@ -489,17 +525,50 @@ impl AppView {
         )?;
         let v_idx = view.window.first_row_of_line(line)?;
         let row_doc_top = view.above_h + view.window.height_index.top_of(v_idx);
+        let (width, height) = self
+            .size_drag
+            .as_ref()
+            .filter(|drag| drag.line == line)
+            .map_or((image.width, image.height), |drag| drag.current);
+        let caption_above = self
+            .caption_editor
+            .as_ref()
+            .filter(|state| state.line == line && state.path == image.path)
+            .map(|state| state.position == "above")
+            .unwrap_or_else(|| {
+                image
+                    .edit
+                    .caption
+                    .as_ref()
+                    .filter(|c| !c.text.trim().is_empty())
+                    .map(|c| {
+                        if c.position.is_empty() {
+                            self.config.images.caption_position == "above"
+                        } else {
+                            c.position == "above"
+                        }
+                    })
+                    .unwrap_or(self.config.images.caption_position == "above")
+            });
+        let top_reserve = if caption_above {
+            let caption_content_h =
+                (crate::images::caption_height(&image.edit, width) - 6.0).max(0.0);
+            let caption_slot_h = caption_content_h.max(crate::images::CAPTION_SLOT_H);
+            caption_slot_h + crate::images::CAPTION_SEPARATION + 6.0
+        } else {
+            crate::images::TOOLBAR_RESERVE
+        };
         let screen_y = self.editor_rows_top_y() - self.current_scroll_top_f64() as f32
             + row_doc_top as f32
             + crate::images::BLOCK_PADDING
-            + crate::images::TOOLBAR_RESERVE;
+            + top_reserve;
         let text_start_x = self.pane_text_start_x(None, window);
-        let center_margin = ((image.max_width - image.width) / 2.0).max(0.0);
+        let center_margin = ((image.max_width - width) / 2.0).max(0.0);
         Some((
             text_start_x + center_margin,
             screen_y,
-            image.width,
-            image.height,
+            width,
+            height,
         ))
     }
 
@@ -1015,7 +1084,7 @@ impl AppView {
         typography: &crate::settings::EditorTypography,
         base_char_w: f32,
     ) -> (f32, f32, f32, f32, f32) {
-        Self::heading_typography_metrics_with_widths(classified, typography, base_char_w, None)
+        Self::heading_typography_metrics_with_widths(classified, typography, base_char_w, None, None)
     }
 
     pub fn heading_typography_metrics_with_widths(
@@ -1023,6 +1092,7 @@ impl AppView {
         typography: &crate::settings::EditorTypography,
         base_char_w: f32,
         heading_char_widths: Option<&[f32; 6]>,
+        code_char_width: Option<f32>,
     ) -> (f32, f32, f32, f32, f32) {
         let headings = &typography.headings;
         let (h_size, is_heading, h_idx) = match classified {
@@ -1042,6 +1112,14 @@ impl AppView {
             let cursor_h = (h_size * 0.88).round().max(16.0);
             let cursor_top = ((row_h - cursor_h) / 2.0).round().max(2.0);
             (row_h, char_w, h_size, cursor_h, cursor_top)
+        } else if matches!(classified, crate::markdown::LineKind::CodeLine(_)) {
+            let size = typography.code_font_size;
+            let row_h = typography.code_row_height;
+            let char_w = code_char_width
+                .unwrap_or_else(|| base_char_w * (size / typography.base_font_size));
+            let cursor_h = (size * 0.88).round().max(8.0);
+            let cursor_top = ((row_h - cursor_h) / 2.0).round().max(0.0);
+            (row_h, char_w, size, cursor_h, cursor_top)
         } else {
             (
                 typography.row_height,
@@ -1051,6 +1129,58 @@ impl AppView {
                 4.0,
             )
         }
+    }
+
+    /// Advance of one code cell at the configured code font size and family.
+    ///
+    /// Falls back to scaling the editor cell width by the size ratio when the
+    /// text system cannot measure the code font.
+    pub fn resolve_code_char_width(
+        text_system: &gpui::TextSystem,
+        code_font: &gpui::SharedString,
+        typography: &crate::settings::EditorTypography,
+        base_char_w: f32,
+    ) -> f32 {
+        Self::resolve_font_char_width(
+            text_system,
+            code_font,
+            typography.code_font_size,
+            typography.base_font_size,
+            base_char_w,
+        )
+    }
+
+    /// Advance of one table cell at the configured table font size and family.
+    ///
+    /// Falls back to scaling the editor cell width by the size ratio when the
+    /// text system cannot measure the table font.
+    pub fn resolve_table_char_width(
+        text_system: &gpui::TextSystem,
+        table_font: &gpui::SharedString,
+        typography: &crate::settings::EditorTypography,
+        base_char_w: f32,
+    ) -> f32 {
+        Self::resolve_font_char_width(
+            text_system,
+            table_font,
+            typography.table_font_size,
+            typography.base_font_size,
+            base_char_w,
+        )
+    }
+
+    fn resolve_font_char_width(
+        text_system: &gpui::TextSystem,
+        font: &gpui::SharedString,
+        font_size: f32,
+        base_font_size: f32,
+        base_char_w: f32,
+    ) -> f32 {
+        let font_id = text_system.resolve_font(&gpui::font(font.clone()));
+        text_system
+            .advance(font_id, gpui::px(font_size), 'x')
+            .map(|s| f32::from(s.width))
+            .unwrap_or_else(|_| base_char_w * (font_size / base_font_size))
     }
 
     pub fn resolve_heading_char_widths(
@@ -1200,7 +1330,7 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
 
 /// Keeps the active caret horizontally inside the viewport when word wrap is off,
 /// using the exact shaped `RowShapedLayout` X coordinate.
-pub(super) fn scroll_cursor_horizontally_into_view(&mut self, text_system: &std::sync::Arc<gpui::WindowTextSystem>) {
+pub(super) fn scroll_cursor_horizontally_into_view(&mut self, text_system: &std::sync::Arc<gpui::WindowTextSystem>, scale_factor: f32) {
     if self.word_wrap {
         return;
     }
@@ -1210,6 +1340,7 @@ pub(super) fn scroll_cursor_horizontally_into_view(&mut self, text_system: &std:
     }
     let typography = self.editor_typography();
     let editor_font = self.editor_font_family();
+    let code_font = self.code_font_family();
     let line_char_width = {
         let font_size = typography.base_font_size;
         let font_id = text_system.resolve_font(&gpui::font(editor_font.clone()));
@@ -1219,6 +1350,7 @@ pub(super) fn scroll_cursor_horizontally_into_view(&mut self, text_system: &std:
             .unwrap_or(font_size * 7.7 / crate::settings::REFERENCE_FONT_SIZE)
     };
     let heading_widths = Self::resolve_heading_char_widths(text_system, &editor_font, &typography, line_char_width);
+    let code_char_w = Self::resolve_code_char_width(text_system, &code_font, &typography, line_char_width);
     let edit_mode = self.edit_mode;
     let source_mode = self.source_mode;
     let ctrl_preview = self.ctrl_preview_selection;
@@ -1277,10 +1409,17 @@ pub(super) fn scroll_cursor_horizontally_into_view(&mut self, text_system: &std:
     } else {
         crate::markdown::InlineReveal::None
     };
-    let (_, row_char_w, _, _, _) = if source_mode {
-        (typography.row_height, line_char_width, typography.base_font_size, 18.0, 3.0)
+    let (_, row_char_w, _, _, _) = Self::heading_typography_metrics_with_widths(
+        &effective_classified,
+        &typography,
+        line_char_width,
+        Some(&heading_widths),
+        Some(code_char_w),
+    );
+    let row_font = if matches!(&effective_classified, crate::markdown::LineKind::CodeLine(_)) {
+        &code_font
     } else {
-        Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths))
+        &editor_font
     };
     let row_layout = Self::get_or_shape_row(
         row_shape_cache,
@@ -1291,8 +1430,9 @@ pub(super) fn scroll_cursor_horizontally_into_view(&mut self, text_system: &std:
         is_editing,
         &reveal,
         &typography,
-        &editor_font,
+        row_font,
         row_char_w,
+        scale_factor,
     );
     let caret_x = row_layout.x_for_column(row_layout.column_for_line_char(col));
     let mut sx = view.scroll_x.max(0.0);
@@ -1691,17 +1831,22 @@ pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
             return;
         }
         let style = crate::views::scrollbar::ScrollbarStyle {
-            track_w: 16.0,
+            track_w: 10.0,
             thumb_w: 6.0,
-            thumb_w_active: 8.0,
-            thumb_inset: 3.0,
+            thumb_w_active: 7.0,
+            thumb_inset: 1.0,
             min_thumb_h: 24.0,
-            track_right_offset: 2.0,
+            track_right_offset: 0.0,
         };
-        let Some(geometry) = crate::views::scrollbar::ScrollbarGeometry::from_handle(&self.plugin_modal_scroll_handle, &style) else {
+        let handle = if self.plugin_modal_scrollbar_drag_target == 1 {
+            &self.plugin_modal_secondary_scroll_handle
+        } else {
+            &self.plugin_modal_scroll_handle
+        };
+        let Some(geometry) = crate::views::scrollbar::ScrollbarGeometry::from_handle(handle, &style) else {
             return;
         };
-        geometry.apply_drag(&self.plugin_modal_scroll_handle, &self.plugin_modal_scrollbar_drag, pointer_y);
+        geometry.apply_drag(handle, &self.plugin_modal_scrollbar_drag, pointer_y);
         cx.notify();
     }
 
@@ -1967,6 +2112,25 @@ pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
             .clamp(0.0, max_scroll_x);
         if let Some(view) = self.state.active_view_mut() {
             view.scroll_x = next_x;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn handle_table_h_scrollbar_drag(&mut self, current_x: f32, cx: &mut Context<Self>) {
+        let Some(drag) = self.table_h_scrollbar_drag.clone() else {
+            return;
+        };
+        let track_w = drag.track_w.max(40.0);
+        if drag.max_scroll_x <= 0.5 {
+            return;
+        }
+        let thumb_w = Self::editor_h_thumb_w(track_w, drag.max_scroll_x);
+        let track_scrollable = (track_w - thumb_w).max(1.0);
+        let delta_x = current_x - drag.start_x;
+        let next_x = (drag.start_scroll_x + (delta_x / track_scrollable) * drag.max_scroll_x)
+            .clamp(0.0, drag.max_scroll_x);
+        if let Some(view) = self.state.active_view_mut() {
+            view.set_table_scroll_x(drag.table_first_line, next_x);
         }
         cx.notify();
     }

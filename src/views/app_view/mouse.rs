@@ -18,9 +18,12 @@ impl AppView {
         let rel_y = f64::from(click_y) - f64::from(editor_rows_top_y) + current_scroll_y;
 
         let editor_font = self.editor_font_family();
+        let code_font = self.code_font_family();
+        let table_font = self.table_font_family();
         let typography = self.editor_typography();
         let line_char_width = self.editor_char_width(cx);
         let text_start_x = self.pane_text_start_x(None, window);
+        let base_text_start_x = text_start_x + self.scroll_x_for_leaf(None);
         let word_wrap = self.word_wrap;
         let wrap_cols = self.last_wrap_cols;
 
@@ -101,7 +104,9 @@ impl AppView {
         let code_state = view.window.code_states.get(v.line_idx).and_then(|s| s.as_ref()).map(|s| (s.kind, s.lang.as_deref()));
         let classified = crate::markdown::classify_line(line, code_state);
         let heading_widths = Self::resolve_heading_char_widths(cx.text_system(), &editor_font, &typography, line_char_width);
-        let (_, row_char_w, _, _, _) = Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths));
+        let code_char_w = Self::resolve_code_char_width(cx.text_system(), &code_font, &typography, line_char_width);
+        let table_char_w = Self::resolve_table_char_width(cx.text_system(), &table_font, &typography, line_char_width);
+        let (_, row_char_w, _, _, _) = Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths), Some(code_char_w));
 
         // Hit-test against the layout that is on screen right now: this row's reveal is
         // the one the previous frame painted, so the click cannot shift the geometry it
@@ -121,71 +126,85 @@ impl AppView {
         // Hit-test against the shaped layout of the row rather than a
         // `column * char_width` cell model: wide glyphs (emoji, CJK) do not advance
         // by exactly one cell.
-        let (col_in_row, overshoot) = if click_x > text_start_x {
+        let (col_in_row, overshoot) = {
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
-            let row_layout = if let Some(tbl) = view.grid_table_at(doc, &tables, v.line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
-                let table_layout = Self::get_or_compute_table_layout(
-                    &self.table_layouts,
-                    window.text_system(),
-                    &|idx| view.window.lines.get(idx).map(|s| s.as_str()),
-                    tbl,
-                    &editor_font,
-                    self.manual_table_col_widths.get(&tbl.first_line).map(|w| w.as_slice()),
-                    line_char_width,
-                    Self::table_room_px(view, line_char_width),
-                    &typography,
-                );
-                let cursor_col = if !self.ctrl_preview_selection && v.line_idx == cursor_line {
-                    let (_, col) = view.line_col(doc);
-                    Some(col)
+            let grid_tbl = view.grid_table_at(doc, &tables, v.line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode);
+            let active_start_x = if grid_tbl.is_some() { base_text_start_x } else { text_start_x };
+            if click_x > active_start_x {
+                let mut tbl_scroll = 0.0f32;
+                let row_layout = if let Some(tbl) = grid_tbl {
+                    let table_layout = Self::get_or_compute_table_layout(
+                        &self.table_layouts,
+                        window.text_system(),
+                        &|idx| view.window.lines.get(idx).map(|s| s.as_str()),
+                        tbl,
+                        &table_font,
+                        self.manual_table_col_widths.get(&tbl.first_line).map(|w| w.as_slice()),
+                        table_char_w,
+                        Self::table_room_px(view, line_char_width),
+                        &typography,
+                    );
+                    if view.table_h_overflow.contains(&tbl.first_line) {
+                        tbl_scroll = view.table_scroll_x_for(tbl.first_line);
+                    }
+                    let cursor_col = if !self.ctrl_preview_selection && v.line_idx == cursor_line {
+                        let (_, col) = view.line_col(doc);
+                        Some(col)
+                    } else {
+                        None
+                    };
+                    shape_table_row(
+                        window.text_system(),
+                        line,
+                        tbl,
+                        v.line_idx,
+                        cursor_col,
+                        &table_layout,
+                        &typography.headings,
+                        &table_font,
+                        table_char_w,
+                    )
                 } else {
-                    None
+                    let raw_row = tables
+                        .at(v.line_idx)
+                        .map_or(false, |t| view.table_raw_now(doc, t, cursor_line, self.ctrl_preview_selection || !self.edit_mode));
+                    let row_font = if matches!(&classified, crate::markdown::LineKind::CodeLine(_)) {
+                        &code_font
+                    } else {
+                        &editor_font
+                    };
+                    shape_row(
+                        window.text_system(),
+                        line,
+                        &classified,
+                        v,
+                        is_active_line || raw_row,
+                        &reveal,
+                        &typography,
+                        row_font,
+                        row_char_w,
+                        window.scale_factor(),
+                    )
                 };
-                shape_table_row(
-                    window.text_system(),
-                    line,
-                    tbl,
-                    v.line_idx,
-                    cursor_col,
-                    &table_layout,
-                    &typography.headings,
-                    &editor_font,
-                    row_char_w,
+                let edge_top = tables
+                    .at(v.line_idx)
+                    .filter(|t| v.line_idx == t.first_line)
+                    .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
+                    .unwrap_or(0.0);
+                let row_content_top =
+                    view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
+                let x_in_row = click_x - active_start_x + tbl_scroll;
+                let column = row_layout.column_for_xy(
+                    x_in_row,
+                    (rel_y - row_content_top) as f32,
+                );
+                (
+                    row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len),
+                    row_layout.pointer_overshoot(x_in_row),
                 )
             } else {
-                let raw_row = tables
-                    .at(v.line_idx)
-                    .map_or(false, |t| view.table_raw_now(doc, t, cursor_line, self.ctrl_preview_selection || !self.edit_mode));
-                shape_row(
-                    window.text_system(),
-                    line,
-                    &classified,
-                    v,
-                    is_active_line || raw_row,
-                    &reveal,
-                    &typography,
-                    &editor_font,
-                    row_char_w,
-                )
-            };
-            let edge_top = tables
-                .at(v.line_idx)
-                .filter(|t| v.line_idx == t.first_line)
-                .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
-                .unwrap_or(0.0);
-            let row_content_top =
-                view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
-            let x_in_row = click_x - text_start_x;
-            let column = row_layout.column_for_xy(
-                x_in_row,
-                (rel_y - row_content_top) as f32,
-            );
-            (
-                row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len),
-                row_layout.pointer_overshoot(x_in_row),
-            )
-        } else {
-            (0, 0)
+                (0, 0)
+            }
         };
 
         let mut target_char = v.char_start + col_in_row;
@@ -248,7 +267,7 @@ impl AppView {
             self.hovered_image_doc = None;
             self.reset_editor_cursor_blink(cx);
             self.scroll_cursor_into_view();
-            self.scroll_cursor_horizontally_into_view(window.text_system());
+            self.scroll_cursor_horizontally_into_view(window.text_system(), window.scale_factor());
             self.state.publish_snapshot();
             cx.notify();
             return;
@@ -274,6 +293,11 @@ impl AppView {
             if reveal_changed || heading_activated {
                 let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
                 if view.grid_table_at(doc, &tables, v.line_idx, cursor_line, false).is_none() {
+                    let row_font = if matches!(&classified, crate::markdown::LineKind::CodeLine(_)) {
+                        &code_font
+                    } else {
+                        &editor_font
+                    };
                     let rev_layout = shape_row(
                         window.text_system(),
                         line,
@@ -282,8 +306,9 @@ impl AppView {
                         true,
                         &new_reveal,
                         &typography,
-                        &editor_font,
+                        row_font,
                         row_char_w,
+                        window.scale_factor(),
                     );
                     if click_x > text_start_x {
                         let rev_column = rev_layout.column_for_x(click_x - text_start_x);
@@ -331,7 +356,7 @@ impl AppView {
         };
         self.reset_editor_cursor_blink(cx);
         self.scroll_cursor_into_view();
-        self.scroll_cursor_horizontally_into_view(window.text_system());
+        self.scroll_cursor_horizontally_into_view(window.text_system(), window.scale_factor());
         self.state.publish_snapshot();
         cx.notify();
     }
@@ -402,9 +427,12 @@ impl AppView {
         let rel_y = f64::from(pos_y) - f64::from(editor_rows_top_y) + current_scroll_y;
 
         let editor_font = self.editor_font_family();
+        let code_font = self.code_font_family();
+        let table_font = self.table_font_family();
         let typography = self.editor_typography();
         let line_char_width = self.editor_char_width(cx);
         let text_start_x = self.pane_text_start_x(None, window);
+        let base_text_start_x = text_start_x + self.scroll_x_for_leaf(None);
         let word_wrap = self.word_wrap;
         let wrap_cols = self.last_wrap_cols;
 
@@ -460,7 +488,9 @@ impl AppView {
         let code_state = view.window.code_states.get(v.line_idx).and_then(|s| s.as_ref()).map(|s| (s.kind, s.lang.as_deref()));
         let classified = crate::markdown::classify_line(line, code_state);
         let heading_widths = Self::resolve_heading_char_widths(cx.text_system(), &editor_font, &typography, line_char_width);
-        let (_, row_char_w, _, _, _) = Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths));
+        let code_char_w = Self::resolve_code_char_width(cx.text_system(), &code_font, &typography, line_char_width);
+        let table_char_w = Self::resolve_table_char_width(cx.text_system(), &table_font, &typography, line_char_width);
+        let (_, row_char_w, _, _, _) = Self::heading_typography_metrics_with_widths(&classified, &typography, line_char_width, Some(&heading_widths), Some(code_char_w));
 
         let reveal = if self.edit_mode && !self.ctrl_preview_selection {
             crate::markdown::inline_reveal(
@@ -474,71 +504,85 @@ impl AppView {
             crate::markdown::InlineReveal::None
         };
 
-        let (col_in_row, block_col) = if pos_x > text_start_x {
+        let (col_in_row, block_col) = {
             let tables = doc.ensure_table_index_for_window(view.window.start_line, view.window.end_line);
-            let row_layout = if let Some(tbl) = view.grid_table_at(doc, &tables, v.line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode) {
-                let table_layout = Self::get_or_compute_table_layout(
-                    &self.table_layouts,
-                    window.text_system(),
-                    &|idx| view.window.lines.get(idx).map(|s| s.as_str()),
-                    tbl,
-                    &editor_font,
-                    self.manual_table_col_widths.get(&tbl.first_line).map(|w| w.as_slice()),
-                    line_char_width,
-                    Self::table_room_px(view, line_char_width),
-                    &typography,
-                );
-                let cursor_col = if !self.ctrl_preview_selection && v.line_idx == cursor_line {
-                    let (_, col) = view.line_col(doc);
-                    Some(col)
+            let grid_tbl = view.grid_table_at(doc, &tables, v.line_idx, cursor_line, self.ctrl_preview_selection || !self.edit_mode);
+            let active_start_x = if grid_tbl.is_some() { base_text_start_x } else { text_start_x };
+            if pos_x > active_start_x {
+                let mut tbl_scroll = 0.0f32;
+                let row_layout = if let Some(tbl) = grid_tbl {
+                    let table_layout = Self::get_or_compute_table_layout(
+                        &self.table_layouts,
+                        window.text_system(),
+                        &|idx| view.window.lines.get(idx).map(|s| s.as_str()),
+                        tbl,
+                        &table_font,
+                        self.manual_table_col_widths.get(&tbl.first_line).map(|w| w.as_slice()),
+                        table_char_w,
+                        Self::table_room_px(view, line_char_width),
+                        &typography,
+                    );
+                    if view.table_h_overflow.contains(&tbl.first_line) {
+                        tbl_scroll = view.table_scroll_x_for(tbl.first_line);
+                    }
+                    let cursor_col = if !self.ctrl_preview_selection && v.line_idx == cursor_line {
+                        let (_, col) = view.line_col(doc);
+                        Some(col)
+                    } else {
+                        None
+                    };
+                    shape_table_row(
+                        window.text_system(),
+                        line,
+                        tbl,
+                        v.line_idx,
+                        cursor_col,
+                        &table_layout,
+                        &typography.headings,
+                        &table_font,
+                        table_char_w,
+                    )
                 } else {
-                    None
+                    let raw_row = tables
+                        .at(v.line_idx)
+                        .map_or(false, |t| view.table_raw_now(doc, t, cursor_line, self.ctrl_preview_selection || !self.edit_mode));
+                    let row_font = if matches!(&classified, crate::markdown::LineKind::CodeLine(_)) {
+                        &code_font
+                    } else {
+                        &editor_font
+                    };
+                    shape_row(
+                        window.text_system(),
+                        line,
+                        &classified,
+                        v,
+                        is_active_line || raw_row,
+                        &reveal,
+                        &typography,
+                        row_font,
+                        row_char_w,
+                        window.scale_factor(),
+                    )
                 };
-                shape_table_row(
-                    window.text_system(),
-                    line,
-                    tbl,
-                    v.line_idx,
-                    cursor_col,
-                    &table_layout,
-                    &typography.headings,
-                    &editor_font,
-                    row_char_w,
+                let edge_top = tables
+                    .at(v.line_idx)
+                    .filter(|t| v.line_idx == t.first_line)
+                    .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
+                    .unwrap_or(0.0);
+                let row_content_top =
+                    view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
+                let x_in_row = pos_x - active_start_x + tbl_scroll;
+                let column = row_layout.column_for_xy(
+                    x_in_row,
+                    (rel_y - row_content_top) as f32,
+                );
+                (
+                    row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len),
+                    column + row_layout.pointer_overshoot(x_in_row),
                 )
             } else {
-                let raw_row = tables
-                    .at(v.line_idx)
-                    .map_or(false, |t| view.table_raw_now(doc, t, cursor_line, self.ctrl_preview_selection || !self.edit_mode));
-                shape_row(
-                    window.text_system(),
-                    line,
-                    &classified,
-                    v,
-                    is_active_line || raw_row,
-                    &reveal,
-                    &typography,
-                    &editor_font,
-                    row_char_w,
-                )
-            };
-            let edge_top = tables
-                .at(v.line_idx)
-                .filter(|t| v.line_idx == t.first_line)
-                .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
-                .unwrap_or(0.0);
-            let row_content_top =
-                view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
-            let x_in_row = pos_x - text_start_x;
-            let column = row_layout.column_for_xy(
-                x_in_row,
-                (rel_y - row_content_top) as f32,
-            );
-            (
-                row_layout.line_char_for_column(column).saturating_sub(v.char_start).min(v_len),
-                column + row_layout.pointer_overshoot(x_in_row),
-            )
-        } else {
-            (0, 0)
+                (0, 0)
+            }
         };
 
         let target_char = v.char_start + col_in_row;

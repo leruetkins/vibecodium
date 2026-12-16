@@ -20,6 +20,7 @@ impl Default for ViewCache {
             cursor_line: 0,
             line_paints: std::collections::HashMap::new(),
             table_cell_cols: std::collections::HashMap::new(),
+            table_h_overflow: std::collections::HashSet::new(),
         }
     }
 }

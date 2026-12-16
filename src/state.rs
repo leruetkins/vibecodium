@@ -379,6 +379,7 @@ pub struct AppState {
     /// registers or unregisters; carried into the snapshot for `app.plugins`.
     pub snapshot_plugins: Arc<arc_swap::ArcSwap<std::sync::Arc<[PluginInfo]>>>,
     pub file_tree: Vec<FileNode>,
+    pub file_tree_version: u64,
     pub expanded_folders: HashSet<PathBuf>,
     /// Folders collapsed by hand while the quick filter had auto-expanded them
     /// to show the hits. Only valid for the query in `search_collapsed_query`.
@@ -451,6 +452,10 @@ impl AppState {
     /// `vault_override` opens that vault for this run only: the previous
     /// session (last vault, tabs, layout) is neither restored nor overwritten.
     pub fn new_with_vault(vault_override: Option<PathBuf>) -> Self {
+        Self::new_with_vault_in_dir(vault_override, app_data_dir())
+    }
+
+    pub(crate) fn new_with_vault_in_dir(vault_override: Option<PathBuf>, app_data_dir: PathBuf) -> Self {
         let vault_override = match vault_override {
             Some(path) if path.is_dir() => Some(Self::normalize_path(&path)),
             Some(path) => {
@@ -460,14 +465,25 @@ impl AppState {
             None => None,
         };
         let vault_from_cli = vault_override.is_some();
-        let app_data_dir = app_data_dir();
         let _ = std::fs::create_dir_all(&app_data_dir);
         let settings = Arc::new(crate::settings::SettingsManager::new(&app_data_dir));
         let session = SessionState::load(&app_data_dir);
         let sync = crate::sync::SyncService::new(&app_data_dir);
         sync.start();
 
-        let valid_tabs: Vec<PathBuf> = if vault_from_cli {
+        // Determine workspace to open upfront: the command-line vault wins,
+        // otherwise restore the last existing folder. Without an open folder,
+        // previous session tabs, bookmarks and recent files must not be shown.
+        let ws_to_open = vault_override.clone().or_else(|| {
+            session
+                .workspace_path
+                .as_ref()
+                .filter(|ws| ws.is_dir())
+                .cloned()
+        });
+        let has_workspace = ws_to_open.is_some();
+
+        let valid_tabs: Vec<PathBuf> = if vault_from_cli || !has_workspace {
             Vec::new()
         } else {
             session
@@ -478,10 +494,17 @@ impl AppState {
                 .collect()
         };
 
-        let mut bookmarks = session.bookmarks.clone();
-        let mut recent_files = session.recent_files.clone();
-        let session_vault = vault_override.as_ref().or(session.workspace_path.as_ref());
-        if let Some(ws) = session_vault {
+        let mut bookmarks = if !vault_from_cli && has_workspace {
+            session.bookmarks.clone()
+        } else {
+            crate::views::sidebar::bookmarks::BookmarksData::default()
+        };
+        let mut recent_files = if !vault_from_cli && has_workspace {
+            session.recent_files.clone()
+        } else {
+            crate::views::sidebar::recent_files::RecentFilesData::default()
+        };
+        if let Some(ws) = ws_to_open.as_ref() {
             let vault_bm = ws.join(".vault").join("bookmarks.json");
             let obs_bm = ws.join(".obsidian").join("bookmarks.json");
             let bm_path = if vault_bm.exists() {
@@ -545,7 +568,12 @@ impl AppState {
             snapshot,
             snapshot_plugins,
             file_tree: Vec::new(),
-            expanded_folders: session.expanded_folders.clone(),
+            file_tree_version: 0,
+            expanded_folders: if has_workspace && !vault_from_cli {
+                session.expanded_folders.clone()
+            } else {
+                HashSet::new()
+            },
             search_collapsed_folders: HashSet::new(),
             search_collapsed_query: String::new(),
             search_query: String::new(),
@@ -593,25 +621,18 @@ impl AppState {
             LeafState::new(state.workspace.active_leaf),
         );
 
-        // Determine workspace to open: the command-line vault wins.
-        let mut ws_to_open = vault_override.clone();
-        if ws_to_open.is_none() {
-            if let Some(ref ws) = state.session.workspace_path {
-                if ws.exists() {
-                    ws_to_open = Some(ws.clone());
-                }
-            }
-        }
-
         if let Some(ws) = ws_to_open {
             state.open_workspace_without_saving(ws);
+        } else {
+            state.session.workspace_path = None;
         }
 
-        // Restore workspace v2 session if present. A command-line vault starts
-        // with a clean window: the saved layout belongs to another vault.
+        // Restore workspace v2 session only when a workspace folder is open.
+        // A command-line vault or folderless startup begins with a clean layout
+        // so tabs from a previous folder session never leak in.
         let ws_v2_path = app_data_dir.join("workspace-v2.json");
         let mut restored_v2 = false;
-        if !vault_from_cli {
+        if !vault_from_cli && state.workspace_path.is_some() {
             if let Ok(content) = std::fs::read_to_string(&ws_v2_path) {
                 if let Ok(ws_v2) = crate::workspace::WorkspaceSessionV2::from_json(&content) {
                     state.restore_workspace_session_v2(ws_v2);
@@ -658,7 +679,7 @@ impl AppState {
             // vault's own first note is opened.
             let mut note_to_open = None;
             let mut empty_to_open = None;
-            if !vault_from_cli {
+            if !vault_from_cli && state.workspace_path.is_some() {
                 if let Some(ref active) = state.session.active_note {
                     if is_empty_tab_path(active) {
                         if state.open_tabs.contains(active) {

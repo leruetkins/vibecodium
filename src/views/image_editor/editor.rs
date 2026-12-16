@@ -1067,7 +1067,7 @@ impl AppView {
                 div()
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .child(crate::i18n::t("editor.image.layers", lang)),
+                    .child(crate::i18n::t("editor.image.layers_empty", lang)),
             );
         }
         for (index, annotation) in editor.edit.annotations.iter().enumerate().rev() {
@@ -1226,18 +1226,20 @@ impl AppView {
                     .child(crate::i18n::t("editor.image.layers", lang)),
             )
             .child(layers)
-            .child(self.editor_text_button(
-                "ann-flatten",
-                crate::i18n::t("editor.image.flatten", lang),
-                theme,
-                false,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(editor) = this.image_editor.as_mut() {
-                        editor.confirm = Some(ConfirmAction::Flatten);
-                    }
-                    cx.notify();
-                }),
-            ))
+            .when(!editor.edit.annotations.is_empty(), |d| {
+                d.child(self.editor_text_button(
+                    "ann-flatten",
+                    crate::i18n::t("editor.image.flatten", lang),
+                    theme,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(editor) = this.image_editor.as_mut() {
+                            editor.confirm = Some(ConfirmAction::Flatten);
+                        }
+                        cx.notify();
+                    }),
+                ))
+            })
     }
 
     pub(super) fn render_image_confirm(

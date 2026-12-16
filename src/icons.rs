@@ -61,9 +61,17 @@ pub const RESTORE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 pub const WINDOW_CLOSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path fill="currentColor" fill-rule="evenodd" d="M10.052 10.968 1.03 1.93l.849-.848 9.023 9.037-.849.848Z"/><path fill="currentColor" fill-rule="evenodd" d="M1.023 10.112 10.06 1.09l.848.85-9.037 9.023-.848-.85Z"/></svg>"#;
 pub const NOTE_CREATE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>"#;
 pub const CALENDAR: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>"#;
+pub const CALENDAR_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M12 13.5v5"/><path d="M9.5 16h5"/></svg>"#;
 pub const INFO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>"#;
 pub const TRIANGLE_ALERT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>"#;
 pub const CIRCLE_ALERT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>"#;
+// Callout glyphs: the same Lucide set the original Aquilum app draws per callout type.
+pub const CLIPBOARD_LIST: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>"#;
+pub const CIRCLE_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>"#;
+pub const FLAME: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"/></svg>"#;
+pub const CIRCLE_HELP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>"#;
+pub const ZAP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"/></svg>"#;
+pub const BUG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/></svg>"#;
 pub const QUOTE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg>"#;
 pub const TERMINAL: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;
 pub const ARROW_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#;
@@ -297,9 +305,16 @@ pub const ICON_MAXIMIZE: &str = "icons/maximize.svg";
 pub const ICON_RESTORE: &str = "icons/restore.svg";
 pub const ICON_NOTE_CREATE: &str = "icons/note_create.svg";
 pub const ICON_CALENDAR: &str = "icons/calendar.svg";
+pub const ICON_CALENDAR_PLUS: &str = "icons/calendar_plus.svg";
 pub const ICON_INFO: &str = "icons/info.svg";
 pub const ICON_TRIANGLE_ALERT: &str = "icons/triangle_alert.svg";
 pub const ICON_CIRCLE_ALERT: &str = "icons/circle_alert.svg";
+pub const ICON_CLIPBOARD_LIST: &str = "icons/clipboard_list.svg";
+pub const ICON_CIRCLE_CHECK: &str = "icons/circle_check.svg";
+pub const ICON_FLAME: &str = "icons/flame.svg";
+pub const ICON_CIRCLE_HELP: &str = "icons/circle_help.svg";
+pub const ICON_ZAP: &str = "icons/zap.svg";
+pub const ICON_BUG: &str = "icons/bug.svg";
 pub const ICON_QUOTE: &str = "icons/quote.svg";
 pub const ICON_TERMINAL: &str = "icons/terminal.svg";
 pub const ICON_WINDOW_CLOSE: &str = "icons/window_close.svg";
@@ -382,9 +397,16 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_RESTORE => Some(RESTORE),
             ICON_NOTE_CREATE => Some(NOTE_CREATE),
             ICON_CALENDAR => Some(CALENDAR),
+            ICON_CALENDAR_PLUS => Some(CALENDAR_PLUS),
             ICON_INFO => Some(INFO),
             ICON_TRIANGLE_ALERT => Some(TRIANGLE_ALERT),
             ICON_CIRCLE_ALERT => Some(CIRCLE_ALERT),
+            ICON_CLIPBOARD_LIST => Some(CLIPBOARD_LIST),
+            ICON_CIRCLE_CHECK => Some(CIRCLE_CHECK),
+            ICON_FLAME => Some(FLAME),
+            ICON_CIRCLE_HELP => Some(CIRCLE_HELP),
+            ICON_ZAP => Some(ZAP),
+            ICON_BUG => Some(BUG),
             ICON_QUOTE => Some(QUOTE),
             ICON_TERMINAL => Some(TERMINAL),
             ICON_IMAGE_CROP => Some(IMAGE_CROP),
@@ -547,9 +569,16 @@ impl gpui::AssetSource for MemoryAssetSource {
             ICON_RESTORE.into(),
             ICON_NOTE_CREATE.into(),
             ICON_CALENDAR.into(),
+            ICON_CALENDAR_PLUS.into(),
             ICON_INFO.into(),
             ICON_TRIANGLE_ALERT.into(),
             ICON_CIRCLE_ALERT.into(),
+            ICON_CLIPBOARD_LIST.into(),
+            ICON_CIRCLE_CHECK.into(),
+            ICON_FLAME.into(),
+            ICON_CIRCLE_HELP.into(),
+            ICON_ZAP.into(),
+            ICON_BUG.into(),
             ICON_QUOTE.into(),
             ICON_TERMINAL.into(),
             ICON_IMAGE_CROP.into(),
@@ -655,6 +684,7 @@ pub fn map_obsidian_icon(name: &str) -> &'static str {
         "chevrons-up-down" | "unfold" => ICON_CHEVRONS_UP_DOWN,
         "chevrons-down-up" | "fold" => ICON_CHEVRONS_DOWN_UP,
         "calendar" => ICON_CALENDAR,
+        "calendar-plus" => ICON_CALENDAR_PLUS,
         "code-block" | "codeblock-glyph" | "code-square" | "window-code" => ICON_CODE_BLOCK,
         "inline-code" | "code-glyph" | "code-xml" | "code-slash" => ICON_INLINE_CODE,
         "code" => ICON_CODE_BLOCK,

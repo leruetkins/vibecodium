@@ -45,6 +45,12 @@ pub trait UiSink: 'static + Sized {
     fn plugin_modal_scrollbar_drag_active(&self) -> bool { false }
     fn start_plugin_modal_scrollbar_drag(&mut self, _pointer_y: f32, _scroll_y: f32, _cx: &mut Context<Self>) {}
     fn set_plugin_modal_scroll_y(&mut self, _scroll_y: f32, _cx: &mut Context<Self>) {}
+    fn start_plugin_modal_scrollbar_drag_for(&mut self, _target: u8, pointer_y: f32, scroll_y: f32, cx: &mut Context<Self>) {
+        self.start_plugin_modal_scrollbar_drag(pointer_y, scroll_y, cx);
+    }
+    fn set_plugin_modal_scroll_y_for(&mut self, _target: u8, scroll_y: f32, cx: &mut Context<Self>) {
+        self.set_plugin_modal_scroll_y(scroll_y, cx);
+    }
     fn plugin_modal_middle_active(&self) -> bool { false }
     fn start_plugin_modal_middle_scroll(&mut self, _cx: &mut Context<Self>) {}
     fn stop_plugin_modal_middle_scroll(&mut self, _cx: &mut Context<Self>) {}
@@ -128,12 +134,29 @@ impl UiSink for AppView {
     }
 
     fn start_plugin_modal_scrollbar_drag(&mut self, pointer_y: f32, scroll_y: f32, cx: &mut Context<Self>) {
+        self.plugin_modal_scrollbar_drag_target = 0;
         self.plugin_modal_scrollbar_drag.begin(pointer_y, scroll_y);
         cx.notify();
     }
 
     fn set_plugin_modal_scroll_y(&mut self, scroll_y: f32, cx: &mut Context<Self>) {
         self.plugin_modal_scroll_handle.set_offset(point(px(0.0), px(-scroll_y)));
+        cx.notify();
+    }
+
+    fn start_plugin_modal_scrollbar_drag_for(&mut self, target: u8, pointer_y: f32, scroll_y: f32, cx: &mut Context<Self>) {
+        self.plugin_modal_scrollbar_drag_target = target;
+        self.plugin_modal_scrollbar_drag.begin(pointer_y, scroll_y);
+        cx.notify();
+    }
+
+    fn set_plugin_modal_scroll_y_for(&mut self, target: u8, scroll_y: f32, cx: &mut Context<Self>) {
+        let handle = if target == 1 {
+            &self.plugin_modal_secondary_scroll_handle
+        } else {
+            &self.plugin_modal_scroll_handle
+        };
+        handle.set_offset(point(px(0.0), px(-scroll_y)));
         cx.notify();
     }
 
@@ -162,6 +185,7 @@ impl UiSink for AppView {
 #[derive(Clone, Default)]
 pub struct PluginScrollContext<'a> {
     pub scroll_handle: Option<&'a gpui::ScrollHandle>,
+    pub secondary_scroll_handle: Option<&'a gpui::ScrollHandle>,
     pub scrollbar_drag_active: bool,
     pub middle_scroll_active: bool,
     pub smart_bounds: Option<std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>>,
@@ -227,16 +251,30 @@ fn render_ui_node_inner<V: UiSink>(
             let gap_px = gap.to_px();
             let cls = class.as_deref().unwrap_or("");
             let is_modal_container = cls.contains("modal-container") || cls.contains("modal") || cls.contains("modal-content");
-            let is_header = cls.contains("header");
+            let is_header = cls.split_whitespace().any(|c| c == "header" || c.ends_with("-header")) && !cls.contains("preview-header");
             let is_item_info = cls.contains("item-info") || cls.contains("-info") || cls.contains("info");
-            let is_list = cls.contains("list") || cls.contains("scroll");
+            let is_list = cls.split_whitespace().any(|c| {
+                c == "list" || c == "scroll" || c.ends_with("-list") || c.ends_with("-scroll")
+            });
 
-            let col_id = id.clone().unwrap_or_else(|| if is_list { "list".into() } else { "col".into() });
+            let col_id = id.clone().unwrap_or_else(|| {
+                if is_list {
+                    "list".into()
+                } else if let Some(tok) = class.as_deref().and_then(|c| c.split_whitespace().next()) {
+                    tok.to_string()
+                } else {
+                    "col".into()
+                }
+            });
+            let has_flex_grow = sheet.and_then(|s| s.flex_grow).is_some_and(|g| g > 0.0);
+            let has_explicit_width = sheet.and_then(|s| s.width).is_some();
             let mut col = div()
                 .id(ElementId::from(SharedString::from(format!("ui-col-{}-{}", view_id, col_id))))
                 .flex()
-                .flex_col()
-                .w_full();
+                .flex_col();
+            if !has_flex_grow || has_explicit_width {
+                col = col.w_full();
+            }
 
             if is_modal_container {
                 col = col
@@ -266,6 +304,17 @@ fn render_ui_node_inner<V: UiSink>(
 
                 if let Some(ctx) = scroll_ctx {
                     if let Some(handle) = ctx.scroll_handle {
+                        col = col.track_scroll(handle);
+                    }
+                }
+            } else if sheet.is_some_and(|s| s.overflow_scroll) {
+                col = col
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_scroll();
+
+                if let Some(ctx) = scroll_ctx {
+                    if let Some(handle) = ctx.secondary_scroll_handle {
                         col = col.track_scroll(handle);
                     }
                 }
@@ -371,107 +420,128 @@ fn render_ui_node_inner<V: UiSink>(
                 i += 1;
             }
 
-            let col = apply_sheet(col, sheet);
+            let mut col = apply_sheet(col, sheet);
 
-            if is_list {
-                if let Some(ctx) = scroll_ctx {
-                    if let Some(handle) = ctx.scroll_handle {
-                        let scroll_style = crate::views::scrollbar::ScrollbarStyle {
-                            track_w: 16.0,
-                            thumb_w: 6.0,
-                            thumb_w_active: 8.0,
-                            thumb_inset: 3.0,
-                            min_thumb_h: 24.0,
-                            track_right_offset: 2.0,
-                        };
-                        let is_dragging = ctx.scrollbar_drag_active;
-                        let is_middle = ctx.middle_scroll_active;
+            let scroll_binding = scroll_ctx.and_then(|ctx| {
+                if is_list {
+                    ctx.scroll_handle.map(|h| (ctx, h, 0u8, "ui-list-scrollbar-track", true))
+                } else if sheet.is_some_and(|s| s.overflow_scroll) {
+                    ctx.secondary_scroll_handle.map(|h| (ctx, h, 1u8, "ui-secondary-scrollbar-track", false))
+                } else {
+                    None
+                }
+            });
 
-                        let mut wrapper = div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .max_h(px(340.0))
-                            .w_full()
-                            // The scrollbar gutter is host chrome, not plugin padding.
-                            // In the stylesheet `.ef-list { padding: 8px 0 }`, so keeping the
-                            // gutter in the node padding lets the style legitimately override it —
-                            // then the content slides under the scrollbar.
-                            .pr(px(14.0))
-                            .on_mouse_down(MouseButton::Middle, cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.start_plugin_modal_middle_scroll(cx);
-                            }))
-                            .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.stop_plugin_modal_middle_scroll(cx);
-                            }))
-                            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                                this.on_plugin_modal_middle_mouse_move(event.position.y.into(), cx);
-                            }))
-                            .child(col.children(rendered_children));
+            if let Some((ctx, handle, target, track_id, is_primary_list)) = scroll_binding {
+                let has_own_box = !is_primary_list
+                    && sheet.is_some_and(|s| s.background.is_some() || s.border_widths.is_some());
+                let border_r = sheet
+                    .and_then(|s| s.border_widths.as_ref())
+                    .map_or(0.0, |b| b.right);
+                let scroll_style = crate::views::scrollbar::ScrollbarStyle {
+                    track_w: 10.0,
+                    thumb_w: 6.0,
+                    thumb_w_active: 7.0,
+                    thumb_inset: if has_own_box { 2.0 } else { 1.0 },
+                    min_thumb_h: 24.0,
+                    track_right_offset: if has_own_box { border_r + 1.0 } else { 0.0 },
+                };
+                let is_dragging = ctx.scrollbar_drag_active;
+                let is_middle = is_primary_list && ctx.middle_scroll_active;
+                let geometry = crate::views::scrollbar::ScrollbarGeometry::from_handle(handle, &scroll_style);
+                let has_bar = geometry.is_some();
 
-                        if let Some(bounds_cell) = ctx.smart_bounds.clone() {
-                            wrapper = wrapper.child(
-                                gpui::canvas(
-                                    move |bounds, _window, _cx| {
-                                        bounds_cell.set(bounds);
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            );
-                        }
+                // When the scrollable node paints its own border/background (e.g. a code box),
+                // keep the scrollbar inside the box instead of shrinking the box away from it.
+                if has_own_box && has_bar {
+                    let base_pr = sheet.and_then(|s| s.padding.as_ref()).map_or(0.0, |p| p.right);
+                    col = col.pr(px(base_pr + 10.0));
+                }
 
-                        if is_middle {
-                            wrapper = wrapper.child(
-                                div()
-                                    .absolute()
-                                    .top(px(6.0))
-                                    .left(px(8.0))
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded_md()
-                                    .bg(theme.bg_card)
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .text_xs()
-                                    .text_color(theme.text_muted)
-                                    .child(crate::i18n::t(
-                                        "app.middle_scroll_hint_short",
-                                        ctx.language.unwrap_or("en"),
-                                    )),
-                            );
-                        }
+                let mut wrapper = div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .when(is_primary_list, |d| d.max_h(px(340.0)))
+                    .w_full()
+                    .when(is_primary_list || (has_bar && !has_own_box), |d| d.pr(px(7.0)))
+                    .when(is_primary_list, |d| {
+                        d.on_mouse_down(MouseButton::Middle, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.start_plugin_modal_middle_scroll(cx);
+                        }))
+                        .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.stop_plugin_modal_middle_scroll(cx);
+                        }))
+                        .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                            this.on_plugin_modal_middle_mouse_move(event.position.y.into(), cx);
+                        }))
+                    })
+                    .child(col.w_full().children(rendered_children));
 
-                        if let Some(geometry) = crate::views::scrollbar::ScrollbarGeometry::from_handle(handle, &scroll_style) {
-                            let bar = crate::views::scrollbar::overlay_scrollbar(
-                                "ui-list-scrollbar-track",
-                                &geometry,
-                                &scroll_style,
-                                theme,
-                                is_dragging,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    let pointer_y: f32 = event.position.y.into();
-                                    let target_y = geometry.offset_for_track_click(pointer_y);
-                                    this.set_plugin_modal_scroll_y(target_y, cx);
-                                    this.start_plugin_modal_scrollbar_drag(pointer_y, target_y, cx);
-                                }),
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.start_plugin_modal_scrollbar_drag(event.position.y.into(), geometry.scroll_y, cx);
-                                }),
-                            );
-                            wrapper = wrapper.child(bar);
-                        }
-
-                        return wrapper.into_any_element();
+                if is_primary_list {
+                    if let Some(bounds_cell) = ctx.smart_bounds.clone() {
+                        wrapper = wrapper.child(
+                            gpui::canvas(
+                                move |bounds, _window, _cx| {
+                                    bounds_cell.set(bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        );
                     }
                 }
+
+                if is_middle {
+                    wrapper = wrapper.child(
+                        div()
+                            .absolute()
+                            .top(px(6.0))
+                            .left(px(8.0))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded_md()
+                            .bg(theme.bg_card)
+                            .border_1()
+                            .border_color(theme.border)
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child(crate::i18n::t(
+                                "app.middle_scroll_hint_short",
+                                ctx.language.unwrap_or("en"),
+                            )),
+                    );
+                }
+
+                if let Some(geometry) = geometry {
+                    let bar = crate::views::scrollbar::overlay_scrollbar(
+                        track_id,
+                        &geometry,
+                        &scroll_style,
+                        theme,
+                        is_dragging,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let pointer_y: f32 = event.position.y.into();
+                            let target_y = geometry.offset_for_track_click(pointer_y);
+                            this.set_plugin_modal_scroll_y_for(target, target_y, cx);
+                            this.start_plugin_modal_scrollbar_drag_for(target, pointer_y, target_y, cx);
+                        }),
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.start_plugin_modal_scrollbar_drag_for(target, event.position.y.into(), geometry.scroll_y, cx);
+                        }),
+                    );
+                    wrapper = wrapper.child(bar);
+                }
+
+                return wrapper.into_any_element();
             }
 
             col.children(rendered_children).into_any_element()
@@ -494,12 +564,21 @@ fn render_ui_node_inner<V: UiSink>(
             let is_footer = class.as_deref().map_or(false, |c| c.contains("footer") || c.contains("buttons") || c.contains("button-container"));
 
             let row_id = id.clone().unwrap_or_else(|| "row".into());
+            let has_flex_grow = sheet.and_then(|s| s.flex_grow).is_some_and(|g| g > 0.0);
+            let has_explicit_width = sheet.and_then(|s| s.width).is_some();
+            let is_semantic_row = is_tree_row || is_modal_item || is_stats || is_controls || is_footer;
+            let is_scrollbar_dragging = scroll_ctx.is_some_and(|c| c.scrollbar_drag_active);
+            let css_controls_align = sheet.is_some_and(|s| s.flex_direction.is_some() || s.align_items.is_some());
             let mut row = div()
                 .id(ElementId::from(SharedString::from(format!("ui-row-{}-{}", view_id, row_id))))
                 .flex()
-                .flex_row()
-                .items_center()
-                .w_full();
+                .flex_row();
+            if is_semantic_row || !css_controls_align {
+                row = row.items_center();
+            }
+            if !has_flex_grow || has_explicit_width {
+                row = row.w_full();
+            }
 
             if is_tree_row {
                 let is_active = class.as_deref().map_or(false, |c| has_word(c, "active"));
@@ -532,10 +611,12 @@ fn render_ui_node_inner<V: UiSink>(
                     .gap(px(12.0))
                     .border_b_1()
                     .border_color(theme.border_subtle)
-                    .hover(|h| h.bg(theme.bg_hover));
+                    .when(!is_scrollbar_dragging, |r| r.hover(|h| h.bg(theme.bg_hover)));
             } else if is_stats {
                 row = row
                     .flex_shrink_0()
+                    .justify_between()
+                    .gap(px(12.0))
                     .px(px(24.0))
                     .py(px(10.0))
                     .bg(theme.bg_sidebar)
@@ -575,33 +656,59 @@ fn render_ui_node_inner<V: UiSink>(
                         .px_2()
                         .py_0p5()
                         .rounded_md()
-                        .cursor_pointer()
-                        .hover(|h| h.bg(theme.bg_hover));
+                        .when(!is_scrollbar_dragging, |r| r.hover(|h| h.bg(theme.bg_hover)));
+                }
+                if !is_scrollbar_dragging {
+                    row = row.cursor_pointer();
                 }
                 row = row.on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
+                    if this.plugin_modal_scrollbar_drag_active() {
+                        return;
+                    }
                     this.send_plugin_ui_event(&p_id, view_id, n_id.clone(), "click", None, cx);
                 }));
             }
-            apply_sheet(row, sheet)
-                .children(children.iter().map(|child| {
-                    render_ui_node_inner(
-                        child,
-                        None,
-                        plugin_id,
-                        view_id,
-                        theme,
-                        active_input,
-                        input_focus_handle,
-                        active_select,
-                        select_popup,
-                        caret_visible,
-                        window,
-                        cx,
-                        scroll_ctx,
-                    )
-                }))
-                .into_any_element()
+            let mut row = apply_sheet(row, sheet);
+            if sheet.is_some_and(|s| s.height.is_some()) {
+                row = row.flex_shrink_0().overflow_hidden();
+            }
+            if is_footer {
+                row = row.rounded_bl_xl().rounded_br_xl();
+            }
+            let mut row_children: Vec<AnyElement> = Vec::with_capacity(children.len() + 1);
+            if let Some(bar) = sheet.and_then(|s| s.inset_left_bar) {
+                let bar_bg = bar.color.map(gpui::rgba).unwrap_or(theme.accent);
+                row = row.relative();
+                row_children.push(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(bar.width))
+                        .bg(bar_bg)
+                        .into_any_element(),
+                );
+            }
+            row_children.extend(children.iter().map(|child| {
+                render_ui_node_inner(
+                    child,
+                    None,
+                    plugin_id,
+                    view_id,
+                    theme,
+                    active_input,
+                    input_focus_handle,
+                    active_select,
+                    select_popup,
+                    caret_visible,
+                    window,
+                    cx,
+                    scroll_ctx,
+                )
+            }));
+            row.children(row_children).into_any_element()
         }
         UiNode::Text { value, class, style } => {
             let cls = class.as_deref().unwrap_or("");
@@ -632,6 +739,7 @@ fn render_ui_node_inner<V: UiSink>(
                     .into_any_element()
             } else if has_word(cls, "count") || has_word(cls, "badge") || has_word(cls, "stats") {
                 div()
+                    .flex_shrink_0()
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text_muted)

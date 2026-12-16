@@ -40,7 +40,8 @@
       "plugin_settings": "插件设置",
       "editor_toolbar": "编辑器工具栏",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "界面设置",
@@ -111,6 +112,16 @@
       "font_family_desc": "等宽或比例字体",
       "font_size": "编辑器字体大小",
       "font_size_desc": "适合阅读和编辑的字体大小",
+      "code_font_family": "代码块字体",
+      "code_font_family_desc": "代码块中代码的字体家族，独立于编辑器字体",
+      "code_font_follow": "与编辑器相同",
+      "code_font_size": "代码块字体大小",
+      "code_font_size_desc": "代码块内代码的字体大小，独立于编辑器正文字体大小",
+      "table_font_family": "表格字体",
+      "table_font_family_desc": "表格单元格内文本的字体家族，独立于编辑器字体",
+      "table_font_follow": "与编辑器相同",
+      "table_font_size": "表格字体大小",
+      "table_font_size_desc": "表格单元格内文本的字体大小，独立于编辑器正文字体大小",
       "line_height": "行高",
       "line_height_desc": "编辑器中的行间距",
       "line_numbers": "行号",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "显示宽度限制区域",
           "desc": "笔记列两侧显示浅色区域。关闭后，当前行高亮延伸至编辑器的整个宽度"
+        },
+        "codeFontSize": {
+          "title": "代码块字体大小",
+          "desc": "代码块正文行的字体大小（px），独立于编辑器基础大小"
+        },
+        "tableFontSize": {
+          "title": "表格字体大小",
+          "desc": "表格单元格文本的字体大小（px），独立于编辑器基础大小"
         },
         "fontSizeBase": {
           "title": "编辑器字体大小",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "无法保存图像",
       "broken": "找不到图片",
       "large_file": "按原样插入大图像",
-      "drop_not_image": "只能插入图像文件"
+      "drop_not_image": "只能插入图像文件",
+      "layers_empty": "无图层"
     },
     "create_note": "创建注释",
     "open_file": "转到文件",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

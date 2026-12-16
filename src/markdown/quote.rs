@@ -129,6 +129,50 @@ pub fn callout_prefix(line: &str) -> Option<CalloutPrefix<'_>> {
     })
 }
 
+/// The glyph a callout header shows, one per type — the set the original Aquilum
+/// app draws. Several aliases share a glyph (`summary` and `tldr` are `abstract`),
+/// but the glyph follows the type, not the colour family: a `success` callout is
+/// green like a `tip` yet still draws a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalloutIcon {
+    Pencil,
+    ClipboardList,
+    Info,
+    CircleCheck,
+    Flame,
+    Check,
+    CircleHelp,
+    TriangleAlert,
+    X,
+    Zap,
+    Bug,
+    List,
+    Quote,
+}
+
+/// The icon a callout header shows for the type it was written as.
+///
+/// An unknown type never reaches here: [`callout_prefix`] rejects it, so the
+/// fallback only guards the enum's exhaustiveness.
+pub fn callout_icon(callout: &CalloutPrefix<'_>) -> CalloutIcon {
+    match callout.label.to_ascii_lowercase().as_str() {
+        "note" => CalloutIcon::Pencil,
+        "abstract" | "summary" | "tldr" => CalloutIcon::ClipboardList,
+        "info" => CalloutIcon::Info,
+        "todo" => CalloutIcon::CircleCheck,
+        "tip" | "hint" | "important" => CalloutIcon::Flame,
+        "success" | "check" | "done" => CalloutIcon::Check,
+        "question" | "help" | "faq" => CalloutIcon::CircleHelp,
+        "warning" | "caution" | "attention" => CalloutIcon::TriangleAlert,
+        "failure" | "fail" | "missing" => CalloutIcon::X,
+        "danger" | "error" => CalloutIcon::Zap,
+        "bug" => CalloutIcon::Bug,
+        "example" => CalloutIcon::List,
+        "quote" | "cite" => CalloutIcon::Quote,
+        _ => CalloutIcon::Pencil,
+    }
+}
+
 /// What an idle untitled callout header paints in place of `[!type] `: the type
 /// in title case, padded to the cells the marker has left after `leading_cells` —
 /// the quote prefix and the icon.

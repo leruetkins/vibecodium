@@ -169,26 +169,29 @@ pub fn painted_line_metrics(
 /// `wrap_cols` is the note width in base-font cells. A heading paints every
 /// char at its own size, so a row of `wrap_cols` heading chars is wider than the
 /// note and its tail runs past the column edge; converting the width into the
-/// heading's cells keeps the row inside it. The size ratio is the same fallback
-/// the row geometry uses when the text system cannot measure the heading font.
+/// heading's cells keeps the row inside it. A code body line likewise paints
+/// each cell at the code font size, so its budget is converted the same way.
+/// The size ratio is the same fallback the row geometry uses when the text
+/// system cannot measure the heading font.
 pub fn wrap_cols_for_line(
     classified: &LineKind<'_>,
     typography: &crate::settings::EditorTypography,
     wrap_cols: usize,
 ) -> usize {
-    let heading_size = match classified {
+    let line_size = match classified {
         LineKind::Heading1(_) => typography.headings.h1.font_size as f32,
         LineKind::Heading2(_) => typography.headings.h2.font_size as f32,
         LineKind::Heading3(_) => typography.headings.h3.font_size as f32,
         LineKind::Heading4(_) => typography.headings.h4.font_size as f32,
         LineKind::Heading5(_) => typography.headings.h5.font_size as f32,
         LineKind::Heading6(_) => typography.headings.h6.font_size as f32,
+        LineKind::CodeLine(_) => typography.code_font_size,
         _ => return wrap_cols,
     };
-    if wrap_cols == 0 || heading_size <= 0.0 {
+    if wrap_cols == 0 || line_size <= 0.0 {
         return wrap_cols;
     }
-    ((wrap_cols as f32 * typography.base_font_size / heading_size).floor() as usize).max(1)
+    ((wrap_cols as f32 * typography.base_font_size / line_size).floor() as usize).max(1)
 }
 
 /// Lines the renderer paints as a whole, whatever sub-row it is given: a rule
@@ -460,13 +463,15 @@ pub fn heading_row_height(h_size: f32, base_line_h: f32) -> f32 {
 }
 
 /// Height of the visual row(s) of one line: fixed heights for table rows,
-/// otherwise the heading height or the editor's row height. Used both when
-/// building a window from scratch and when updating a single line in place.
+/// otherwise the heading height, the code block height or the editor's row
+/// height. Used both when building a window from scratch and when updating a
+/// single line in place.
 pub fn visual_row_height(
     line_str: &str,
     typography: Option<&crate::settings::EditorTypography>,
     source_mode: bool,
     table_kind: Option<TableRowVisualKind>,
+    code_state: Option<(CodeBlockKind, Option<&str>)>,
 ) -> f32 {
     let fallback;
     let typography = match typography {
@@ -476,14 +481,19 @@ pub fn visual_row_height(
             &fallback
         }
     };
+    let classified = classify_line(line_str, code_state);
+    let is_code_line = matches!(classified, LineKind::CodeLine(_));
     if source_mode {
-        return typography.row_height;
+        return if is_code_line {
+            typography.code_row_height
+        } else {
+            typography.row_height
+        };
     }
     if let Some(kind) = table_kind {
         return kind.height(typography.table_line_height);
     }
     let h_settings = &typography.headings;
-    let classified = classify_line(line_str, None);
     let h_size = match classified {
         LineKind::Heading1(_) => h_settings.h1.font_size as f32,
         LineKind::Heading2(_) => h_settings.h2.font_size as f32,
@@ -503,6 +513,8 @@ pub fn visual_row_height(
             | LineKind::Heading6(_)
     ) {
         heading_row_height(h_size, typography.row_height)
+    } else if is_code_line {
+        typography.code_row_height
     } else {
         typography.row_height
     }
@@ -560,6 +572,7 @@ impl VisualRowHeightIndex {
             visual_rows,
             typography,
             source_mode,
+            &[],
             |_| false,
             table_row_info,
             image_row_height,
@@ -570,11 +583,16 @@ impl VisualRowHeightIndex {
     /// the line is folded away (YAML frontmatter, a collapsed code block body).
     /// A hidden line keeps its rows — they are simply zero pixels tall — so
     /// row indices, hit-testing and line numbers stay aligned with the window.
+    ///
+    /// `code_states` is indexed like `lines` (window-local) and tells which
+    /// lines are code block bodies, whose rows carry the code font height.
+    #[allow(clippy::too_many_arguments)]
     pub fn from_rows_with_tables_and_hidden(
         lines: &[impl AsRef<str>],
         visual_rows: &[VisualRow],
         typography: Option<&crate::settings::EditorTypography>,
         source_mode: bool,
+        code_states: &[Option<CodeBlockState>],
         line_hidden: impl Fn(usize) -> bool,
         table_row_info: impl Fn(usize, &str) -> Option<TableRowVisualKind>,
         image_row_height: impl Fn(usize, &str) -> Option<f32>,
@@ -587,11 +605,23 @@ impl VisualRowHeightIndex {
                 continue;
             }
             let line_str = lines.get(v.line_idx).map(|s| s.as_ref()).unwrap_or("");
+            let code_state = code_states
+                .get(v.line_idx)
+                .and_then(|s| s.as_ref())
+                .map(|s| (s.kind, s.lang.as_deref()));
             // An image block owns its whole row: its height is the scaled
             // picture height, not the text line height.
             let height = image_row_height(v.line_idx, line_str)
                 .filter(|_| !source_mode)
-                .unwrap_or_else(|| visual_row_height(line_str, typography, source_mode, table_row_info(v.line_idx, line_str)));
+                .unwrap_or_else(|| {
+                    visual_row_height(
+                        line_str,
+                        typography,
+                        source_mode,
+                        table_row_info(v.line_idx, line_str),
+                        code_state,
+                    )
+                });
             heights.push(height);
         }
 

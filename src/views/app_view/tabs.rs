@@ -6,9 +6,11 @@ impl AppView {
     pub fn ensure_inactive_views_built(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active_leaf_id = self.state.workspace.active_leaf;
         let viewport_w: f32 = window.viewport_size().width.into();
-        let editor_font = self.editor_font_family();
+        let table_font = self.table_font_family();
         let typography = self.editor_typography();
         let line_char_width = self.editor_char_width(cx);
+        let table_char_w =
+            Self::resolve_table_char_width(cx.text_system(), &table_font, &typography, line_char_width);
         // Image blocks are measured while a visual window is built, where the
         // text system is not reachable. Publishing the advance keeps the height
         // index and the painted picture the same width.
@@ -38,6 +40,7 @@ impl AppView {
         // published budgets: measuring them again would only hash its tables.
         let word_wrap = self.word_wrap;
         let text_system = window.text_system().clone();
+        let viewport_h: f32 = window.viewport_size().height.into();
         let leaf_info: Vec<_> = leaf_info
             .into_iter()
             .map(|(leaf_id, tab_id, doc_id, wrap_cols)| {
@@ -66,16 +69,25 @@ impl AppView {
                             doc.line_index.lines(),
                         )
                     };
+                    let (_, _, max_v_scroll, _) = self.editor_scroll_metrics_for_leaf(
+                        Some(leaf_id),
+                        false,
+                        view.total_height(),
+                        viewport_h,
+                    );
+                    let avail_w =
+                        self.avail_table_w_for_leaf(Some(leaf_id), viewport_w, max_v_scroll > 1.0);
                     Some(Self::collect_table_cell_cols_for_range(
                         &self.table_layouts,
                         &text_system,
                         doc,
                         start,
                         end,
-                        &editor_font,
+                        &table_font,
                         &self.manual_table_col_widths,
-                        line_char_width,
+                        table_char_w,
                         (wrap_cols as f32 * line_char_width).max(160.0),
+                        avail_w,
                         &typography,
                     ))
                 })();
@@ -102,8 +114,9 @@ impl AppView {
 
             let lines_total = line_index.lines();
             let view = views.entry(tab_id).or_insert_with(|| crate::workspace::EditorViewState::new(tab_id, doc_id));
-            if let Some(cols) = table_cols {
+            if let Some((cols, overflow)) = table_cols {
                 view.set_table_cell_cols(cols);
+                view.set_table_h_overflow(overflow);
             }
 
             if view.window.is_empty()
@@ -139,6 +152,7 @@ impl AppView {
                             &view.raw_tables,
                             &view.drag_revealed_tables,
                             &view.table_cell_cols,
+                            &view.table_h_overflow,
                             None,
                             usize::MAX,
                             0,

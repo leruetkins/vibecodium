@@ -15,6 +15,8 @@ pub struct PluginCatalogView {
     /// Editor metrics used to render the README through the live row renderer.
     pub editor_typography: crate::settings::EditorTypography,
     pub editor_font: gpui::SharedString,
+    pub code_font: gpui::SharedString,
+    pub table_font: gpui::SharedString,
     pub vault_name: String,
     pub vault_root: Option<PathBuf>,
     /// Mirrors `config.ui.window_border`; the app entity must not be read
@@ -39,6 +41,8 @@ impl PluginCatalogView {
         theme: Theme,
         editor_typography: crate::settings::EditorTypography,
         editor_font: gpui::SharedString,
+        code_font: gpui::SharedString,
+        table_font: gpui::SharedString,
         is_ru: bool,
         window_border: bool,
         window_shadow: bool,
@@ -62,6 +66,8 @@ impl PluginCatalogView {
             theme,
             editor_typography,
             editor_font,
+            code_font,
+            table_font,
             vault_name,
             vault_root,
             window_border,

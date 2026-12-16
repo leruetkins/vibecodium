@@ -88,6 +88,9 @@ pub struct ViewCache {
     /// (only it can measure text), so it publishes these budgets here and the
     /// row geometry wraps cells with exactly the same widths that are painted.
     pub table_cell_cols: std::collections::HashMap<usize, Vec<usize>>,
+    /// Tables (first lines) wider than the available text area, which paint a
+    /// horizontal scrollbar beneath their `+` strip and reserve extra height.
+    pub table_h_overflow: std::collections::HashSet<usize>,
 }
 
 
@@ -115,6 +118,7 @@ pub struct TabSession {
     pub viewport: ViewportAnchor,
     pub scroll_top: f64,
     pub scroll_x: f32,
+    pub table_scroll_x: std::collections::HashMap<usize, f32>,
     pub wheel_ease: Option<WheelEaseState>,
     pub is_mouse_selecting: bool,
     pub word_wrap: bool,
@@ -169,6 +173,7 @@ impl TabSession {
             viewport: ViewportAnchor::default(),
             scroll_top: 0.0,
             scroll_x: 0.0,
+            table_scroll_x: std::collections::HashMap::new(),
             wheel_ease: None,
             is_mouse_selecting: false,
             word_wrap: true,

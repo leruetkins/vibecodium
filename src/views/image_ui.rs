@@ -129,12 +129,76 @@ pub struct SizeDrag {
     pub current: (f32, f32),
     pub sign: (f32, f32),
     pub lock: bool,
+    pub edit: crate::images::ImageEdit,
+    pub show_original: bool,
+}
+
+/// Computes the live `(width, height)` during a handle drag.
+/// Images are horizontally centered inside the note column, so dragging a left
+/// or right edge changes width by `2 * dx` to keep that edge under the pointer
+/// while both sides expand or shrink symmetrically around the center.
+pub(super) fn compute_drag_size(
+    start_size: (f32, f32),
+    delta: (f32, f32),
+    sign: (f32, f32),
+    max_width: f32,
+    lock: bool,
+) -> (f32, f32) {
+    let (start_w, start_h) = start_size;
+    let (dx, dy) = delta;
+    let max_w = max_width.max(16.0);
+    let (mut width, mut height) = if lock && start_w > 0.0 && start_h > 0.0 {
+        if sign.0 != 0.0 {
+            let mut w = (start_w + 2.0 * sign.0 * dx).clamp(16.0, max_w);
+            let mut h = w * start_h / start_w;
+            if h > 4000.0 {
+                h = 4000.0;
+                w = (h * start_w / start_h).clamp(16.0, max_w);
+            } else if h < 16.0 {
+                h = 16.0;
+            }
+            (w, h)
+        } else {
+            let mut h = (start_h + sign.1 * dy).clamp(16.0, 4000.0);
+            let mut w = h * start_w / start_h;
+            if w > max_w {
+                w = max_w;
+                h = (w * start_h / start_w).clamp(16.0, 4000.0);
+            } else if w < 16.0 {
+                w = 16.0;
+            }
+            (w, h)
+        }
+    } else {
+        let w = if sign.0 == 0.0 {
+            start_w
+        } else {
+            (start_w + 2.0 * sign.0 * dx).clamp(16.0, max_w)
+        };
+        let h = if sign.1 == 0.0 {
+            start_h
+        } else {
+            (start_h + sign.1 * dy).clamp(16.0, 4000.0)
+        };
+        (w, h)
+    };
+    width = width.round().clamp(16.0, max_w);
+    height = height.round().clamp(16.0, 4000.0);
+    (width, height)
 }
 
 const POPOVER_W: f32 = 268.0;
 const RADIUS_TRACK_W: f32 = 196.0;
 /// The inline caption editor keeps this much room even under a tiny picture.
-const CAPTION_EDITOR_MIN_W: f32 = 360.0;
+const CAPTION_EDITOR_MIN_W: f32 = 580.0;
+
+/// Width reserved for the inline caption editor: independent of narrow image
+/// widths, yet clamped so it never overflows a narrower editor column.
+pub(super) fn caption_editor_block_width(image_width: f32, max_width: f32) -> f32 {
+    image_width
+        .max(CAPTION_EDITOR_MIN_W)
+        .min(max_width.max(image_width))
+}
 
 
 
@@ -207,6 +271,33 @@ mod tests {
         assert_eq!(
             locked_display_size(SizeField::Height, Some(300), None, visible),
             (Some(300), None)
+        );
+    }
+
+    #[test]
+    fn caption_editor_width_is_independent_of_narrow_image_width() {
+        assert_eq!(caption_editor_block_width(120.0, 800.0), CAPTION_EDITOR_MIN_W);
+        assert_eq!(caption_editor_block_width(330.0, 800.0), CAPTION_EDITOR_MIN_W);
+        assert_eq!(caption_editor_block_width(700.0, 800.0), 700.0);
+        assert_eq!(caption_editor_block_width(120.0, 420.0), 420.0);
+    }
+
+    #[test]
+    fn centered_drag_tracks_edge_symmetrically_and_keeps_aspect() {
+        // Right edge dragged +40px on a centered 200x100 image -> +80px total width.
+        assert_eq!(
+            compute_drag_size((200.0, 100.0), (40.0, 0.0), (1.0, 0.0), 800.0, true),
+            (280.0, 140.0)
+        );
+        // Left edge dragged -30px -> +60px total width.
+        assert_eq!(
+            compute_drag_size((200.0, 100.0), (-30.0, 0.0), (-1.0, 0.0), 800.0, true),
+            (260.0, 130.0)
+        );
+        // Bottom handle dragged past max_width keeps aspect ratio clamped to max_width.
+        assert_eq!(
+            compute_drag_size((200.0, 100.0), (0.0, 300.0), (0.0, 1.0), 500.0, true),
+            (500.0, 250.0)
         );
     }
 }

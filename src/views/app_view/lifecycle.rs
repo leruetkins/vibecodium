@@ -24,6 +24,7 @@ impl AppView {
     pub fn load_installed_plugins_for_vault(&mut self) {
         self.unload_all_plugins();
         crate::plugins::editor_toolbar::sync_editor_toolbar_with_vault(&self.state, self.state.vault.as_ref());
+        self.refresh_calendar_plugin_settings();
 
         let Some(api_tx) = self.plugin_api_tx.clone() else {
             return;
@@ -200,6 +201,38 @@ impl AppView {
         }
     }
 
+    /// Font family of code block body lines: the configured code font, or the
+    /// editor font when no separate family is chosen.
+    pub fn code_font_family(&self) -> gpui::SharedString {
+        let f = self
+            .config
+            .editor
+            .code_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| !f.is_empty());
+        match f {
+            Some(f) => f.to_string().into(),
+            None => self.editor_font_family(),
+        }
+    }
+
+    /// Font family of table cell text: the configured table font, or the editor
+    /// font when no separate family is chosen.
+    pub fn table_font_family(&self) -> gpui::SharedString {
+        let f = self
+            .config
+            .editor
+            .table_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| !f.is_empty());
+        match f {
+            Some(f) => f.to_string().into(),
+            None => self.editor_font_family(),
+        }
+    }
+
     pub fn editor_typography(&self) -> crate::settings::EditorTypography {
         crate::settings::EditorTypography::from_editor(&self.config.editor)
     }
@@ -210,6 +243,10 @@ impl AppView {
     /// same way, or the caret and the painted glyphs drift apart.
     pub fn editor_char_width(&self, cx: &gpui::App) -> f32 {
         let font_size = self.editor_typography().base_font_size;
+        self.editor_char_width_for_size(font_size, cx)
+    }
+
+    pub fn editor_char_width_for_size(&self, font_size: f32, cx: &gpui::App) -> f32 {
         let font_id = cx
             .text_system()
             .resolve_font(&gpui::font(self.editor_font_family()));

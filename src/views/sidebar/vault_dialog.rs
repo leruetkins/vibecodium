@@ -88,18 +88,8 @@ impl AppView {
                 self.switch_vault(next, window, cx);
             } else {
                 self.unload_all_plugins();
-                self.state.detach_fs_watcher();
-                self.state.search_worker.reset(None);
-                self.state.wiki_index.reset(None);
-                self.state.workspace_path = None;
-                self.state.workspace_name = "No Workspace".to_owned();
-                self.state.vault = None;
-                self.state.file_tree.clear();
-                self.state.open_tabs.clear();
-                self.state.active_empty_tab = None;
-                self.state.session.workspace_path = None;
-                self.state.bind_sync();
-                self.state.save_session_state();
+                self.state.clear_workspace();
+                self.selected_sidebar_folder = None;
                 self.reset_graph_views();
                 self.reset_folder_hierarchy_views(cx);
                 self.open_empty_tab(window, cx);

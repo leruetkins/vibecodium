@@ -3,16 +3,17 @@ use super::*;
 impl AppView {
     pub(super) fn handle_note_preview_mouse_down(
         &mut self,
+        target: PreviewTarget,
         event: &gpui::MouseDownEvent,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let x: f32 = event.position.x.into();
         let y: f32 = event.position.y.into();
-        let Some(offset) = self.note_preview_hit_test(x, y, window, cx) else {
+        let Some(offset) = self.note_preview_hit_test(target, x, y, window, cx) else {
             return;
         };
-        let Some(state) = self.note_preview.as_mut() else {
+        let Some(state) = self.preview_state_mut(target) else {
             return;
         };
         match event.click_count {
@@ -46,17 +47,18 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn update_note_preview_selection(
+    pub(crate) fn update_note_preview_selection(
         &mut self,
+        target: PreviewTarget,
         event: &gpui::MouseMoveEvent,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let x: f32 = event.position.x.into();
         let y: f32 = event.position.y.into();
-        let layout = preview_layout(window);
+        let layout = self.preview_layout_for(target, window);
         let (selecting, drag_started, mouse_down, scroll_start, max) = {
-            let Some(state) = self.note_preview.as_ref() else {
+            let Some(state) = self.preview_state(target) else {
                 return;
             };
             let max =
@@ -94,46 +96,53 @@ impl AppView {
             scroll = (scroll + step).min(max);
         }
         let scrolled = scroll != scroll_start;
-        if let Some(state) = self.note_preview.as_mut() {
+        if let Some(state) = self.preview_state_mut(target) {
             state.drag_started = drag_started;
             state.scroll_top = scroll;
         }
-        let offset = self.note_preview_hit_test(x, y, window, cx);
+        let offset = self.note_preview_hit_test(target, x, y, window, cx);
 
-        let Some(state) = self.note_preview.as_mut() else {
+        let Some(state) = self.preview_state_mut(target) else {
             return;
         };
-        let moved = offset.map_or(false, |target| target != state.view.cursor_offset);
-        if let Some(target) = offset {
-            state.view.cursor_offset = target;
+        let moved = offset.map_or(false, |pos| pos != state.view.cursor_offset);
+        if let Some(pos) = offset {
+            state.view.cursor_offset = pos;
         }
         if moved || scrolled {
             cx.notify();
         }
     }
 
-    pub(super) fn end_note_preview_selection(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = self.note_preview.as_mut() {
-            state.is_mouse_selecting = false;
-            state.drag_started = false;
-            state.mouse_down = None;
-            cx.notify();
+    pub(crate) fn end_note_preview_selection(
+        &mut self,
+        target: PreviewTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = self.preview_state_mut(target) {
+            if state.is_mouse_selecting || state.drag_started || state.mouse_down.is_some() {
+                state.is_mouse_selecting = false;
+                state.drag_started = false;
+                state.mouse_down = None;
+                cx.notify();
+            }
         }
     }
 
-    /// Byte offset in the card's document under the pointer.
+    /// Byte offset in the preview document under the pointer.
     fn note_preview_hit_test(
         &self,
+        target: PreviewTarget,
         x: f32,
         y: f32,
         window: &Window,
         cx: &gpui::App,
     ) -> Option<usize> {
-        let layout = preview_layout(window);
+        let layout = self.preview_layout_for(target, window);
         if y < layout.body_top || y > layout.body_top + layout.body_h {
             return None;
         }
-        let state = self.note_preview.as_ref()?;
+        let state = self.preview_state(target)?;
         let rel_y = f64::from(y - layout.body_top) + state.scroll_top;
         let visual_rows = &state.view.window.visual_rows;
         if visual_rows.is_empty() {
@@ -153,12 +162,26 @@ impl AppView {
             .and_then(|s| s.as_ref())
             .map(|s| (s.kind, s.lang.as_deref()));
         let classified = crate::markdown::classify_line(line, code_state);
-        let typography = self.editor_typography();
+        let typography = self.preview_typography(target);
         let editor_font = self.editor_font_family();
-        let line_char_width = self.editor_char_width(cx);
+        let code_font = self.code_font_family();
+        let table_font = self.table_font_family();
+        let line_char_width = self.preview_char_width(target, cx);
         let heading_widths = Self::resolve_heading_char_widths(
             cx.text_system(),
             &editor_font,
+            &typography,
+            line_char_width,
+        );
+        let code_char_w = Self::resolve_code_char_width(
+            cx.text_system(),
+            &code_font,
+            &typography,
+            line_char_width,
+        );
+        let table_char_w = Self::resolve_table_char_width(
+            cx.text_system(),
+            &table_font,
             &typography,
             line_char_width,
         );
@@ -167,6 +190,7 @@ impl AppView {
             &typography,
             line_char_width,
             Some(&heading_widths),
+            Some(code_char_w),
         );
 
         let tables = state
@@ -186,9 +210,9 @@ impl AppView {
                 window.text_system(),
                 &|idx| state.view.window.lines.get(idx).map(|s| s.as_str()),
                 tbl,
-                &editor_font,
+                &table_font,
                 None,
-                line_char_width,
+                table_char_w,
                 Self::table_room_px(&state.view, line_char_width),
                 &typography,
             );
@@ -200,10 +224,15 @@ impl AppView {
                 None,
                 table_layout.as_ref(),
                 &typography.headings,
-                &editor_font,
-                row_char_w,
+                &table_font,
+                table_char_w,
             )
         } else {
+            let row_font = if matches!(&classified, crate::markdown::LineKind::CodeLine(_)) {
+                &code_font
+            } else {
+                &editor_font
+            };
             shape_row(
                 window.text_system(),
                 line,
@@ -212,8 +241,9 @@ impl AppView {
                 false,
                 &InlineReveal::None,
                 &typography,
-                &editor_font,
+                row_font,
                 row_char_w,
+                window.scale_factor(),
             )
         };
 

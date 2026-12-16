@@ -13,7 +13,9 @@ pub static INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/inter_bold.ttf");
 pub static INTER_ITALIC: &[u8] = include_bytes!("../assets/fonts/inter_italic.ttf");
 pub static INTER_BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/inter_bolditalic.ttf");
 
-/// Available monospace editor font families.
+/// Available editor font families. "Inter" is bundled with the app; "Segoe UI"
+/// is the Windows system interface font. Proportional families are shaped
+/// glyph by glyph, so the caret and selection still follow the painted text.
 pub const EDITOR_FONT_CHOICES: &[&str] = &[
     "Roboto Mono",
     "Droid Sans Mono",
@@ -22,6 +24,8 @@ pub const EDITOR_FONT_CHOICES: &[&str] = &[
     "Cascadia Mono",
     "Courier New",
     "DejaVu Sans Mono",
+    "Inter",
+    "Segoe UI",
 ];
 
 /// Available interface font families. "Inter" is bundled with the app.

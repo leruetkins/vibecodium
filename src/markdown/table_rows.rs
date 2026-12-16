@@ -5,7 +5,12 @@ pub const TABLE_LINE_H: f32 = 20.0;
 /// Vertical padding above and below the painted lines of a table row.
 pub const TABLE_PAD_Y: f32 = 4.0;
 /// Gap the table keeps above its header row and below its last row.
-pub const TABLE_EDGE_MARGIN: f32 = 14.0;
+/// Multiple of 4 logical px (matching `device_grid_row`) so table row heights
+/// are whole device pixels at 100/125/150/175/200/225/250% DPI.
+pub const TABLE_EDGE_MARGIN: f32 = 12.0;
+/// Extra height reserved below the last row's `+` strip when a wide table
+/// paints a horizontal scrollbar beneath it. Multiple of 4 logical px.
+pub const TABLE_H_SCROLL_MARGIN: f32 = 16.0;
 
 /// A table row as the row geometry knows it: its kind and how many wrapped
 /// text lines its tallest cell needs.
@@ -15,16 +20,23 @@ pub enum TableRowVisualKind {
     Header { lines: usize },
     Body { lines: usize },
     LastRow { lines: usize },
+    LastRowScrolled { lines: usize },
 }
 
 impl TableRowVisualKind {
     /// Total height of the row in logical pixels, margins included.
     pub fn height(&self, line_h: f32) -> f32 {
         match self {
-            Self::Delimiter => 1.0,
+            // The header row paints its own bottom border, so the markdown
+            // delimiter row needs no separate 1 px strip (which would
+            // sub-pixel round into gaps or overlaps at fractional DPI).
+            Self::Delimiter => 0.0,
             Self::Header { lines } => self.cell_height(*lines, line_h) + TABLE_EDGE_MARGIN,
             Self::Body { lines } => self.cell_height(*lines, line_h),
             Self::LastRow { lines } => self.cell_height(*lines, line_h) + TABLE_EDGE_MARGIN,
+            Self::LastRowScrolled { lines } => {
+                self.cell_height(*lines, line_h) + TABLE_EDGE_MARGIN + TABLE_H_SCROLL_MARGIN
+            }
         }
     }
 

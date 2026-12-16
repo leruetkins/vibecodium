@@ -970,6 +970,7 @@
             snapshot: snapshot.clone(),
             snapshot_plugins: Arc::new(arc_swap::ArcSwap::from_pointee(std::sync::Arc::from(Vec::new()))),
             file_tree: Vec::new(),
+            file_tree_version: 0,
             expanded_folders: HashSet::new(),
             search_collapsed_folders: HashSet::new(),
             search_collapsed_query: String::new(),
@@ -3382,4 +3383,123 @@ fn test_active_delete_lines_single_multi_last_undo_and_frontmatter() {
         state.documents.get(&fm_doc_id).unwrap().content(),
         "---\ntitle: test\n---\n"
     );
+}
+
+#[test]
+fn folderless_startup_does_not_restore_previous_session_tabs_or_files() {
+    use crate::workspace::{PersistedNode, PersistedTab, TabId, WorkspaceSessionV2, WORKSPACE_SCHEMA_VERSION};
+
+    let base = std::env::temp_dir().join(format!("folderless_startup_{}", uuid::Uuid::new_v4()));
+    let app_data = base.join("app_data");
+    let old_vault = base.join("old_vault");
+    std::fs::create_dir_all(&app_data).unwrap();
+    std::fs::create_dir_all(&old_vault).unwrap();
+
+    let old_note = old_vault.join("old_note.md");
+    std::fs::write(&old_note, "# Old Note\nsecret").unwrap();
+
+    // Case 1: workspace_path is None, but stale session-state.json + workspace-v2.json remain.
+    let mut session = SessionState::default();
+    session.workspace_path = None;
+    session.open_tabs = vec![old_note.clone()];
+    session.active_note = Some(old_note.clone());
+    session.expanded_folders.insert(old_vault.clone());
+    session.bookmarks.add_file("old_note.md".into(), None, None);
+    session.recent_files.add_file("old_note.md", "old_note", 100);
+    session.save(&app_data);
+
+    let ws_v2 = WorkspaceSessionV2 {
+        version: WORKSPACE_SCHEMA_VERSION,
+        active_leaf: LeafId::new(),
+        layout: PersistedNode::Leaf {
+            id: LeafId::new(),
+            active_tab_index: 0,
+            tabs: vec![PersistedTab {
+                id: TabId::new(),
+                kind: "document".into(),
+                path: Some(old_note.to_string_lossy().into_owned()),
+                pinned: false,
+                external: None,
+                view: None,
+            }],
+        },
+    };
+    ws_v2.save_atomic(&app_data.join("workspace-v2.json")).unwrap();
+
+    let state = AppState::new_with_vault_in_dir(None, app_data.clone());
+    assert!(state.workspace_path.is_none());
+    assert!(state.bookmarks.is_empty());
+    assert!(state.recent_files.is_empty());
+    assert!(state.expanded_folders.is_empty());
+    assert!(state.find_document_by_path(&old_note).is_none());
+    assert!(!state.open_tabs.contains(&old_note));
+    assert_eq!(state.open_tabs, vec![PathBuf::from("Welcome.md")]);
+
+    // Case 2: workspace_path points to a deleted folder.
+    session.workspace_path = Some(base.join("deleted_vault"));
+    session.save(&app_data);
+
+    let state2 = AppState::new_with_vault_in_dir(None, app_data.clone());
+    assert!(state2.workspace_path.is_none());
+    assert!(state2.session.workspace_path.is_none());
+    assert!(state2.bookmarks.is_empty());
+    assert!(state2.recent_files.is_empty());
+    assert!(state2.find_document_by_path(&old_note).is_none());
+    assert_eq!(state2.open_tabs, vec![PathBuf::from("Welcome.md")]);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn clear_workspace_drops_tabs_documents_bookmarks_and_recent_files() {
+    use crate::workspace::{SplitDirection, Tab, TabContent, TabId};
+
+    let base = std::env::temp_dir().join(format!("clear_workspace_{}", uuid::Uuid::new_v4()));
+    let vault = base.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let note_path = vault.join("note.md");
+    std::fs::write(&note_path, "# Note\nhello").unwrap();
+
+    let mut state = AppState::new_empty();
+    state.open_workspace_without_saving(vault.clone());
+    state.open_note(note_path.clone());
+    state.bookmarks.add_file("note.md".into(), None, None);
+    state.recent_files.add_file("note.md", "note", 100);
+    state.expanded_folders.insert(vault.clone());
+
+    let second = LeafId::new();
+    let mut leaf2 = LeafState::new(second);
+    leaf2.tabs.push(Tab {
+        id: TabId::new(),
+        content: TabContent::Graph,
+        pinned: false,
+    });
+    state.leaves.insert(second, leaf2);
+    assert!(state
+        .workspace
+        .split_leaf(state.workspace.active_leaf, SplitDirection::Row, second));
+
+    state.clear_workspace();
+
+    assert!(state.workspace_path.is_none());
+    assert!(state.vault.is_none());
+    assert!(state.file_tree.is_empty());
+    assert!(state.open_tabs.is_empty());
+    assert!(state.documents.is_empty());
+    assert!(state.doc_meta.is_empty());
+    assert!(state.by_path.is_empty());
+    assert!(state.views.is_empty());
+    assert!(state.bookmarks.is_empty());
+    assert!(state.recent_files.is_empty());
+    assert!(state.expanded_folders.is_empty());
+    assert!(state.session.workspace_path.is_none());
+    assert!(state.session.open_tabs.is_empty());
+    assert!(state.session.bookmarks.is_empty());
+    assert!(state.session.recent_files.is_empty());
+    assert_eq!(state.leaves.len(), 1);
+    let leaf = state.leaves.get(&state.workspace.active_leaf).unwrap();
+    assert_eq!(leaf.tabs.len(), 1);
+    assert!(matches!(leaf.tabs[0].content, TabContent::Empty));
+
+    let _ = std::fs::remove_dir_all(&base);
 }

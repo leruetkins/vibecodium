@@ -55,6 +55,7 @@ pub enum SidebarMode {
     Search,
     Bookmarks,
     RecentFiles,
+    Calendar,
     Plugin(String),
 }
 

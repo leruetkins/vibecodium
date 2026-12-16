@@ -70,23 +70,22 @@ impl AppView {
         }
     }
 
-    pub fn render_note_preview(
+    pub(crate) fn render_note_preview_body(
         &self,
+        target: PreviewTarget,
         theme: &Theme,
         window: &mut Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let Some(state) = self.note_preview.as_ref() else {
+        let Some(state) = self.preview_state(target) else {
             return div().into_any_element();
         };
-        let header_title = match state.section.as_deref() {
-            Some(section) => format!("{} · {}", state.title, section),
-            None => state.title.clone(),
-        };
-        let layout = preview_layout(window);
-        let typography = self.editor_typography();
+        let layout = self.preview_layout_for(target, window);
+        let typography = self.preview_typography(target);
         let editor_font = self.editor_font_family();
-        let line_char_width = self.editor_char_width(cx);
+        let code_font = self.code_font_family();
+        let table_font = self.table_font_family();
+        let line_char_width = self.preview_char_width(target, cx);
         let pixel_scale = window.scale_factor();
         let selection = state.view.selection_range(state.doc.len());
         let lines_arc = &state.view.window.lines;
@@ -113,6 +112,18 @@ impl AppView {
         let heading_widths = Self::resolve_heading_char_widths(
             cx.text_system(),
             &editor_font,
+            &typography,
+            line_char_width,
+        );
+        let code_char_w = Self::resolve_code_char_width(
+            cx.text_system(),
+            &code_font,
+            &typography,
+            line_char_width,
+        );
+        let table_char_w = Self::resolve_table_char_width(
+            cx.text_system(),
+            &table_font,
             &typography,
             line_char_width,
         );
@@ -156,6 +167,7 @@ impl AppView {
                 &typography,
                 line_char_width,
                 Some(&heading_widths),
+                Some(code_char_w),
             );
             let grid_tbl =
                 state
@@ -167,9 +179,9 @@ impl AppView {
                     window.text_system(),
                     &|idx| lines_arc.get(idx).map(|s| s.as_str()),
                     tbl,
-                    &editor_font,
+                    &table_font,
                     None,
-                    line_char_width,
+                    table_char_w,
                     Self::table_room_px(&state.view, line_char_width),
                     &typography,
                 )
@@ -187,10 +199,15 @@ impl AppView {
                     None,
                     table_layout.as_ref().unwrap().as_ref(),
                     &typography.headings,
-                    &editor_font,
-                    row_char_w,
+                    &table_font,
+                    table_char_w,
                 )
             } else {
+                let row_font = if matches!(&classified, crate::markdown::LineKind::CodeLine(_)) {
+                    &code_font
+                } else {
+                    &editor_font
+                };
                 shape_row(
                     window.text_system(),
                     line,
@@ -199,8 +216,9 @@ impl AppView {
                     false,
                     &InlineReveal::None,
                     &typography,
-                    &editor_font,
+                    row_font,
                     row_char_w,
+                    pixel_scale,
                 )
             };
 
@@ -252,6 +270,7 @@ impl AppView {
                     None,
                     v.line_idx,
                     row_h,
+                    false,
                 )
             });
 
@@ -332,7 +351,7 @@ impl AppView {
                     false,
                     &typography.headings,
                     theme,
-                    &editor_font,
+                    if grid_tbl.is_some() { &table_font } else { &editor_font },
                     None,
                     None,
                     false,
@@ -354,22 +373,33 @@ impl AppView {
                     callout,
                     self.config.ui.language.as_str(),
                     false,
-                    "note-preview-row",
+                    target.row_id_prefix(),
                     code_body_lines,
+                    typography.base_font_size,
                 )
                 .into_any_element()
             };
 
             let mut row = div()
-                .id(gpui::ElementId::Name(
-                    format!("note-preview-line-{}", v_idx).into(),
-                ))
+                .id(target.line_id(v_idx))
                 .relative()
                 .w_full()
                 .h(px(row_h))
                 .line_height(px(row_h))
-                .font_family(editor_font.clone())
-                .text_size(px(typography.base_font_size))
+                .font_family(if is_code_line {
+                    code_font.clone()
+                } else if grid_tbl.is_some() {
+                    table_font.clone()
+                } else {
+                    editor_font.clone()
+                })
+                .text_size(px(if is_code_line {
+                    typography.code_font_size
+                } else if grid_tbl.is_some() {
+                    typography.table_font_size
+                } else {
+                    typography.base_font_size
+                }))
                 .whitespace_nowrap();
             if is_opening_fence {
                 row = row.bg(theme.code_bg).rounded_t_md();
@@ -400,33 +430,57 @@ impl AppView {
         let max_scroll = Self::editor_max_scroll(state.view.total_height(), f64::from(layout.body_h));
         let scroll_style = crate::views::scrollbar::ScrollbarStyle::default();
         let mut body = div()
-            .id("note-preview-body")
+            .id(target.body_id())
             .relative()
             .w_full()
-            .h(px(layout.body_h))
+            .when(target == PreviewTarget::Modal, |d| d.h(px(layout.body_h)))
+            .when(target == PreviewTarget::Calendar, |d| d.flex_1().min_h_0())
             .overflow_hidden()
             .cursor(gpui::CursorStyle::IBeam)
+            .when(target == PreviewTarget::Calendar, |d| {
+                let bounds_cell = state.body_bounds.clone();
+                d.child(
+                    gpui::canvas(
+                        move |bounds, window, _cx| {
+                            let next = (
+                                f32::from(bounds.origin.x),
+                                f32::from(bounds.origin.y),
+                                f32::from(bounds.size.width),
+                                f32::from(bounds.size.height),
+                            );
+                            let prev = bounds_cell.get();
+                            bounds_cell.set(next);
+                            if (next.2 - prev.2).abs() > 1.0 || (next.3 - prev.3).abs() > 1.0 {
+                                window.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.handle_note_preview_mouse_down(event, window, cx);
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.handle_note_preview_mouse_down(target, event, window, cx);
                 }),
             )
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.end_note_preview_selection(cx);
+            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.end_note_preview_selection(target, cx);
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.end_note_preview_selection(cx);
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.end_note_preview_selection(target, cx);
             }))
             .on_scroll_wheel(cx.listener(
-                |this, event: &ScrollWheelEvent, window, cx| {
-                    this.handle_note_preview_wheel(event, window, cx);
+                move |this, event: &ScrollWheelEvent, window, cx| {
+                    this.handle_note_preview_wheel_in(target, event, window, cx);
                 },
             ))
             .child(
                 div()
                     .absolute()
-                    .left(px(PREVIEW_PAD))
+                    .left(px(layout.pad))
                     .top(px(shift))
                     .w(px(layout.content_w))
                     .flex()
@@ -441,33 +495,59 @@ impl AppView {
             scroll as f32,
             &scroll_style,
         ) {
-            let dragging = self.note_preview_scrollbar_drag.active;
+            let dragging = self.preview_drag(target).active;
             body = body.child(crate::views::scrollbar::overlay_scrollbar(
-                "note-preview-scrollbar",
+                target.scrollbar_track_id(),
                 &geometry,
                 &scroll_style,
                 theme,
                 dragging,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    if this.is_resizing_any() {
+                        return;
+                    }
                     cx.stop_propagation();
                     let pointer_y: f32 = event.position.y.into();
                     let target_y = geometry.offset_for_track_click(pointer_y);
-                    this.set_note_preview_scroll(
+                    this.set_note_preview_scroll_in(
+                        target,
                         f64::from(target_y),
                         window,
                         cx,
                     );
-                    this.note_preview_scrollbar_drag.begin(pointer_y, target_y);
+                    this.preview_drag_mut(target).begin(pointer_y, target_y);
                     cx.notify();
                 }),
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    if this.is_resizing_any() {
+                        return;
+                    }
                     cx.stop_propagation();
-                    this.note_preview_scrollbar_drag
+                    this.preview_drag_mut(target)
                         .begin(event.position.y.into(), geometry.scroll_y);
                     cx.notify();
                 }),
             ));
         }
+
+        body.into_any_element()
+    }
+
+    pub fn render_note_preview(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(state) = self.note_preview.as_ref() else {
+            return div().into_any_element();
+        };
+        let header_title = match state.section.as_deref() {
+            Some(section) => format!("{} · {}", state.title, section),
+            None => state.title.clone(),
+        };
+        let layout = preview_layout(window);
+        let body = self.render_note_preview_body(PreviewTarget::Modal, theme, window, cx);
 
         let panel = div()
             .id("note-preview-panel")
@@ -484,13 +564,13 @@ impl AppView {
                 cx.stop_propagation();
             }))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
-                this.update_note_preview_selection(event, window, cx);
+                this.update_note_preview_selection(PreviewTarget::Modal, event, window, cx);
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.end_note_preview_selection(cx);
+                this.end_note_preview_selection(PreviewTarget::Modal, cx);
             }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.end_note_preview_selection(cx);
+                this.end_note_preview_selection(PreviewTarget::Modal, cx);
             }))
             .child(
                 div()

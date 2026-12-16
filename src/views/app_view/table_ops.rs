@@ -33,9 +33,10 @@ impl AppView {
         }
         // The wrap width and the cell width decide how the cells wrap, so a
         // resize of the pane or a font change must not reuse an old layout.
+        font_family.hash(&mut hasher);
         char_width.to_bits().hash(&mut hasher);
         room_px.to_bits().hash(&mut hasher);
-        typography.base_font_size.to_bits().hash(&mut hasher);
+        typography.table_font_size.to_bits().hash(&mut hasher);
         typography.table_line_height.to_bits().hash(&mut hasher);
         let content_hash = hasher.finish();
 
@@ -55,7 +56,7 @@ impl AppView {
             manual_widths,
             char_width,
             room_px,
-            typography.base_font_size,
+            typography.table_font_size,
             typography.table_line_height,
         ));
         if let Ok(mut layouts) = table_layouts.try_borrow_mut() {
@@ -72,6 +73,7 @@ impl AppView {
     /// only on the active line), the inline reveal (per-element markup), the
     /// font family and the cell width. A change to heading sizes invalidates
     /// via `clear_row_shape_cache`, called from the settings subscription.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_or_shape_row(
         row_cache: &std::cell::RefCell<HashMap<u64, Arc<RowShapedLayout>>>,
         text_system: &gpui::WindowTextSystem,
@@ -83,6 +85,7 @@ impl AppView {
         typography: &crate::settings::EditorTypography,
         font_family: &SharedString,
         cell_w: f32,
+        scale_factor: f32,
     ) -> Arc<RowShapedLayout> {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -96,7 +99,10 @@ impl AppView {
         reveal.hash(&mut hasher);
         font_family.hash(&mut hasher);
         cell_w.to_bits().hash(&mut hasher);
+        scale_factor.to_bits().hash(&mut hasher);
         typography.base_font_size.to_bits().hash(&mut hasher);
+        typography.code_font_size.to_bits().hash(&mut hasher);
+        typography.code_row_height.to_bits().hash(&mut hasher);
         headings_cache_key(&typography.headings).hash(&mut hasher);
         let key = hasher.finish();
 
@@ -109,7 +115,7 @@ impl AppView {
             }
         }
 
-        let layout = Arc::new(shape_row(text_system, line, classified, v, is_active_line, reveal, typography, font_family, cell_w));
+        let layout = Arc::new(shape_row(text_system, line, classified, v, is_active_line, reveal, typography, font_family, cell_w, scale_factor));
         if let Ok(mut cache) = row_cache.try_borrow_mut() {
             // Bounded the same way a frame is: the visible row set. A large
             // vault scroll leaves stale entries behind; drop the whole cache
@@ -242,5 +248,136 @@ impl AppView {
         let text = view.window.lines.get(v.line_idx)?;
         crate::images::parse_image_reference(text)?;
         Some(v.line_idx)
+    }
+
+    /// Horizontal scrollbar painted directly under the `+` add-row strip of a
+    /// wide table (`total_width > track_w`). Reuses the editor's horizontal
+    /// thumb sizing and visual style so table and editor scrollbars match.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_table_h_scrollbar(
+        &self,
+        lid_tag: u64,
+        tbl_first_line: usize,
+        track_top: f32,
+        track_left_x: f32,
+        track_w: f32,
+        scroll_x: f32,
+        max_scroll_x: f32,
+        wide_scrollbar: bool,
+        is_leaf_active: bool,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let track_h = if wide_scrollbar { 14.0 } else { 12.0 };
+        let thumb_w = Self::editor_h_thumb_w(track_w, max_scroll_x);
+        let thumb_left = (scroll_x / max_scroll_x).clamp(0.0, 1.0) * (track_w - thumb_w);
+        let is_dragging = is_leaf_active
+            && self
+                .table_h_scrollbar_drag
+                .as_ref()
+                .is_some_and(|d| d.table_first_line == tbl_first_line);
+        let thumb_h = if wide_scrollbar {
+            track_h
+        } else if is_dragging {
+            8.0
+        } else {
+            6.0
+        };
+        let thumb_top = (track_h - thumb_h) / 2.0;
+        let thumb_bg = if wide_scrollbar {
+            theme.border
+        } else if is_dragging {
+            theme.accent
+        } else {
+            theme.border
+        };
+        let is_resizing_other = self.is_resizing_sidebar
+            || self.is_resizing_right_sidebar
+            || self.split_drag_state.is_some()
+            || self.table_col_resize_drag.is_some();
+
+        let mut track = div()
+            .id(gpui::ElementId::Name(
+                format!("table-h-scroll-track-{}-{}", lid_tag, tbl_first_line).into(),
+            ))
+            .absolute()
+            .left_0()
+            .top(px(track_top))
+            .w(px(track_w))
+            .h(px(track_h))
+            .overflow_hidden()
+            .cursor_pointer()
+            .when(!wide_scrollbar && !is_resizing_other, |d| {
+                d.hover(|h| h.bg(rgba(0x00000015)))
+            })
+            .when(wide_scrollbar, |d| d.bg(theme.bg_sidebar));
+
+        if is_leaf_active {
+            track = track.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if this.is_resizing_any() {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let click_x: f32 = event.position.x.into();
+                    let rel_x = click_x - track_left_x;
+                    let scrollable = (track_w - thumb_w).max(1.0);
+                    let target = (rel_x - thumb_w / 2.0).clamp(0.0, scrollable);
+                    let next_x = ((target / scrollable) * max_scroll_x).clamp(0.0, max_scroll_x);
+                    if let Some(view) = this.state.active_view_mut() {
+                        view.set_table_scroll_x(tbl_first_line, next_x);
+                    }
+                    this.table_h_scrollbar_drag = Some(TableHScrollbarDrag {
+                        table_first_line: tbl_first_line,
+                        start_x: click_x,
+                        start_scroll_x: next_x,
+                        track_w,
+                        max_scroll_x,
+                    });
+                    cx.notify();
+                }),
+            );
+        }
+
+        let hover_bg = theme.text_secondary;
+        let mut thumb = div()
+            .id(gpui::ElementId::Name(
+                format!("table-h-scroll-thumb-{}-{}", lid_tag, tbl_first_line).into(),
+            ))
+            .absolute()
+            .top(px(thumb_top))
+            .left(px(thumb_left))
+            .w(px(thumb_w))
+            .h(px(thumb_h))
+            .when(wide_scrollbar, |d| d.rounded_none())
+            .when(!wide_scrollbar, |d| d.rounded_full())
+            .bg(thumb_bg)
+            .when(!wide_scrollbar && !is_resizing_other, |d| {
+                d.hover(move |h| h.bg(hover_bg).h(px(8.0)).top(px((track_h - 8.0) / 2.0)))
+            })
+            .cursor_pointer();
+
+        if is_leaf_active {
+            thumb = thumb.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if this.is_resizing_any() {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    this.table_h_scrollbar_drag = Some(TableHScrollbarDrag {
+                        table_first_line: tbl_first_line,
+                        start_x: event.position.x.into(),
+                        start_scroll_x: scroll_x,
+                        track_w,
+                        max_scroll_x,
+                    });
+                    cx.notify();
+                }),
+            );
+        }
+
+        track.child(thumb).into_any_element()
     }
 }

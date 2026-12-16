@@ -249,6 +249,9 @@ impl AppView {
         self.active_plugin_input = None;
         self.active_plugin_select = None;
         self.plugin_modal_scrollbar_drag.end();
+        self.plugin_modal_scrollbar_drag_target = 0;
+        self.plugin_modal_scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
+        self.plugin_modal_secondary_scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
         self.plugin_modal_middle_active = false;
         self.plugin_modal_smart_last_y.set(None);
         cx.notify();
@@ -303,11 +306,47 @@ impl AppView {
 
         let scroll_ctx = crate::plugins::ui::PluginScrollContext {
             scroll_handle: Some(&self.plugin_modal_scroll_handle),
+            secondary_scroll_handle: Some(&self.plugin_modal_secondary_scroll_handle),
             scrollbar_drag_active: self.plugin_modal_scrollbar_drag.active,
             middle_scroll_active: self.plugin_modal_middle_active,
             smart_bounds: Some(self.plugin_modal_smart_bounds.clone()),
             language: Some(self.config.ui.language.as_str()),
         };
+
+        fn find_modal_width(node: &crate::plugins::ui::UiNode) -> Option<f32> {
+            match node {
+                crate::plugins::ui::UiNode::Styled { style, child } => {
+                    let from_self = match (style.width, style.max_width) {
+                        (Some(crate::plugins::ui::Len::Px(w)), Some(crate::plugins::ui::Len::Px(mw))) => Some(w.min(mw)),
+                        (Some(crate::plugins::ui::Len::Px(w)), _) => Some(w),
+                        (_, Some(crate::plugins::ui::Len::Px(mw))) => Some(mw),
+                        _ => None,
+                    };
+                    from_self.or_else(|| find_modal_width(child))
+                }
+                crate::plugins::ui::UiNode::Column { class, children, .. } => {
+                    let is_shell = class.as_deref().is_some_and(|c| {
+                        c.split_whitespace().any(|w| w == "modal-container" || w == "modal" || w == "modal-content")
+                    });
+                    if is_shell {
+                        for ch in children {
+                            if let Some(w) = find_modal_width(ch) {
+                                return Some(w);
+                            }
+                        }
+                    }
+                    None
+                }
+                _ => None,
+            }
+        }
+        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_h: f32 = window.viewport_size().height.into();
+        let modal_w = find_modal_width(modal_tree)
+            .map(|w| w.clamp(420.0, (viewport_w - 48.0).max(420.0)))
+            .unwrap_or(580.0);
+        let modal_max_w = modal_w.max(660.0).min((viewport_w - 48.0).max(420.0));
+        let modal_max_h = (viewport_h - 48.0).clamp(480.0, 720.0);
 
         let rendered_modal = crate::plugins::ui::render_ui_node(
             modal_tree,
@@ -343,7 +382,10 @@ impl AppView {
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
-                        this.plugin_modal_scrollbar_drag.end();
+                        if this.plugin_modal_scrollbar_drag.active {
+                            this.plugin_modal_scrollbar_drag.end();
+                            cx.notify();
+                        }
                     }))
                     .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
@@ -370,9 +412,9 @@ impl AppView {
                             .relative()
                             .flex()
                             .flex_col()
-                            .w(px(580.0))
-                            .max_w(px(660.0))
-                            .max_h(px(640.0))
+                            .w(px(modal_w))
+                            .max_w(px(modal_max_w))
+                            .max_h(px(modal_max_h))
                             .rounded_xl()
                             .overflow_hidden()
                             .bg(theme.bg_card)
@@ -385,7 +427,10 @@ impl AppView {
                             })
                             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.plugin_modal_scrollbar_drag.end();
+                                if this.plugin_modal_scrollbar_drag.active {
+                                    this.plugin_modal_scrollbar_drag.end();
+                                    cx.notify();
+                                }
                             }))
                             .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();

@@ -161,14 +161,35 @@ impl AppView {
     /// Opens today's note: resolves the configured name format and folder,
     /// creates the file when it does not exist yet, and focuses it either way.
     pub(crate) fn open_daily_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self.state.workspace_path.clone() else { return };
-        let settings = self.config.daily_notes.clone();
-        if !settings.enabled {
+        if !self.config.daily_notes.enabled {
             return;
         }
         let now = time::OffsetDateTime::now_local()
             .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-        let stem = crate::settings::daily_note_file_stem(&settings.format, now);
+        self.open_or_create_daily_note_at(now, window, cx);
+    }
+
+    /// Opens or creates the daily note for a specific calendar `date`.
+    pub(crate) fn open_or_create_daily_note_for_date(
+        &mut self,
+        date: time::Date,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = time::OffsetDateTime::now_local()
+            .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        self.open_or_create_daily_note_at(now.replace_date(date), window, cx);
+    }
+
+    fn open_or_create_daily_note_at(
+        &mut self,
+        target_dt: time::OffsetDateTime,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.state.workspace_path.clone() else { return };
+        let settings = self.config.daily_notes.clone();
+        let stem = crate::settings::daily_note_file_stem(&settings.format, target_dt);
 
         let dir = crate::settings::vault_relative_path(&root, &settings.folder);
         if let Err(error) = std::fs::create_dir_all(&dir) {
@@ -191,7 +212,7 @@ impl AppView {
                             &crate::settings::TemplateContext {
                                 title: &stem,
                                 folder: &note_folder,
-                                now,
+                                now: target_dt,
                                 date_format: &self.config.templates.date_format,
                                 time_format: &self.config.templates.time_format,
                             },

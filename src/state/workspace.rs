@@ -115,6 +115,50 @@ impl AppState {
         self.publish_snapshot();
     }
 
+    /// Closes the current workspace and resets all vault-bound tabs, documents,
+    /// file lists, bookmarks, and recent files to a single empty tab.
+    pub fn clear_workspace(&mut self) {
+        self.save_dirty_documents();
+        self.detach_fs_watcher();
+        self.search_worker.reset(None);
+        self.wiki_index.reset(None);
+        crate::images::set_vault_root(None);
+
+        self.workspace_path = None;
+        self.workspace_name = "No Workspace".to_owned();
+        self.vault = None;
+        self.file_tree.clear();
+        self.file_tree_version = self.file_tree_version.wrapping_add(1);
+        self.expanded_folders.clear();
+        self.open_tabs.clear();
+        self.nav_history.clear();
+        self.nav_history_index = 0;
+        self.active_empty_tab = None;
+        self.bookmarks = crate::views::sidebar::bookmarks::BookmarksData::default();
+        self.recent_files = crate::views::sidebar::recent_files::RecentFilesData::default();
+
+        self.session.workspace_path = None;
+        self.session.open_tabs.clear();
+        self.session.active_note = None;
+        self.session.expanded_folders.clear();
+        self.session.bookmarks = self.bookmarks.clone();
+        self.session.recent_files = self.recent_files.clone();
+
+        let leaf_id = LeafId::new();
+        self.workspace = WorkspaceTree::new_single_leaf(leaf_id);
+        self.leaves.clear();
+        let mut leaf = LeafState::new(leaf_id);
+        leaf.tabs.push(crate::workspace::Tab::new_empty());
+        leaf.active_tab_index = 0;
+        self.leaves.insert(leaf_id, leaf);
+        self.cleanup_orphaned_documents_and_views();
+        self.invalidate_layout_caches();
+
+        self.bind_sync();
+        self.save_session_state();
+        self.publish_snapshot();
+    }
+
     /// Drops note tabs that belong to another vault (or to no vault at all)
     /// after a workspace switch, keeping note tabs inside `root` plus graph
     /// tabs. Panels that lose every tab keep a fresh empty tab. The open-tab
@@ -238,6 +282,7 @@ impl AppState {
     /// The only mutation is the assignment plus the status text.
     pub fn apply_file_tree(&mut self, tree: Vec<FileNode>) {
         self.file_tree = tree;
+        self.file_tree_version = self.file_tree_version.wrapping_add(1);
         crate::images::invalidate_resolution();
         self.hide_attachment_folder_in_tree();
         self.status_text = format!("Vault: {}", self.workspace_name);
@@ -414,10 +459,12 @@ impl AppState {
     pub fn reload_file_tree(&mut self) {
         let Some(ws) = &self.workspace_path else {
             self.file_tree.clear();
+            self.file_tree_version = self.file_tree_version.wrapping_add(1);
             self.sync_search_worker_files();
             return;
         };
         self.file_tree = Self::build_tree(ws);
+        self.file_tree_version = self.file_tree_version.wrapping_add(1);
         crate::images::invalidate_resolution();
         self.hide_attachment_folder_in_tree();
         // Every UI path that mutates the vault (create/rename/delete from the

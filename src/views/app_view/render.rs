@@ -44,6 +44,17 @@ impl Render for AppView {
         }
         self.refresh_monitor_width(window, cx);
         self.ensure_inactive_views_built(window, cx);
+        if self.sidebar_mode == crate::views::sidebar::SidebarMode::Calendar && !self.sidebar_collapsed {
+            self.sync_calendar_notes_index();
+            self.sync_calendar_preview();
+            if self.calendar_note_preview.is_some() {
+                self.prepare_note_preview_for(
+                    crate::views::app_view::note_preview::PreviewTarget::Calendar,
+                    window,
+                    cx,
+                );
+            }
+        }
 
         // Advance the optional wheel ease before anything else touches the
         // offset. One-shot writes below (restore/reveal) go through
@@ -168,36 +179,47 @@ impl Render for AppView {
         // Row geometry, the restore and the caret reveal run before `theme`
         // borrows `self`: the reveal may re-place the editor window on the caret,
         // and that needs the note mutably.
-        let editor_font = self.editor_font_family();
+        let table_font = self.table_font_family();
         let typography = self.editor_typography();
         let line_char_width = self.editor_char_width(cx);
+        let table_char_w =
+            Self::resolve_table_char_width(cx.text_system(), &table_font, &typography, line_char_width);
 
         let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_h: f32 = window.viewport_size().height.into();
         let wrap_cols = self.compute_wrap_cols(viewport_w, line_char_width);
         self.last_wrap_cols = wrap_cols;
 
         // Tables wrap their cells by the painted column budget of each column.
         // Measure them here, before the visual cache is ensured, so the row
         // heights of this very frame already include the wrapped lines.
-        let table_cell_cols = match (self.state.active_view(), self.state.active_document()) {
-            (Some(view), Some(doc)) => Some(Self::collect_table_cell_cols(
-                &self.table_layouts,
-                window.text_system(),
-                doc,
-                view,
-                &editor_font,
-                &self.manual_table_col_widths,
-                line_char_width,
-                &typography,
-            )),
+        let table_metrics = match (self.state.active_view(), self.state.active_document()) {
+            (Some(view), Some(doc)) => {
+                let (_, _, max_v_scroll, _) =
+                    self.editor_scroll_metrics_for_leaf(None, true, view.total_height(), viewport_h);
+                let avail_w = self.avail_table_w_for_leaf(None, viewport_w, max_v_scroll > 1.0);
+                Some(Self::collect_table_cell_cols(
+                    &self.table_layouts,
+                    window.text_system(),
+                    doc,
+                    view,
+                    &table_font,
+                    &self.manual_table_col_widths,
+                    line_char_width,
+                    table_char_w,
+                    avail_w,
+                    &typography,
+                ))
+            }
             _ => None,
         };
 
         let curr_scroll = self.current_scroll_top_f64();
         let mut new_active_scroll = None;
         if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
-            if let Some(cols) = table_cell_cols {
+            if let Some((cols, overflow)) = table_metrics {
                 view.set_table_cell_cols(cols);
+                view.set_table_h_overflow(overflow);
             }
             let anchor_line = view.viewport.offset;
             let old_line_top = view.doc_y_of_line(doc.line_index.lines(), anchor_line);
@@ -206,6 +228,24 @@ impl Render for AppView {
             let old_wrap_cols = view.window.wrap_cols;
 
             view.ensure_visual_cache_with_headings(doc, self.word_wrap, wrap_cols, Some(&typography), anchor_line, self.ctrl_preview_selection || !self.edit_mode);
+
+            // Live-resize preview updates the dragged image row's height in the
+            // visual index before scrolling or row painting runs, so the picture
+            // never clips against its old row height and lines below shift live.
+            if let Some(drag) = self.size_drag.as_ref() {
+                if let Some(first_row) = view.window.first_row_of_line(drag.line) {
+                    let new_row_h = crate::images::block_height_for_size(
+                        &drag.edit,
+                        drag.current.0,
+                        drag.current.1,
+                        drag.show_original,
+                    );
+                    if (view.window.height_index.height_of(first_row) - new_row_h).abs() > 0.5 {
+                        std::sync::Arc::make_mut(&mut view.window.height_index)
+                            .replace_rows(first_row, 1, &[new_row_h]);
+                    }
+                }
+            }
 
             // A caret or selection line reflow moves every row below it. When
             // that happens above the anchor line, the anchor's document Y
@@ -287,7 +327,7 @@ if let Some(new_scroll) = new_active_scroll {
         if self.need_reveal_cursor {
             self.need_reveal_cursor = false;
             self.scroll_cursor_into_view();
-            self.scroll_cursor_horizontally_into_view(window.text_system());
+            self.scroll_cursor_horizontally_into_view(window.text_system(), window.scale_factor());
         }
 
         self.theme = Theme::from_ui(&self.config.ui, Some(window.appearance()));
@@ -441,9 +481,20 @@ if let Some(new_scroll) = new_active_scroll {
                 } else if this.is_dragging_h_scrollbar {
                     let x: f32 = event.position.x.into();
                     this.handle_h_scrollbar_drag(x, cx);
+                } else if this.table_h_scrollbar_drag.is_some() {
+                    let x: f32 = event.position.x.into();
+                    this.handle_table_h_scrollbar_drag(x, cx);
                 } else if this.sidebar_scrollbar_drag.active {
                     let y: f32 = event.position.y.into();
                     this.handle_sidebar_scrollbar_drag(y, cx);
+                } else if this.calendar_preview_scrollbar_drag.active {
+                    let y: f32 = event.position.y.into();
+                    this.handle_note_preview_scrollbar_drag_in(
+                        crate::views::app_view::note_preview::PreviewTarget::Calendar,
+                        y,
+                        window,
+                        cx,
+                    );
                 } else if this.plugin_modal_middle_active {
                     let y: f32 = event.position.y.into();
                     this.on_plugin_modal_middle_mouse_move(y, cx);
@@ -453,6 +504,17 @@ if let Some(new_scroll) = new_active_scroll {
                 } else if this.note_preview_scrollbar_drag.active {
                     let y: f32 = event.position.y.into();
                     this.handle_note_preview_scrollbar_drag(y, window, cx);
+                } else if this
+                    .calendar_note_preview
+                    .as_ref()
+                    .is_some_and(|s| s.is_mouse_selecting)
+                {
+                    this.update_note_preview_selection(
+                        crate::views::app_view::note_preview::PreviewTarget::Calendar,
+                        event,
+                        window,
+                        cx,
+                    );
                 } else if this.state.active_view().and_then(|v| v.title_input.as_ref()).map(|ti| ti.is_mouse_selecting).unwrap_or(false) {
                     let x: f32 = event.position.x.into();
                     let window_w: f32 = window.bounds().size.width.into();
@@ -648,12 +710,18 @@ if let Some(new_scroll) = new_active_scroll {
                 this.mouse_down_pos = None;
                 this.is_dragging_scrollbar = false;
                 this.is_dragging_h_scrollbar = false;
+                this.table_h_scrollbar_drag = None;
                 if this.is_dragging_note_width_slider {
                     this.is_dragging_note_width_slider = false;
                     this.save_settings(cx);
                 }
                 this.sidebar_scrollbar_drag.end();
                 this.recent_files_scrollbar_drag.end();
+                this.end_note_preview_selection(
+                    crate::views::app_view::note_preview::PreviewTarget::Calendar,
+                    cx,
+                );
+                this.calendar_preview_scrollbar_drag.end();
                 this.handshake_scrollbar_drag.end();
                 this.plugin_modal_scrollbar_drag.end();
                 this.sidebar_tree_drag = None;
@@ -710,12 +778,18 @@ if let Some(new_scroll) = new_active_scroll {
                 this.mouse_down_pos = None;
                 this.is_dragging_scrollbar = false;
                 this.is_dragging_h_scrollbar = false;
+                this.table_h_scrollbar_drag = None;
                 if this.is_dragging_note_width_slider {
                     this.is_dragging_note_width_slider = false;
                     this.save_settings(cx);
                 }
                 this.sidebar_scrollbar_drag.end();
                 this.recent_files_scrollbar_drag.end();
+                this.end_note_preview_selection(
+                    crate::views::app_view::note_preview::PreviewTarget::Calendar,
+                    cx,
+                );
+                this.calendar_preview_scrollbar_drag.end();
                 this.handshake_scrollbar_drag.end();
                 this.plugin_modal_scrollbar_drag.end();
                 this.sidebar_tree_drag = None;
@@ -1116,6 +1190,35 @@ if let Some(new_scroll) = new_active_scroll {
                                                             this.open_sidebar_recent_files(cx);
                                                         })),
                                                 )
+                                                .when(self.is_calendar_plugin_enabled(), |row| {
+                                                    let is_cal = self.sidebar_mode
+                                                        == crate::views::sidebar::SidebarMode::Calendar;
+                                                    row.child(
+                                                        div()
+                                                            .id("btn-sidebar-calendar")
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .w(px(28.0))
+                                                            .h(px(28.0))
+                                                            .rounded_md()
+                                                            .cursor_pointer()
+                                                            .when(is_cal, |d| d.bg(theme.bg_hover))
+                                                            .hover(|h| h.bg(theme.bg_hover))
+                                                            .child(icons::icon(
+                                                                icons::ICON_CALENDAR,
+                                                                16.0,
+                                                                if is_cal {
+                                                                    theme.accent
+                                                                } else {
+                                                                    theme.text_primary
+                                                                },
+                                                            ))
+                                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                                this.open_sidebar_calendar(cx);
+                                                            })),
+                                                    )
+                                                })
                                                 .children(
                                                     self.plugin_leaf_views
                                                         .values()
@@ -1566,6 +1669,29 @@ if let Some(new_scroll) = new_active_scroll {
                                                 );
                                             (self.t("sidebar.search_title"), Some(actions))
                                         }
+                                        crate::views::sidebar::SidebarMode::Calendar => {
+                                            let actions = div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .id("btn-calendar-today")
+                                                        .px_2()
+                                                        .py_0p5()
+                                                        .rounded_md()
+                                                        .cursor_pointer()
+                                                        .text_xs()
+                                                        .text_color(theme.text_secondary)
+                                                        .hover(|h| h.bg(theme.bg_hover).text_color(theme.text_primary))
+                                                        .child(self.t("calendar.today"))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.calendar_go_to_today(cx);
+                                                        })),
+                                                );
+                                            (self.t("calendar.title"), Some(actions))
+                                        }
                                         _ => (String::new(), None),
                                     };
 
@@ -1634,6 +1760,11 @@ if let Some(new_scroll) = new_active_scroll {
                                 self.sidebar_mode
                                     == crate::views::sidebar::SidebarMode::Search,
                                 |d| d.child(self.render_search_panel(theme, window, cx)),
+                            )
+                            .when(
+                                self.sidebar_mode
+                                    == crate::views::sidebar::SidebarMode::Calendar,
+                                |d| d.child(self.render_sidebar_calendar(theme, window, cx)),
                             )
                             .when(
                                 matches!(self.sidebar_mode, crate::views::sidebar::SidebarMode::Plugin(_)),
@@ -2284,6 +2415,7 @@ if let Some(new_scroll) = new_active_scroll {
             .when(
                 self.is_dragging_scrollbar
                     || self.is_dragging_h_scrollbar
+                    || self.table_h_scrollbar_drag.is_some()
                     || self.is_resizing_sidebar
                     || self.is_resizing_right_sidebar,
                 |d| {
@@ -2302,11 +2434,13 @@ if let Some(new_scroll) = new_active_scroll {
                                         entity.update(cx, |this, cx| {
                                             if this.is_dragging_scrollbar
                                                 || this.is_dragging_h_scrollbar
+                                                || this.table_h_scrollbar_drag.is_some()
                                                 || this.is_resizing_sidebar
                                                 || this.is_resizing_right_sidebar
                                             {
                                                 this.is_dragging_scrollbar = false;
                                                 this.is_dragging_h_scrollbar = false;
+                                                this.table_h_scrollbar_drag = None;
                                                 this.is_resizing_sidebar = false;
                                                 this.is_resizing_right_sidebar = false;
                                                 cx.notify();
@@ -2324,6 +2458,9 @@ if let Some(new_scroll) = new_active_scroll {
                                             true
                                         } else if this.is_dragging_h_scrollbar {
                                             this.handle_h_scrollbar_drag(f32::from(pos.x), cx);
+                                            true
+                                        } else if this.table_h_scrollbar_drag.is_some() {
+                                            this.handle_table_h_scrollbar_drag(f32::from(pos.x), cx);
                                             true
                                         } else if this.is_resizing_sidebar {
                                             if this.resize_left_sidebar_to(f32::from(pos.x), win_w, scale) {

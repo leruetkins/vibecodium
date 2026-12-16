@@ -543,7 +543,7 @@
             assert!(view.grid_table_at(&doc, &tables, 8, 10, true).is_some());
             assert_eq!(view.revealed_selection, None);
             let header_row = view.window.first_row_of_line(8).unwrap();
-            assert_eq!(view.window.height_index.height_of(header_row), 42.0);
+            assert_eq!(view.window.height_index.height_of(header_row), 40.0);
         }
 
         // A selection that ends above the table keeps the grid.
@@ -554,7 +554,7 @@
             let tables = doc.ensure_table_index();
             assert!(view.grid_table_at(&doc, &tables, 8, 6, false).is_some());
             let header_row = view.window.first_row_of_line(8).unwrap();
-            assert_eq!(view.window.height_index.height_of(header_row), 42.0);
+            assert_eq!(view.window.height_index.height_of(header_row), 40.0);
         }
 
         // Collapsing the selection returns the grid.
@@ -1010,4 +1010,34 @@ Middle";
         assert!(!view.window.line_hidden(2));
         let body_row = view.window.first_row_of_line(2).unwrap();
         assert!(view.window.height_index.height_of(body_row) > 0.0);
+    }
+
+    #[test]
+    fn table_h_overflow_reserves_last_row_margin_and_shifts_on_edit() {
+        let mut doc = DocumentBuffer::new(
+            DocumentId::new(),
+            std::path::PathBuf::from("table.md"),
+            "table".to_string(),
+            "| a | b |\n|---|---|\n| 1 | 2 |\n".to_string(),
+            1,
+        );
+        let mut view = EditorViewState::new(TabId::new(), doc.id);
+        let typography = crate::settings::EditorTypography::reference();
+        view.set_table_h_overflow(std::collections::HashSet::from([0usize]));
+        view.set_table_scroll_x(0, 42.0);
+        view.ensure_visual_cache_with_headings(&mut doc, true, 80, Some(&typography), 0, false);
+
+        let last_row = view.window.first_row_of_line(2).unwrap();
+        let expected_h = 20.0
+            + 2.0 * crate::markdown::TABLE_PAD_Y
+            + crate::markdown::TABLE_EDGE_MARGIN
+            + crate::markdown::TABLE_H_SCROLL_MARGIN;
+        assert_eq!(view.window.height_index.height_of(last_row), expected_h);
+
+        // Inserting a line above shifts both overflow and horizontal scroll offset.
+        view.shift_table_cell_cols(0, 2);
+        assert!(view.table_h_overflow.contains(&2));
+        assert!(!view.table_h_overflow.contains(&0));
+        assert_eq!(view.table_scroll_x_for(2), 42.0);
+        assert_eq!(view.table_scroll_x_for(0), 0.0);
     }

@@ -429,6 +429,7 @@ fn setup_plugin_environment<'js>(
         let __css_show_by_tag = new Map();
         let __css_show_universal = [];
         let __css_vars = new Map();
+        let __css_has_custom_accent = false;
         let __css_epoch = 1;
 
         if (typeof console !== "undefined" && console.log) {
@@ -1544,6 +1545,7 @@ fn setup_plugin_environment<'js>(
                     val.split(/\s+/).filter(Boolean).forEach(c => this.classes.add(c));
                 }
                 __css_touch();
+                this._notifyModified();
             }
 
             get classList() {
@@ -1745,7 +1747,7 @@ fn setup_plugin_environment<'js>(
             }
 
             empty() {
-                for (const c of this.children) {
+                for (const c of [...this.children]) {
                     c.remove();
                 }
                 this.children = [];
@@ -1756,7 +1758,7 @@ fn setup_plugin_environment<'js>(
             }
 
             remove() {
-                for (const c of this.children) {
+                for (const c of [...this.children]) {
                     c.remove();
                 }
                 globalThis.__velement_registry.delete(this._id);
@@ -1777,18 +1779,31 @@ fn setup_plugin_environment<'js>(
             }
 
             addClass(...classes) {
+                let changed = false;
                 for (const c of classes) {
-                    if (c) this.classes.add(c);
+                    if (c && !this.classes.has(c)) {
+                        this.classes.add(c);
+                        changed = true;
+                    }
                 }
-                __css_touch();
+                if (changed) {
+                    __css_touch();
+                    this._notifyModified();
+                }
                 return this;
             }
 
             removeClass(...classes) {
+                let changed = false;
                 for (const c of classes) {
-                    if (c) this.classes.delete(c);
+                    if (c && this.classes.delete(c)) {
+                        changed = true;
+                    }
                 }
-                __css_touch();
+                if (changed) {
+                    __css_touch();
+                    this._notifyModified();
+                }
                 return this;
             }
 
@@ -2685,22 +2700,35 @@ fn setup_plugin_environment<'js>(
             const classArray = Array.from(el.classes);
             const isInfoEl = classArray.some(c => c.includes("info") || c.includes("desc"));
             const isListEl = classArray.some(c => c.includes("list") || c.includes("scroll"));
-            const isRow = !isListEl && !isInfoEl && (
-                el.classes.has("row")
-                || el.classes.has("flex-row")
-                || classArray.some(c => c.endsWith("-item") || c.endsWith("-row") || c.endsWith("-controls") || c.endsWith("-footer") || c.endsWith("-stats") || c.endsWith("-buttons") || c.includes("item") || c.includes("controls") || c.includes("footer") || c.includes("stats") || c.includes("buttons") || c.includes("toolbar") || c.includes("actions"))
-                || el.classes.has("modal-button-container")
-                || el.classes.has("tree-item-self")
-                || el.classes.has("nav-file-title")
-                || el.classes.has("nav-file")
-                || el.tag === "p"
-                || el.tag === "span"
-                || el.tag === "b"
-                || el.tag === "strong"
-                || el.tag === "i"
-                || el.tag === "em"
-                || el.tag === "a"
-            );
+            const cssDecls = __css_declarations_for(el) || {};
+            const inlineStyle = el._styleTarget || {};
+            const effDisplay = String(inlineStyle.display || cssDecls.display || "").trim().toLowerCase();
+            const effFlexDir = String(inlineStyle.flexDirection || cssDecls.flexDirection || "").trim().toLowerCase();
+            let isRow;
+            if (effDisplay === "flex" || effDisplay === "inline-flex") {
+                isRow = !(effFlexDir === "column" || effFlexDir === "column-reverse");
+            } else if (effFlexDir === "row" || effFlexDir === "row-reverse") {
+                isRow = true;
+            } else if (effFlexDir === "column" || effFlexDir === "column-reverse") {
+                isRow = false;
+            } else {
+                isRow = !isListEl && !isInfoEl && (
+                    el.classes.has("row")
+                    || el.classes.has("flex-row")
+                    || classArray.some(c => c.endsWith("-item") || c.endsWith("-row") || c.endsWith("-controls") || c.endsWith("-footer") || c.endsWith("-stats") || c.endsWith("-buttons") || c.includes("item") || c.includes("controls") || c.includes("footer") || c.includes("stats") || c.includes("buttons") || c.includes("toolbar") || c.includes("actions"))
+                    || el.classes.has("modal-button-container")
+                    || el.classes.has("tree-item-self")
+                    || el.classes.has("nav-file-title")
+                    || el.classes.has("nav-file")
+                    || el.tag === "p"
+                    || el.tag === "span"
+                    || el.tag === "b"
+                    || el.tag === "strong"
+                    || el.tag === "i"
+                    || el.tag === "em"
+                    || el.tag === "a"
+                );
+            }
             let children = el.children.map(__velement_to_uinode).filter(Boolean);
             if (el.text && el.text.trim()) {
                 children.unshift({
@@ -2720,15 +2748,20 @@ fn setup_plugin_environment<'js>(
             };
         }
 
-        // Styles the host can apply to a native node. Everything else (gap, flexDirection,
-        // zIndex, transform, transition, clipPath, cursor) is not forwarded: promising an effect
+        // Styles the host can apply to a native node. Everything else (zIndex,
+        // transform, transition, clipPath, cursor) is not forwarded: promising an effect
         // that does not exist is worse than honestly not showing it.
         const __STYLE_KEYS = new Set([
-            "display", "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",
+            "display", "flexDirection", "justifyContent", "alignItems", "gap",
+            "flex", "flexGrow", "flexShrink",
+            "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",
             "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
             "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
             "background", "backgroundColor", "color", "opacity", "visibility",
-            "borderRadius", "fontSize", "fontWeight", "textAlign", "overflow",
+            "borderRadius", "border", "borderTop", "borderRight", "borderBottom", "borderLeft",
+            "borderWidth", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+            "borderColor", "boxShadow",
+            "fontSize", "fontWeight", "textAlign", "overflow", "overflowY",
             "position", "top", "right", "bottom", "left"
         ]);
 
@@ -3000,6 +3033,41 @@ fn setup_plugin_environment<'js>(
             __css_index(__css_by_class, __css_by_tag, __css_universal, rule);
         }
 
+        function __css_seed_theme_vars(dark) {
+            const defaults = dark ? {
+                "--background-primary": "#1e1e2e",
+                "--background-secondary": "#181825",
+                "--background-secondary-alt": "#11111b",
+                "--background-modifier-border": "#313244",
+                "--background-modifier-border-hover": "#45475a",
+                "--background-modifier-hover": "rgba(255, 255, 255, 0.07)",
+                "--background-modifier-error": "#5c1a1a",
+                "--text-normal": "#cdd6f4",
+                "--text-muted": "#a6adc8",
+                "--text-faint": "#6c7086",
+                "--text-error": "#ff6b6b",
+                "--text-warning": "#f9e2af",
+                "--text-success": "#a6e3a1",
+                "--interactive-accent": "#89b4fa",
+            } : {
+                "--background-primary": "#ffffff",
+                "--background-secondary": "#f5f6f8",
+                "--background-secondary-alt": "#eef0f4",
+                "--background-modifier-border": "#e0e2e6",
+                "--background-modifier-border-hover": "#d0d4da",
+                "--background-modifier-hover": "rgba(0, 0, 0, 0.06)",
+                "--background-modifier-error": "#fbe9eb",
+                "--text-normal": "#222222",
+                "--text-muted": "#666666",
+                "--text-faint": "#999999",
+                "--text-error": "#d23f4d",
+                "--text-warning": "#b7791f",
+                "--text-success": "#2f855a",
+                "--interactive-accent": "#1e66f5",
+            };
+            for (const [k, v] of Object.entries(defaults)) __css_vars.set(k, v);
+        }
+
         /** Parser for the plugin's stylesheet. Called once on load. */
         function __init_plugin_css(src) {
             __css_rules = [];
@@ -3010,15 +3078,17 @@ fn setup_plugin_environment<'js>(
             __css_show_by_tag = new Map();
             __css_show_universal = [];
             __css_vars = new Map();
+            __css_has_custom_accent = false;
             __css_stats.rules = 0;
             __css_stats.selectors = 0;
             __css_stats.skipped_pseudo = 0;
             __css_stats.skipped_at = 0;
             __css_touch();
 
+            const dark = __css_is_dark();
+            __css_seed_theme_vars(dark);
             const text = String(src || "").replace(/\/\*[\s\S]*?\*\//g, "");
             if (!text.trim()) return;
-            const dark = __css_is_dark();
             let order = 0;
             let i = 0;
             const n = text.length;
@@ -3048,7 +3118,10 @@ fn setup_plugin_environment<'js>(
                     const root = __css_root_selector(s);
                     if (root) {
                         if (root === "always" || (root === "dark" && dark) || (root === "light" && !dark)) {
-                            for (const [name, value] of Object.entries(vars)) __css_vars.set(name, value);
+                            for (const [name, value] of Object.entries(vars)) {
+                                if (name === "--interactive-accent") __css_has_custom_accent = true;
+                                __css_vars.set(name, value);
+                            }
                         }
                         continue;
                     }
@@ -3059,14 +3132,42 @@ fn setup_plugin_environment<'js>(
             }
         }
 
-        /** var(--x) and var(--x, fallback) from variables declared on the root and theme. */
+        /** var(--x) and var(--x, fallback) from variables declared on the root and theme, including nested var(). */
         function __css_resolve_vars(value, depth) {
             if (depth > 6 || value.indexOf("var(") < 0) return value;
-            return value.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (m, name, fallback) => {
+            let out = "";
+            let i = 0;
+            while (i < value.length) {
+                const idx = value.indexOf("var(", i);
+                if (idx < 0) {
+                    out += value.slice(i);
+                    break;
+                }
+                out += value.slice(i, idx);
+                let j = idx + 4;
+                let paren = 1;
+                while (j < value.length && paren > 0) {
+                    if (value[j] === "(") paren++;
+                    else if (value[j] === ")") paren--;
+                    j++;
+                }
+                if (paren !== 0) {
+                    out += value.slice(idx);
+                    break;
+                }
+                const inner = value.slice(idx + 4, j - 1);
+                const comma = inner.indexOf(",");
+                const name = (comma >= 0 ? inner.slice(0, comma) : inner).trim();
+                const fallback = comma >= 0 ? inner.slice(comma + 1).trim() : null;
                 const v = __css_vars.get(name);
-                if (v != null) return __css_resolve_vars(v, depth + 1);
-                return fallback != null ? fallback.trim() : "";
-            });
+                if (v != null && String(v).trim() !== "") {
+                    out += __css_resolve_vars(String(v), depth + 1);
+                } else if (fallback != null) {
+                    out += __css_resolve_vars(fallback, depth + 1);
+                }
+                i = j;
+            }
+            return out;
         }
 
         function __css_compound_matches(el, c) {
@@ -3124,7 +3225,10 @@ fn setup_plugin_environment<'js>(
             for (const r of cands) {
                 if (!__css_matches(el, r.parts, r.parts.length - 1)) continue;
                 for (const [k, v] of Object.entries(r.decls)) {
-                    const resolved = __css_resolve_vars(v, 0);
+                    const srcVal = (k === "boxShadow" && !__css_has_custom_accent && String(v).indexOf("--interactive-accent") >= 0)
+                        ? String(v).replace(/var\(\s*--interactive-accent\s*(?:,[^()]*)?\)/g, "theme-accent")
+                        : v;
+                    const resolved = __css_resolve_vars(srcVal, 0);
                     if (resolved === "") continue;
                     out[k] = resolved;
                     any = true;
@@ -3505,6 +3609,8 @@ fn setup_plugin_environment<'js>(
                 } catch (e) {
                     console.error("[plugin] Modal onClose error:", e);
                 }
+                if (this.contentEl) this.contentEl.empty();
+                if (this.titleEl) this.titleEl.empty();
                 __invoke_host("set_view_tree", { view_id: 1, tree: { type: "text", value: "" } });
             }
             onOpen() {}
@@ -5517,6 +5623,75 @@ fn setup_plugin_environment<'js>(
         // Node-flavored globals that desktop plugin bundles reference at module scope
         // (`typeof Buffer !== "undefined"` guards, `global` aliases). The host runs no
         // Node, so these are faithful minimal stand-ins; real fs/process stay absent.
+        if (typeof globalThis.TextEncoder === "undefined") {
+            globalThis.TextEncoder = class TextEncoder {
+                encode(str = "") {
+                    const s = String(str);
+                    const out = [];
+                    for (let i = 0; i < s.length; i++) {
+                        let code = s.charCodeAt(i);
+                        if (code < 0x80) {
+                            out.push(code);
+                        } else if (code < 0x800) {
+                            out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+                        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) {
+                            const next = s.charCodeAt(i + 1);
+                            if (next >= 0xdc00 && next <= 0xdfff) {
+                                code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+                                i++;
+                                out.push(
+                                    0xf0 | (code >> 18),
+                                    0x80 | ((code >> 12) & 0x3f),
+                                    0x80 | ((code >> 6) & 0x3f),
+                                    0x80 | (code & 0x3f)
+                                );
+                            } else {
+                                out.push(0xef, 0xbf, 0xbd);
+                            }
+                        } else {
+                            out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+                        }
+                    }
+                    return new Uint8Array(out);
+                }
+            };
+        }
+        if (typeof globalThis.TextDecoder === "undefined") {
+            globalThis.TextDecoder = class TextDecoder {
+                decode(input) {
+                    if (!input) return "";
+                    const bytes = input instanceof Uint8Array
+                        ? input
+                        : ArrayBuffer.isView(input)
+                            ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+                            : new Uint8Array(input);
+                    let out = "";
+                    for (let i = 0; i < bytes.length;) {
+                        const b0 = bytes[i++];
+                        if (b0 < 0x80) {
+                            out += String.fromCharCode(b0);
+                        } else if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
+                            const b1 = bytes[i++];
+                            out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+                        } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+                            const b1 = bytes[i++];
+                            const b2 = bytes[i++];
+                            out += String.fromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
+                        } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+                            const b1 = bytes[i++];
+                            const b2 = bytes[i++];
+                            const b3 = bytes[i++];
+                            let cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+                            cp -= 0x10000;
+                            out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+                        } else {
+                            out += "\ufffd";
+                        }
+                    }
+                    return out;
+                }
+            };
+        }
         globalThis.global = globalThis;
         globalThis.Buffer = {
             isBuffer: () => false,

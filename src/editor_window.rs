@@ -429,7 +429,16 @@ impl EditorWindow {
         // to be built while `line_idx` still counts from the window's first
         // line. It is only after this that rows are lifted to document
         // coordinates.
-        let height_index = VisualRowHeightIndex::from_rows(&lines, &visual_rows, typography, false);
+        let height_index = VisualRowHeightIndex::from_rows_with_tables_and_hidden(
+            &lines,
+            &visual_rows,
+            typography,
+            false,
+            &code_states,
+            |_| false,
+            |_, _| None,
+            |_, _| None,
+        );
         for row in &mut visual_rows {
             row.line_idx += start_line;
         }
@@ -508,6 +517,7 @@ impl EditorWindow {
             &visual_rows,
             typography,
             source_mode,
+            &code_states,
             hidden,
             |idx, text| table_row_info(start_line + idx, text),
             |idx, text| image_row_height(start_line + idx, text),
@@ -651,9 +661,20 @@ impl EditorWindow {
         }
 
         // Every sub-row of one line carries the same height: it derives from the
-        // line text and the table kind only, exactly as the full rebuild computes
-        // it in `VisualRowHeightIndex::from_rows_with_tables`.
-        let row_h = markdown::visual_row_height(&new_line_text, Some(typography), false, table_kind);
+        // line text, its code state and the table kind only, exactly as the full
+        // rebuild computes it in `VisualRowHeightIndex::from_rows_with_tables_and_hidden`.
+        let code_state = self
+            .code_states
+            .get(line)
+            .and_then(|s| s.as_ref())
+            .map(|s| (s.kind, s.lang.as_deref()));
+        let row_h = markdown::visual_row_height(
+            &new_line_text,
+            Some(typography),
+            false,
+            table_kind,
+            code_state,
+        );
         let new_heights = vec![row_h; adjusted_new_rows.len()];
 
         vrows_mut.splice(first_row..=last_row, adjusted_new_rows);
@@ -754,10 +775,15 @@ impl EditorWindow {
         if old_count == new_rows.len() && vrows_mut[first_row..=last_row] == new_rows[..] {
             return Some((old_count, old_count));
         }
+        let code_state = self
+            .code_states
+            .get(line)
+            .and_then(|s| s.as_ref())
+            .map(|s| (s.kind, s.lang.as_deref()));
         let row_h = if hidden || self.frontmatter_end_line.is_some_and(|end| line <= end) {
             0.0
         } else {
-            markdown::visual_row_height(&text, Some(typography), false, table_kind)
+            markdown::visual_row_height(&text, Some(typography), false, table_kind, code_state)
         };
         let new_count = new_rows.len();
         vrows_mut.splice(first_row..=last_row, new_rows);

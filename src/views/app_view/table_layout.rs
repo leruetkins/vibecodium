@@ -23,6 +23,15 @@ pub(crate) struct TableColResizeDrag {
     pub start_width: f32,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct TableHScrollbarDrag {
+    pub table_first_line: usize,
+    pub start_x: f32,
+    pub start_scroll_x: f32,
+    pub track_w: f32,
+    pub max_scroll_x: f32,
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) struct TableLayout {
@@ -399,18 +408,8 @@ pub(crate) fn compute_table_layout<'a>(
         } else if w.len() > n_cols {
             w.truncate(n_cols);
         }
-        // Manual widths keep the room as their ceiling. A window, pane or note
-        // width shrink scales the table down proportionally instead of leaving it
-        // hanging under the pale band or past the pane edge; growing back restores
-        // the proportions the user set.
-        let sum: f32 = w.iter().sum();
-        let room = room_px.max(MIN_COL_WIDTH);
-        if sum > room && sum > 0.0 {
-            let scale = room / sum;
-            for width in &mut w {
-                *width *= scale;
-            }
-        }
+        // Manual widths keep their exact dragged sizes even when they exceed
+        // the room: the table scrolls horizontally beneath its `+` strip.
         w
     } else {
         // A table wider than the room the editor has for it would push the
@@ -493,6 +492,10 @@ pub(crate) fn shape_table_row(
             cell_w,
             table_row: Some(table_row),
             continuation_cols: 0,
+            prefix_cols: 0,
+            prefix_bytes: 0,
+            prefix_w: 0.0,
+            prefix_xs: Vec::new(),
         };
     }
 
@@ -724,5 +727,9 @@ pub(crate) fn shape_table_row(
         cell_w,
         table_row: Some(table_row),
         continuation_cols: 0,
+        prefix_cols: 0,
+        prefix_bytes: 0,
+        prefix_w: 0.0,
+        prefix_xs: Vec::new(),
     }
 }

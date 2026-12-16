@@ -262,6 +262,8 @@ impl AppView {
         let theme = self.theme.clone();
         let editor_typography = self.editor_typography();
         let editor_font = self.editor_font_family();
+        let code_font = self.code_font_family();
+        let table_font = self.table_font_family();
         let language = self.config.ui.language.clone();
         let window_border = self.config.ui.window_border;
         let window_shadow = self.config.ui.window_shadow;
@@ -278,6 +280,8 @@ impl AppView {
                     theme,
                     editor_typography,
                     editor_font,
+                    code_font,
+                    table_font,
                     language,
                     window_border,
                     window_shadow,

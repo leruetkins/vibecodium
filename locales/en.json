@@ -40,7 +40,8 @@
       "community_plugins": "Community plugins",
       "plugin_settings": "Plugin settings",
       "editor_toolbar": "Editor Toolbar",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "sync": {
       "provider_desc": "Sync this workspace through your Dropbox account.",
@@ -201,6 +202,16 @@
       "font_family_desc": "Monospace or proportional font",
       "font_size": "Editor Font Size",
       "font_size_desc": "Font size for reading and editing",
+      "code_font_family": "Code block font",
+      "code_font_family_desc": "Font family for code inside code blocks, independent of the editor font",
+      "code_font_follow": "Same as editor",
+      "code_font_size": "Code block font size",
+      "code_font_size_desc": "Font size of code inside code blocks, independent of the editor text size",
+      "table_font_family": "Table font",
+      "table_font_family_desc": "Font family for text inside table cells, independent of the editor font",
+      "table_font_follow": "Same as editor",
+      "table_font_size": "Table font size",
+      "table_font_size_desc": "Font size of text inside table cells, independent of the editor text size",
       "line_height": "Line Height",
       "line_height_desc": "Line spacing in editor",
       "line_numbers": "Line Numbers",
@@ -438,6 +449,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "name": "Calendar",
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes"
         }
       },
       "community": {
@@ -574,6 +589,14 @@
         "title": "Hide Empty Link Sections",
         "desc": "Hide link sections without entries in the combined right-sidebar panel"
       },
+      "editor.codeFontSize": {
+        "title": "Code Block Font Size",
+        "desc": "Font size of code block body lines in pixels, independent of the editor base size"
+      },
+      "editor.tableFontSize": {
+        "title": "Table Font Size",
+        "desc": "Font size of table cell text in pixels, independent of the editor base size"
+      },
       "editor.fontSizeBase": {
         "title": "Editor Font Size",
         "desc": "Base font size in the note editor viewport (px)"
@@ -679,6 +702,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "title": "Calendar",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "card_title": "Display & Daily Notes",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "sunday": "Sunday",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "open_templates": "Open Templates"
     }
   },
   "sidebar": {
@@ -920,6 +957,7 @@
       "tool_pixelate": "Pixelate",
       "annotate_title": "Annotations",
       "layers": "Layers",
+      "layers_empty": "No layers",
       "flatten": "Flatten layers",
       "fill": "Fill",
       "stroke_width": "Thickness",
@@ -1453,6 +1491,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "title": "Calendar",
+    "today": "Today",
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "configure_folder": "Open Templates",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "week": {
+      "sun": "Su",
+      "mon": "Mo",
+      "tue": "Tu",
+      "wed": "We",
+      "thu": "Th",
+      "fri": "Fr",
+      "sat": "Sa"
+    },
+    "month": {
+      "january": "January",
+      "february": "February",
+      "march": "March",
+      "april": "April",
+      "may": "May",
+      "june": "June",
+      "july": "July",
+      "august": "August",
+      "september": "September",
+      "october": "October",
+      "november": "November",
+      "december": "December"
     }
   }
 }

@@ -41,7 +41,33 @@ fn default_typography_uses_the_editor_defaults() {
     let typography = EditorTypography::default();
     assert_eq!(typography.base_font_size, 16.0);
     assert_eq!(typography.row_height, 28.0);
+    assert_eq!(typography.code_font_size, 16.0);
+    assert_eq!(typography.code_row_height, 28.0);
+    assert_eq!(typography.table_font_size, 16.0);
     assert_eq!(typography.table_line_height, 24.0);
+}
+
+/// Unset code size follows the base size; a chosen size is independent of it
+/// and puts its row height on the device grid.
+#[test]
+fn code_font_size_is_independent_of_the_base_size() {
+    let following = EditorTypography::from_editor(&editor_with(20, 1.8));
+    assert_eq!(following.code_font_size, 20.0);
+    assert_eq!(following.code_row_height, following.row_height);
+
+    let mut editor = editor_with(20, 1.8);
+    editor.code_font_size = Some(12);
+    let independent = EditorTypography::from_editor(&editor);
+    assert_eq!(independent.base_font_size, 20.0);
+    assert_eq!(independent.row_height, 36.0);
+    assert_eq!(independent.code_font_size, 12.0);
+    assert_eq!(independent.code_row_height, 20.0);
+    assert_eq!(independent.code_row_height % 4.0, 0.0);
+
+    editor.code_font_size = Some(100);
+    assert_eq!(EditorTypography::from_editor(&editor).code_font_size, 32.0);
+    editor.code_font_size = Some(1);
+    assert_eq!(EditorTypography::from_editor(&editor).code_font_size, 10.0);
 }
 
 #[test]
@@ -77,4 +103,26 @@ fn table_line_height_scales_with_the_font() {
         let typography = EditorTypography::from_editor(&editor_with(font_size, 1.8));
         assert_eq!(typography.table_line_height, expected);
     }
+}
+
+/// Unset table size follows the base size; a chosen size is independent of it
+/// and puts the table line height on the device grid.
+#[test]
+fn table_font_size_is_independent_of_the_base_size() {
+    let following = EditorTypography::from_editor(&editor_with(20, 1.8));
+    assert_eq!(following.table_font_size, 20.0);
+    assert_eq!(following.table_line_height, 28.0);
+
+    let mut editor = editor_with(20, 1.8);
+    editor.table_font_size = Some(12);
+    let independent = EditorTypography::from_editor(&editor);
+    assert_eq!(independent.base_font_size, 20.0);
+    assert_eq!(independent.table_font_size, 12.0);
+    assert_eq!(independent.table_line_height, 16.0);
+    assert_eq!(independent.table_line_height % 4.0, 0.0);
+
+    editor.table_font_size = Some(100);
+    assert_eq!(EditorTypography::from_editor(&editor).table_font_size, 32.0);
+    editor.table_font_size = Some(1);
+    assert_eq!(EditorTypography::from_editor(&editor).table_font_size, 10.0);
 }

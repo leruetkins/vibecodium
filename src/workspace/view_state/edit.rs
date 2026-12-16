@@ -134,6 +134,28 @@ impl TabSession {
         true
     }
 
+    pub fn set_table_h_overflow(&mut self, overflow: std::collections::HashSet<usize>) -> bool {
+        if self.table_h_overflow == overflow {
+            return false;
+        }
+        self.table_h_overflow = overflow;
+        self.visual_cache_dirty = true;
+        true
+    }
+
+    #[inline]
+    pub fn table_scroll_x_for(&self, first_line: usize) -> f32 {
+        self.table_scroll_x.get(&first_line).copied().unwrap_or(0.0).max(0.0)
+    }
+
+    pub fn set_table_scroll_x(&mut self, first_line: usize, scroll_x: f32) {
+        if scroll_x <= 0.01 {
+            self.table_scroll_x.remove(&first_line);
+        } else {
+            self.table_scroll_x.insert(first_line, scroll_x);
+        }
+    }
+
     pub fn shift_raw_tables(&mut self, edit_line: usize, line_diff: isize) {
         if line_diff == 0 || self.raw_tables.is_empty() {
             return;
@@ -153,19 +175,37 @@ impl TabSession {
     /// Line-number shift for the published table budgets, so an edit above the
     /// table does not leave the budgets under the wrong first line.
     pub fn shift_table_cell_cols(&mut self, edit_line: usize, line_diff: isize) {
-        if line_diff == 0 || self.table_cell_cols.is_empty() {
+        if line_diff == 0 {
             return;
         }
-        let mut updated = std::collections::HashMap::with_capacity(self.table_cell_cols.len());
-        for (first_line, cols) in self.table_cell_cols.drain() {
-            let first_line = if first_line >= edit_line {
-                (first_line as isize + line_diff).max(0) as usize
+        let shift_line = |fl: usize| -> usize {
+            if fl >= edit_line {
+                (fl as isize + line_diff).max(0) as usize
             } else {
-                first_line
-            };
-            updated.insert(first_line, cols);
+                fl
+            }
+        };
+        if !self.table_cell_cols.is_empty() {
+            let mut updated = std::collections::HashMap::with_capacity(self.table_cell_cols.len());
+            for (first_line, cols) in self.table_cell_cols.drain() {
+                updated.insert(shift_line(first_line), cols);
+            }
+            self.table_cell_cols = updated;
         }
-        self.table_cell_cols = updated;
+        if !self.table_h_overflow.is_empty() {
+            let mut updated = std::collections::HashSet::with_capacity(self.table_h_overflow.len());
+            for first_line in self.table_h_overflow.drain() {
+                updated.insert(shift_line(first_line));
+            }
+            self.table_h_overflow = updated;
+        }
+        if !self.table_scroll_x.is_empty() {
+            let mut updated = std::collections::HashMap::with_capacity(self.table_scroll_x.len());
+            for (first_line, sx) in self.table_scroll_x.drain() {
+                updated.insert(shift_line(first_line), sx);
+            }
+            self.table_scroll_x = updated;
+        }
     }
 
     /// Line-number shift for the stored wrap exceptions, so an external edit
@@ -270,6 +310,7 @@ impl TabSession {
                     &self.raw_tables,
                     &self.drag_revealed_tables,
                     &self.table_cell_cols,
+                    &self.table_h_overflow,
                     reveal_state,
                     cursor_line,
                     cursor_col,
@@ -353,6 +394,7 @@ impl TabSession {
         raw_tables: &std::collections::HashSet<usize>,
         drag_revealed_tables: &std::collections::HashSet<usize>,
         cell_cols: &std::collections::HashMap<usize, Vec<usize>>,
+        table_h_overflow: &std::collections::HashSet<usize>,
         reveal_state: Option<(usize, usize, usize)>,
         cursor_line: usize,
         cursor_col: usize,
@@ -398,7 +440,11 @@ impl TabSession {
         Some(if line == t.first_line {
             crate::markdown::TableRowVisualKind::Header { lines }
         } else if line == t.last_line {
-            crate::markdown::TableRowVisualKind::LastRow { lines }
+            if table_h_overflow.contains(&t.first_line) {
+                crate::markdown::TableRowVisualKind::LastRowScrolled { lines }
+            } else {
+                crate::markdown::TableRowVisualKind::LastRow { lines }
+            }
         } else {
             crate::markdown::TableRowVisualKind::Body { lines }
         })

@@ -1,4 +1,5 @@
 pub mod bookmarks;
+pub mod calendar;
 mod drag_ghost;
 pub mod file_actions;
 pub mod file_context_menu;
@@ -13,6 +14,7 @@ mod tree_drag;
 pub mod vault_dialog;
 
 pub use bookmarks::*;
+pub use calendar::*;
 pub use file_actions::*;
 pub use file_context_menu::*;
 pub use folder_actions::*;

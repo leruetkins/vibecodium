@@ -40,7 +40,8 @@
       "plugin_settings": "Налаштування плагіна",
       "editor_toolbar": "Панель інструментів редактора",
       "sync": "Sync",
-      "folder_hierarchy": "Folder Hierarchy"
+      "folder_hierarchy": "Folder Hierarchy",
+      "calendar": "Calendar"
     },
     "ui": {
       "title": "Налаштування інтерфейсу",
@@ -111,6 +112,16 @@
       "font_family_desc": "Моноширинний або пропорційний шрифт",
       "font_size": "Розмір шрифту редактора",
       "font_size_desc": "Розмір шрифту для читання та редагування",
+      "code_font_family": "Шрифт блоку коду",
+      "code_font_family_desc": "Гарнітура шрифту для коду в блоках коду, незалежно від шрифту редактора",
+      "code_font_follow": "Як у редакторі",
+      "code_font_size": "Розмір шрифту блоків коду",
+      "code_font_size_desc": "Розмір шрифту тексту в блоках коду, незалежно від розміру тексту редактора",
+      "table_font_family": "Шрифт таблиць",
+      "table_font_family_desc": "Гарнітура шрифту для тексту в клітинках таблиць, незалежно від шрифту редактора",
+      "table_font_follow": "Як у редакторі",
+      "table_font_size": "Розмір шрифту таблиць",
+      "table_font_size_desc": "Розмір шрифту тексту в клітинках таблиць, незалежно від розміру тексту редактора",
       "line_height": "Висота лінії",
       "line_height_desc": "Міжрядковий інтервал у редакторі",
       "line_numbers": "Номери рядків",
@@ -348,6 +359,10 @@
         "folder_hierarchy": {
           "name": "Folder hierarchy",
           "desc": "Builds bottom-up frontmatter links across folders and notes with an interactive hierarchy graph"
+        },
+        "calendar": {
+          "desc": "Displays a monthly calendar in the left sidebar with indicators for daily notes",
+          "name": "Calendar"
         }
       },
       "community": {
@@ -490,6 +505,14 @@
         "showWidthLimitZones": {
           "title": "Показувати зони обмеження ширини",
           "desc": "Бліді смуги з обох боків колонки нотатки. Якщо вимкнено, підсвічування поточного рядка займає всю ширину редактора"
+        },
+        "codeFontSize": {
+          "title": "Розмір шрифту блоків коду",
+          "desc": "Розмір шрифту рядків коду в пікселях, незалежно від базового розміру редактора"
+        },
+        "tableFontSize": {
+          "title": "Розмір шрифту таблиць",
+          "desc": "Розмір шрифту тексту клітинок таблиць у пікселях, незалежно від базового розміру редактора"
         },
         "fontSizeBase": {
           "title": "Розмір шрифту редактора",
@@ -693,6 +716,20 @@
       "open_build": "Build hierarchy",
       "open_remove": "Remove links",
       "saved": "Folder hierarchy settings saved"
+    },
+    "calendar": {
+      "back": "Back to core plugins",
+      "card_title": "Display & Daily Notes",
+      "daily_folder": "Daily notes folder",
+      "daily_folder_desc": "Configured in Templates settings. Dots appear only when this folder is set.",
+      "daily_folder_unset": "Not configured",
+      "desc": "Monthly calendar in the left sidebar linked to your daily notes folder.",
+      "first_day": "First day of week",
+      "first_day_desc": "Choose which weekday starts each row in the calendar grid.",
+      "monday": "Monday",
+      "open_templates": "Open Templates",
+      "sunday": "Sunday",
+      "title": "Calendar"
     }
   },
   "sidebar": {
@@ -972,7 +1009,8 @@
       "error_io": "Неможливо зберегти зображення",
       "broken": "Зображення не знайдено",
       "large_file": "Велике зображення вставлено як є",
-      "drop_not_image": "Можна вставляти лише файли зображень"
+      "drop_not_image": "Можна вставляти лише файли зображень",
+      "layers_empty": "Немає шарів"
     },
     "create_note": "Створіть нотатку",
     "open_file": "Перейдіть до файлу",
@@ -1467,6 +1505,36 @@
       "links_not_list": "Links property is not a YAML list",
       "multiple_matches": "Multiple matching links found in properties; remove manually",
       "entry_not_found": "Target entry not found inside Links list"
+    }
+  },
+  "calendar": {
+    "configure_folder": "Open Templates",
+    "month": {
+      "april": "April",
+      "august": "August",
+      "december": "December",
+      "february": "February",
+      "january": "January",
+      "july": "July",
+      "june": "June",
+      "march": "March",
+      "may": "May",
+      "november": "November",
+      "october": "October",
+      "september": "September"
+    },
+    "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
+    "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "title": "Calendar",
+    "today": "Today",
+    "week": {
+      "fri": "Fr",
+      "mon": "Mo",
+      "sat": "Sa",
+      "sun": "Su",
+      "thu": "Th",
+      "tue": "Tu",
+      "wed": "We"
     }
   }
 }

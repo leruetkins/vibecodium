@@ -21,6 +21,7 @@ use crate::settings::{
 use crate::theme::Theme;
 use super::app_view::AppView;
 
+mod plugin_calendar;
 mod plugin_folder_hierarchy;
 mod plugin_toolbar;
 mod dictation;
@@ -464,6 +465,10 @@ pub struct SettingsView {
     pub show_ignored: bool,
     pub font_popup: Option<gpui::Entity<TabListPopup>>,
     pub font_popup_subscription: Option<Subscription>,
+    pub code_font_popup: Option<gpui::Entity<TabListPopup>>,
+    pub code_font_popup_subscription: Option<Subscription>,
+    pub table_font_popup: Option<gpui::Entity<TabListPopup>>,
+    pub table_font_popup_subscription: Option<Subscription>,
     pub ui_font_popup: Option<gpui::Entity<TabListPopup>>,
     pub ui_font_popup_subscription: Option<Subscription>,
     pub theme_popup: Option<(ThemeSlot, gpui::Entity<TabListPopup>)>,
