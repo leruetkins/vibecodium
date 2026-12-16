@@ -42,6 +42,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   prepare:
@@ -356,14 +357,13 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           ANDROID_RESULT: ${{ needs.build-android.result }}
         run: |
-          mkdir -p release-assets
-          gh release download "$TAG" --dir release-assets --pattern "vibecodium-*" --clobber || true
-          shopt -s nullglob
-          files=(release-assets/vibecodium-*)
-          if [[ ${#files[@]} -eq 0 ]]; then
+          ASSET_COUNT="$(gh release view "$TAG" --json assets -q '[.assets[] | select(.name | startswith("vibecodium-"))] | length')"
+          if [[ "$ASSET_COUNT" -eq 0 ]]; then
             echo "No release assets were produced for $TAG" >&2
             exit 1
           fi
+          mkdir -p release-assets
+          gh release download "$TAG" --dir release-assets --pattern "vibecodium-*" --clobber
           (cd release-assets && sha256sum vibecodium-* > SHA256SUMS.txt)
           gh release upload "$TAG" release-assets/SHA256SUMS.txt --clobber
           gh release edit "$TAG" --draft=false
