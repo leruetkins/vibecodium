@@ -200,23 +200,112 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $archive = "vibecodium-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.zip"
+          New-Item -ItemType Directory -Force -Path dist-out | Out-Null
+          $archive = "dist-out/vibecodium-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.zip"
           Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.bin }}" -DestinationPath $archive -Force
-          echo "ARCHIVE=$archive" >> $env:GITHUB_ENV
 
-      - name: Package archive (Unix)
-        if: runner.os != 'Windows'
+      - name: Package archive (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          ARCHIVE="vibecodium-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz"
-          tar -C "target/${{ matrix.target }}/release" -czf "$ARCHIVE" "${{ matrix.bin }}"
-          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+          mkdir -p dist-out
+          tar -C "target/${{ matrix.target }}/release" -czf "dist-out/vibecodium-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.tar.gz" "${{ matrix.bin }}"
+
+      - name: Package .app bundle (.zip and .dmg for macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p dist-out
+          VERSION="${{ needs.prepare.outputs.version }}"
+          TARGET="${{ matrix.target }}"
+          BIN_PATH="target/$TARGET/release/${{ matrix.bin }}"
+
+          STAGE="$(mktemp -d)"
+          APP_DIR="$STAGE/Vibecodium.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/vibecodium"
+          chmod +x "$APP_DIR/Contents/MacOS/vibecodium"
+
+          ICONSET="$STAGE/AppIcon.iconset"
+          BASE_PNG="$STAGE/base.png"
+          mkdir -p "$ICONSET"
+          if ! sips -s format png assets/iconi.ico --out "$BASE_PNG" >/dev/null 2>&1; then
+            cp assets/app-icon.png "$BASE_PNG"
+          fi
+          for sz in 16 32 128 256 512; do
+            sips -z "$sz" "$sz" "$BASE_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z "$sz2" "$sz2" "$BASE_PNG" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$ICONSET" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+
+          cat > "$APP_DIR/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleDisplayName</key>
+            <string>Vibecodium</string>
+            <key>CFBundleExecutable</key>
+            <string>vibecodium</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
+            <key>CFBundleIdentifier</key>
+            <string>md.vibecodium.desktop</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>Vibecodium</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>10.15</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key>
+                <string>Vibecodium URL</string>
+                <key>CFBundleURLSchemes</key>
+                <array>
+                  <string>vibecodium</string>
+                </array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --deep --sign - "$APP_DIR"
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist-out/vibecodium-${VERSION}-${TARGET}.zip"
+
+          DMG_STAGE="$STAGE/dmg"
+          mkdir -p "$DMG_STAGE"
+          ditto "$APP_DIR" "$DMG_STAGE/Vibecodium.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "Vibecodium" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-out/vibecodium-${VERSION}-${TARGET}.dmg"; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v6
         with:
           name: dist-${{ matrix.target }}
-          path: ${{ env.ARCHIVE }}
+          path: dist-out/*
           if-no-files-found: error
 
       - name: Upload archive to GitHub Release
@@ -227,7 +316,7 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           for attempt in 1 2 3; do
-            if gh release upload "$TAG" "$ARCHIVE" --clobber; then
+            if gh release upload "$TAG" dist-out/* --clobber; then
               exit 0
             fi
             sleep 5
