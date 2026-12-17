@@ -144,25 +144,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libasound2-dev \
-            libpulse-dev \
-            libx11-dev \
-            libxcb1-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libwayland-dev \
-            libfontconfig1-dev \
-            libfreetype-dev
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -171,21 +152,49 @@ jobs:
       - name: Cache Cargo dependencies and build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ runner.os == 'Linux' && format('{0}-glibc228', matrix.target) || matrix.target }}
 
-      - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Strip binary (Unix)
-        if: runner.os != 'Windows'
+      - name: Build and strip release binary (Linux glibc 2.28 container)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          BIN_PATH="target/${{ matrix.target }}/release/${{ matrix.bin }}"
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
-            strip -x "$BIN_PATH"
-          else
-            strip "$BIN_PATH"
-          fi
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$HOME/.cargo/registry:/root/.cargo/registry" \
+            -v "$HOME/.cargo/git:/root/.cargo/git" \
+            -e CARGO_HOME=/root/.cargo \
+            -e CARGO_TERM_COLOR=always \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -w /work \
+            almalinux:8 \
+            bash -euxo pipefail -c '
+              trap "chown -R $HOST_UID:$HOST_GID /work/target /root/.cargo/registry /root/.cargo/git 2>/dev/null || true" EXIT
+              dnf install -y dnf-plugins-core
+              dnf config-manager --set-enabled powertools
+              dnf install -y \
+                gcc gcc-c++ make pkgconf-pkg-config binutils ca-certificates \
+                alsa-lib-devel pulseaudio-libs-devel \
+                libX11-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel \
+                wayland-devel fontconfig-devel freetype-devel
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+              export PATH="/root/.cargo/bin:$PATH"
+              cargo build --release --target "${{ matrix.target }}"
+              BIN_PATH="target/${{ matrix.target }}/release/${{ matrix.bin }}"
+              strip "$BIN_PATH"
+              echo "GLIBC symbol versions required:"
+              objdump -T "$BIN_PATH" | grep -oE "GLIBC_[0-9]+(\.[0-9]+)+" | sort -Vu || true
+            '
+
+      - name: Build release binary (Windows / macOS)
+        if: runner.os != 'Linux'
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Strip binary (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: strip -x "target/${{ matrix.target }}/release/${{ matrix.bin }}"
 
       - name: Package archive (Windows)
         if: runner.os == 'Windows'
