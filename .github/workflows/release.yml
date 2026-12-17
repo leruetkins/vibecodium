@@ -291,8 +291,10 @@ jobs:
           mkdir -p "$DMG_STAGE"
           ditto "$APP_DIR" "$DMG_STAGE/Vibecodium.app"
           ln -s /Applications "$DMG_STAGE/Applications"
+          df -h
           for attempt in 1 2 3; do
-            if hdiutil create -volname "Vibecodium" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-out/vibecodium-${VERSION}-${TARGET}.dmg"; then
+            hdiutil detach /Volumes/Vibecodium -force >/dev/null 2>&1 || true
+            if hdiutil create -volname "Vibecodium" -srcfolder "$DMG_STAGE" -fs HFS+ -size 200m -ov -format UDZO "dist-out/vibecodium-${VERSION}-${TARGET}.dmg"; then
               break
             fi
             if [[ "$attempt" -eq 3 ]]; then
