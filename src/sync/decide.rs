@@ -6,11 +6,21 @@ use crate::sync::scan::{absolute, LocalFile};
 use crate::sync::SyncError;
 use std::path::Path;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Side {
     Absent,
     Same,
     Changed,
+}
+
+impl Side {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Same => "same",
+            Self::Changed => "changed",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,14 +52,70 @@ pub fn settle<'a>(
     mut facts: Facts<'a>,
 ) -> Result<Option<(Facts<'a>, Action)>, SyncError> {
     let (local, hash) = local_change(vault.root, facts.path, facts.local, facts.record)?;
+    let hash_computed = hash.is_some();
     facts.hash = hash;
     let remote = remote_side(&facts);
     let equal = local == Side::Changed && remote == Side::Changed && equal(vault, &facts)?;
-    Ok(match decide(local, remote, equal) {
+    let action = decide(local, remote, equal);
+    let drift = action.is_none() && drifted(&facts);
+    if vault.log.enabled() && (action.is_some() || drift) {
+        log_decision(vault, &facts, local, remote, equal, hash_computed, action, drift);
+    }
+    Ok(match action {
         Some(action) => Some((facts, action)),
-        None if drifted(&facts) => Some((facts, Action::Match)),
+        None if drift => Some((facts, Action::Match)),
         None => None,
     })
+}
+
+fn log_decision(
+    vault: &Vault<'_>,
+    facts: &Facts<'_>,
+    local: Side,
+    remote: Side,
+    equal: bool,
+    hash_computed: bool,
+    action: Option<Action>,
+    drift: bool,
+) {
+    let local_info = match facts.local {
+        Some(file) => format!("size={} modified={}", file.size, file.modified),
+        None => "none".to_owned(),
+    };
+    let record_info = match facts.record {
+        Some(record) => format!(
+            "hash={} size={} modified={} remote_rev={} remote_checksum={} remote_size={} remote_modified={}",
+            record.hash,
+            record.size,
+            record.modified,
+            record.remote.rev,
+            record.remote.checksum,
+            record.remote.size,
+            record.remote.modified
+        ),
+        None => "none".to_owned(),
+    };
+    let remote_info = match facts.remote {
+        Some(file) => format!(
+            "rev={} checksum={} size={} modified={}",
+            file.rev, file.checksum, file.size, file.modified
+        ),
+        None => "none".to_owned(),
+    };
+    vault.log.line(format_args!(
+        "decision path={:?} local_side={} remote_side={} local=({}) local_hash={} hash_computed={} record=({}) remote=({}) equal={} action={:?} drift_refresh={}",
+        facts.path,
+        local.name(),
+        remote.name(),
+        local_info,
+        facts.hash.as_deref().unwrap_or("none"),
+        hash_computed,
+        record_info,
+        remote_info,
+        equal,
+        action,
+        drift
+    ));
 }
 
 fn local_change(

@@ -23,6 +23,7 @@ pub mod dropbox;
 pub mod halt;
 pub mod hash;
 pub mod identity;
+pub mod log;
 pub mod measure;
 pub mod merge;
 pub mod oauth;
@@ -44,7 +45,7 @@ mod tests;
 pub use records::{Large, Memory, Records, Size};
 pub use remote::{Content, Delta, Remote, RemoteError, RemoteFile, RemoteResult};
 pub use service::SyncService;
-pub use state::SyncStatus;
+pub use state::{SyncFailure, SyncStatus};
 
 use std::fmt;
 

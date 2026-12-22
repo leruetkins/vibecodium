@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "وضع الرسم البياني ثلاثي الأبعاد",
-      "graph_3d_mode_desc": "عرض رسم الملاحظات بمنظور ثلاثي الأبعاد. اسحب المساحة الفارغة للتدوير واسحب بالزر الأيمن أو الأوسط للتحريك."
+      "graph_3d_mode_desc": "عرض رسم الملاحظات بمنظور ثلاثي الأبعاد. اسحب المساحة الفارغة للتدوير واسحب بالزر الأيمن أو الأوسط للتحريك.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "محرر تخفيض السعر",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "إخفاء أقسام الروابط الفارغة",
           "desc": "إخفاء أقسام الروابط بدون إدخالات في اللوحة المدمجة للشريط الجانبي الأيمن"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "انقل المرفق إلى المجلد المناسب",
     "no_matches": "لا توجد نتائج مطابقة",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "لا توجد ملفات تم تحريرها مؤخرًا",
+    "recent_edited_files": "تم تحريره مؤخرًا",
+    "recent_edited_files_cleared": "تم مسح قائمة الملفات التي تم تحريرها مؤخرًا",
+    "recent_edited_only_off": "عامل التصفية: جميع الملفات الحديثة",
+    "recent_edited_only_on": "عامل التصفية: الملفات التي تم تحريرها مؤخرًا"
   },
   "tabs": {
     "fold_tabs": "أضعاف علامات التبويب",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

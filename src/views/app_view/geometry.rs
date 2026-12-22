@@ -391,6 +391,32 @@ impl AppView {
         self.compute_wrap_cols_for_leaf(Some(self.state.workspace.active_leaf), window_width, char_width)
     }
 
+    /// Wrapping metrics for one leaf: the fonts the editor paints with and the
+    /// exact visible width of `line-content`.
+    ///
+    /// Proportional fonts (`Inter`, `Segoe UI`) and an independent code font
+    /// have no single cell width, so a `columns * advance('x')` budget wraps
+    /// long before or after the painted text reaches the edge. Publishing these
+    /// numbers lets the row builder break lines by real shaped advances.
+    pub(super) fn wrap_shaper_for_leaf(
+        &self,
+        leaf_id: Option<crate::workspace::LeafId>,
+        window_width: f32,
+        show_v_scrollbar: bool,
+        text_system: &std::sync::Arc<gpui::WindowTextSystem>,
+        cell_w: f32,
+        scale_factor: f32,
+    ) -> crate::markdown::WrapShaper {
+        crate::markdown::WrapShaper {
+            text_system: text_system.clone(),
+            editor_font: self.editor_font_family(),
+            code_font: self.code_font_family(),
+            max_width_px: self.avail_table_w_for_leaf(leaf_id, window_width, show_v_scrollbar),
+            base_cell_w: cell_w,
+            scale_factor,
+        }
+    }
+
     /// Width in pixels the editor lets a table occupy. A table wider than this
     /// is fitted to it and its cells wrap instead of widening the note.
     pub(super) fn table_room_px(view: &crate::workspace::EditorViewState, char_width: f32) -> f32 {
@@ -524,7 +550,7 @@ impl AppView {
             false,
         )?;
         let v_idx = view.window.first_row_of_line(line)?;
-        let row_doc_top = view.above_h + view.window.height_index.top_of(v_idx);
+        let row_doc_top = view.doc_y_of_local_v_idx(v_idx);
         let (width, height) = self
             .size_drag
             .as_ref()
@@ -683,8 +709,29 @@ impl AppView {
             if let Some(tab) = leaf.active_tab() {
                 if let crate::workspace::TabContent::Document { id: doc_id } = tab.content {
                     let wrap_cols = self.compute_wrap_cols_for_leaf(Some(*leaf_id), viewport_w, line_char_width);
+                    // The width moved, so the pixel budget the rows are wrapped
+                    // against moved with it. Refresh it before the rebuild or
+                    // the first frame after the change keeps the old breaks.
+                    let show_v_scrollbar = self.state.views.get(&tab.id).is_some_and(|view| {
+                        let (_, _, max_v_scroll, _) = self.editor_scroll_metrics_for_leaf(
+                            Some(*leaf_id),
+                            true,
+                            view.total_height(),
+                            viewport_h as f32,
+                        );
+                        max_v_scroll > 1.0
+                    });
+                    let shaper = self.wrap_shaper_for_leaf(
+                        Some(*leaf_id),
+                        viewport_w,
+                        show_v_scrollbar,
+                        window.text_system(),
+                        line_char_width,
+                        window.scale_factor(),
+                    );
                     if let Some(doc) = self.state.documents.get_mut(&doc_id) {
                         if let Some(view) = self.state.views.get_mut(&tab.id) {
+                            view.wrap_shaper = Some(shaper);
                             view.visual_cache_dirty = true;
                             view.ensure_visual_cache_with_headings(
                                 doc,
@@ -1326,6 +1373,73 @@ pub(super) fn scroll_visual_row_into_view(&mut self, line: usize, col: usize) {
     .clamp(0.0, max_scroll);
 
     self.scroll_editor_to(target_scroll);
+}
+
+/// Centers the row holding the caret vertically in the active editor viewport.
+///
+/// Used when a tab is clicked: switching tabs or panes returns the user to the
+/// saved caret position, and centering makes that line visible in context
+/// instead of leaving it pinned to an edge. Near the start or for short notes
+/// the target clamps to zero; the editor's half-viewport tail range lets even
+/// the last line be centered.
+pub(super) fn apply_center_cursor_line_in_viewport(&mut self, window: &Window) -> bool {
+    let Some((line, col)) = self
+        .state
+        .active_view_and_doc()
+        .map(|(view, doc)| view.line_col(doc))
+    else {
+        return false;
+    };
+    let Some((row_top, row_bottom, total_content_h)) = self.visual_row_bounds(line, col) else {
+        return false;
+    };
+    let active_leaf = self.state.workspace.active_leaf;
+    let recorded_h = {
+        let layout = self.tab_drop_layout.borrow();
+        layout
+            .editor_rows_bounds
+            .get(&active_leaf)
+            .map(|bounds| f32::from(bounds.size.height))
+            .or_else(|| {
+                layout
+                    .scrollbar_track_bounds
+                    .get(&active_leaf)
+                    .map(|bounds| f32::from(bounds.size.height))
+            })
+    };
+    let viewport_h = recorded_h.filter(|h| *h > 50.0).unwrap_or_else(|| {
+        let window_h = f32::from(window.viewport_size().height);
+        self.editor_scroll_metrics_for_leaf(
+            Some(active_leaf),
+            true,
+            total_content_h,
+            window_h,
+        )
+        .1
+    });
+    let max_scroll = Self::editor_max_scroll(total_content_h, f64::from(viewport_h));
+    let target = ((row_top + row_bottom) * 0.5 - f64::from(viewport_h) * 0.5)
+        .clamp(0.0, max_scroll);
+    let moved = (target - self.current_scroll_top_f64()).abs() > 0.5;
+    self.set_editor_scroll_top_f64(target);
+    self.pending_editor_restore = None;
+    self.need_center_cursor = false;
+    self.need_reveal_cursor = false;
+    if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
+        let lines_total = doc.line_index.lines();
+        view.scroll_top = target;
+        view.viewport.offset = view.line_at_doc_y(lines_total, target);
+        let line_top = view.doc_y_of_line(lines_total, view.viewport.offset);
+        view.viewport.px_in_line = ((target - line_top) as f32).max(0.0);
+    }
+    moved
+}
+
+pub(super) fn center_cursor_line_in_viewport(&mut self, window: &Window, cx: &mut Context<Self>) {
+    if self.apply_center_cursor_line_in_viewport(window) {
+        self.pending_editor_restore = Some(self.current_scroll_top_f64());
+        cx.notify();
+    }
 }
 
 /// Keeps the active caret horizontally inside the viewport when word wrap is off,
@@ -2084,6 +2198,12 @@ pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
         let delta_fraction = delta_y / track_scrollable;
         let new_scroll_y = (self.scrollbar_drag_start_scroll_y + delta_fraction * max_scroll_content)
             .clamp(0.0, max_scroll_content);
+        if *crate::perf::WINDOW_TRACE_ENABLED {
+            eprintln!(
+                "[scrollbar_drag] y={:.1} scroll={:.1} total_h={:.1} viewport_h={:.1} max_scroll={:.1}",
+                current_y, new_scroll_y, total_content_h, viewport_h, max_scroll_content
+            );
+        }
         self.set_editor_scroll_top_f64(new_scroll_y);
         cx.notify();
     }

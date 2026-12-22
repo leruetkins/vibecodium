@@ -44,7 +44,11 @@ impl Engine {
 }
 
 fn libraries(root: &Path) -> Option<(&'static super::catalog::Engine, PathBuf)> {
-    Some((ENGINE.as_ref()?, root.join(ENGINE_FOLDER)))
+    let engine = ENGINE.as_ref()?;
+    // Android bundles the C API (with a statically linked ONNX Runtime) in the
+    // APK, so the dynamic loader resolves it by name instead of from `engine/`.
+    let dir = if engine.archive.is_some() { root.join(ENGINE_FOLDER) } else { PathBuf::new() };
+    Some((engine, dir))
 }
 
 pub(super) fn echo(root: &Path) -> Option<Models> {

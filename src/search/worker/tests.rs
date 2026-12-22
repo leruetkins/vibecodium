@@ -648,6 +648,25 @@ and more filler text
         }
     }
 
+    #[test]
+    fn index_search_reply_carries_every_matching_line() {
+        let dir = tmp_dir("matches_index");
+        let content = "alpha one\nnothing\nalpha two\n";
+        let file = write_tmp(&dir, "note.md", content);
+        let worker = SearchWorker::spawn(Some(dir.clone()), settings());
+        worker.set_files(vec![file.clone()]);
+        let reply = ask_settled(&worker, SearchConsumer::Panel, 1, "alpha");
+        assert_eq!(reply.results.len(), 1);
+        let lines: Vec<usize> = reply.results[0].matches.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![1, 3]);
+        for found in &reply.results[0].matches {
+            assert_eq!(
+                &content[found.offset..found.offset + found.length],
+                "alpha"
+            );
+        }
+    }
+
     /// The status bar prints the persisted-index path; it must be the very
     /// file the worker writes (a copied path pointing elsewhere is useless),
     /// and follow a vault switch.

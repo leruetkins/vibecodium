@@ -210,6 +210,13 @@ pub struct EditorWindow {
 
     pub word_wrap: bool,
     pub wrap_cols: usize,
+    /// Font and pixel-width metrics the window's rows were wrapped against.
+    ///
+    /// `Some` wraps by real shaped glyph widths, which is the only way a
+    /// proportional font (`Inter`, `Segoe UI`) or an independent code font can
+    /// break where the painted text actually ends. `None` keeps the legacy
+    /// `advance('x')` cell approximation used by tests and preview helpers.
+    pub wrap_shaper: Option<markdown::WrapShaper>,
     /// Closing line of YAML frontmatter (`0..=end`) when hidden in non-source mode.
     pub frontmatter_end_line: Option<usize>,
     /// Code blocks whose body is folded away, by the scanner's block id.
@@ -454,6 +461,7 @@ impl EditorWindow {
             height_index: Arc::new(height_index),
             word_wrap,
             wrap_cols,
+            wrap_shaper: None,
             frontmatter_end_line: None,
             collapsed_blocks: Arc::new(std::collections::HashSet::new()),
         }
@@ -469,9 +477,10 @@ impl EditorWindow {
         word_wrap: bool,
         wrap_cols: usize,
         typography: Option<&crate::settings::EditorTypography>,
+        wrap_shaper: Option<&markdown::WrapShaper>,
         source_mode: bool,
         collapsed: &std::collections::HashSet<usize>,
-        initial: crate::markdown::CodeScanState,
+        initial: Option<crate::markdown::CodeScanState>,
         table_row_info: impl Fn(usize, &str) -> Option<crate::markdown::TableRowVisualKind>,
         image_row_height: impl Fn(usize, &str) -> Option<f32>,
     ) -> Self {
@@ -485,16 +494,24 @@ impl EditorWindow {
             .map(String::from)
             .collect();
         let line_refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
-        let mut scanner = markdown::CodeScanner::from_state(initial);
-        let code_states: Vec<Option<CodeBlockState>> =
-            line_refs.iter().map(|line| scanner.step(line)).collect();
-        let mut visual_rows = markdown::build_visual_rows_canonical(
+        let code_states: Vec<Option<CodeBlockState>> = match initial {
+            Some(state) => {
+                let mut scanner = markdown::CodeScanner::from_state(state);
+                line_refs.iter().map(|line| scanner.step(line)).collect()
+            }
+            // Fence parity at `start_line` is still unknown (far jump pending
+            // background scan). Keep rows neutral instead of assuming
+            // `in_code_block = false` and painting inverted code blocks.
+            None => vec![None; line_refs.len()],
+        };
+        let mut visual_rows = markdown::build_visual_rows_canonical_shaped(
             &line_refs,
             &code_states,
             word_wrap,
             wrap_cols,
             typography,
             source_mode,
+            wrap_shaper,
             |idx| {
                 let text = line_refs.get(idx).copied().unwrap_or("");
                 table_row_info(start_line + idx, text).is_some()
@@ -537,6 +554,7 @@ impl EditorWindow {
             height_index: Arc::new(height_index),
             word_wrap,
             wrap_cols,
+            wrap_shaper: wrap_shaper.cloned(),
             frontmatter_end_line,
             collapsed_blocks: Arc::new(collapsed.clone()),
         }
@@ -563,9 +581,10 @@ impl EditorWindow {
             word_wrap,
             wrap_cols,
             typography,
+            None,
             false,
             &std::collections::HashSet::new(),
-            initial,
+            Some(initial),
             |_, _| None,
             |_, _| None,
         )
@@ -703,8 +722,9 @@ impl EditorWindow {
         let char_count = text.chars().count();
         let state = self.code_states.get(line).and_then(|s| s.as_ref());
         let classified = markdown::classify_line(text, state.map(|s| (s.kind, s.lang.as_deref())));
+        let can_wrap = self.wrap_cols > 0 || self.wrap_shaper.is_some();
         if table_kind.is_some()
-            || !(self.word_wrap && self.wrap_cols > 0)
+            || !(self.word_wrap && can_wrap)
             || markdown::line_never_wraps(&classified)
         {
             return vec![(0, char_count)];
@@ -713,6 +733,20 @@ impl EditorWindow {
             Some(p) => (p.active, p.reveal.clone()),
             None => (false, markdown::InlineReveal::None),
         };
+        // Real shaped widths when the window was built with them: the same
+        // measurement decides the rows of every line, so a newly typed line
+        // must be wrapped by the identical rule or the window reflows on the
+        // next full rebuild.
+        if let Some(shaper) = self.wrap_shaper.as_ref() {
+            return markdown::wrap_line_ranges_shaped(
+                text,
+                &classified,
+                active,
+                &reveal,
+                typography,
+                shaper,
+            );
+        }
         let metrics =
             markdown::painted_line_metrics(text, &classified, active, &reveal, &typography.headings);
         markdown::wrap_line_ranges_painted(

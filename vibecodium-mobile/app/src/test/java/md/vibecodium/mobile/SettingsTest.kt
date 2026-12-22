@@ -19,6 +19,8 @@ class SettingsTest {
         assertTrue(settings.dictationShowButton)
         assertTrue(settings.dictationInlinePreview)
         assertEquals("auto", settings.dictationLanguage)
+        assertEquals("microphone", settings.dictationSource)
+        assertEquals(false, settings.filePreview)
     }
 
     @Test
@@ -38,6 +40,8 @@ class SettingsTest {
             dictationShowButton = false,
             dictationInlinePreview = false,
             dictationLanguage = "ru",
+            dictationSource = "both",
+            filePreview = true,
         )
         assertEquals(original, AppSettingsJson.decode(AppSettingsJson.encode(original)))
     }
@@ -88,10 +92,11 @@ class SettingsTest {
     @Test
     fun unknownDictationValuesFallBackToTheDesktopDefaults() {
         val settings = AppSettingsJson.decode(
-            """{"dictationModel":"huge","dictationLanguage":"klingon"}""",
+            """{"dictationModel":"huge","dictationLanguage":"klingon","dictationSource":"telepathy"}""",
         )
         assertEquals("accurate", settings.dictationModel)
         assertEquals("auto", settings.dictationLanguage)
+        assertEquals("microphone", settings.dictationSource)
     }
 
     @Test

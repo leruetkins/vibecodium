@@ -47,6 +47,15 @@ pub(crate) struct TabDropLayout {
     pub strip_bounds: HashMap<LeafId, Bounds<Pixels>>,
     pub tab_bounds: HashMap<LeafId, Vec<(usize, Bounds<Pixels>)>>,
     pub leaf_body_bounds: HashMap<LeafId, Bounds<Pixels>>,
+    /// Measured bounds of each pane's vertical scrollbar track (window coords),
+    /// so a click maps to the right scroll offset before the pane is active —
+    /// the active pane uses its own tracked scroll handle, inactive panes need
+    /// this recorded geometry.
+    pub scrollbar_track_bounds: HashMap<LeafId, Bounds<Pixels>>,
+    /// Measured bounds of each pane's text rows viewport (window coords), so
+    /// clicking inside an inactive editor can resolve the clicked document Y
+    /// against the geometry that was actually painted.
+    pub editor_rows_bounds: HashMap<LeafId, Bounds<Pixels>>,
 }
 
 impl TabDropLayout {
@@ -54,6 +63,8 @@ impl TabDropLayout {
         self.strip_bounds.clear();
         self.tab_bounds.clear();
         self.leaf_body_bounds.clear();
+        self.scrollbar_track_bounds.clear();
+        self.editor_rows_bounds.clear();
     }
 
     pub fn record_strip_bounds(&mut self, leaf_id: LeafId, bounds: Bounds<Pixels>) {
@@ -78,6 +89,20 @@ impl TabDropLayout {
             return;
         }
         self.leaf_body_bounds.insert(leaf_id, bounds);
+    }
+
+    pub fn record_scrollbar_track_bounds(&mut self, leaf_id: LeafId, bounds: Bounds<Pixels>) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.scrollbar_track_bounds.insert(leaf_id, bounds);
+    }
+
+    pub fn record_editor_rows_bounds(&mut self, leaf_id: LeafId, bounds: Bounds<Pixels>) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.editor_rows_bounds.insert(leaf_id, bounds);
     }
 
     pub fn resolve_target(
@@ -437,14 +462,13 @@ impl AppView {
         }
         self.commit_title_rename_internal();
         self.flush_active_note_now(cx);
-        let current_scroll = self.current_scroll_top();
+        let current_scroll_f64 = self.current_scroll_top_f64();
         self.state.snapshot_active_note_settings(
-            current_scroll,
+            current_scroll_f64,
             self.edit_mode,
             self.word_wrap,
             self.source_mode,
         );
-        let current_scroll_f64 = self.current_scroll_top_f64();
         let typography = self.editor_typography();
         if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
             let lines_total = doc.line_index.lines();

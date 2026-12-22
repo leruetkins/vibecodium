@@ -126,3 +126,13 @@ fn table_font_size_is_independent_of_the_base_size() {
     editor.table_font_size = Some(1);
     assert_eq!(EditorTypography::from_editor(&editor).table_font_size, 10.0);
 }
+
+/// The preview cards can go below the editor's configured table minimum; the
+/// row height follows the overridden size.
+#[test]
+fn table_font_size_can_be_overridden_below_the_editor_minimum() {
+    let typography = EditorTypography::from_editor(&editor_with(20, 1.8)).with_table_font_size(8.0);
+    assert_eq!(typography.table_font_size, 8.0);
+    assert_eq!(typography.table_line_height, 12.0);
+    assert_eq!(typography.table_line_height % 4.0, 0.0);
+}

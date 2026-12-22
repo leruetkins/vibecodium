@@ -2,11 +2,12 @@ use crate::sync::account::Account;
 use crate::sync::cycle::{self, Outcome, Vault, Watch};
 use crate::sync::dropbox::{Dropbox, CLIENT};
 use crate::sync::identity::{self, Resolution};
+use crate::sync::log::Log;
 use crate::sync::progress::Progress;
 use crate::sync::records::{Large, Records, Size};
 use crate::sync::remote::{Remote, RemoteError};
 use crate::sync::service::agent;
-use crate::sync::shared::{cache_key, Shared};
+use crate::sync::shared::Shared;
 use crate::sync::SyncError;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -121,7 +122,27 @@ fn pass(shared: &Shared, job: &Job, watch: &dyn Watch) -> Result<Outcome, SyncEr
     if !shared.connected() {
         return Err(crate::sync::RemoteError::Auth.into());
     }
-    let records_path = shared.folder.join(format!("{}.sqlite3", cache_key(&job.root)));
+    let log = Log::new(shared.log_path(&job.root), job.scope.verbose_log);
+    if log.enabled() {
+        log.line(format_args!(
+            "pass_begin root={:?} interval={} verbose={} allow_deletions={}",
+            job.root.display().to_string(),
+            job.scope.interval,
+            job.scope.verbose_log,
+            job.allow_deletions
+        ));
+    }
+    let result = pass_inner(shared, job, watch, &log);
+    if let Err(error) = &result {
+        if log.enabled() {
+            log.line(format_args!("pass_error error={} debug={:?}", error, error));
+        }
+    }
+    result
+}
+
+fn pass_inner(shared: &Shared, job: &Job, watch: &dyn Watch, log: &Log) -> Result<Outcome, SyncError> {
+    let records_path = shared.folder.join(format!("{}.sqlite3", crate::sync::shared::cache_key(&job.root)));
     let records = Records::open(&records_path)?;
     let remote = identity_remote(shared, job, &records)?;
     let staging = shared.folder.join("staging");
@@ -137,6 +158,7 @@ fn pass(shared: &Shared, job: &Job, watch: &dyn Watch) -> Result<Outcome, SyncEr
         ignored: &job.ignored,
         device: &shared.device,
         language: &job.language,
+        log,
     };
     cycle::run(&vault)
 }

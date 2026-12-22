@@ -1,6 +1,7 @@
 //! Obsidian-style YAML frontmatter Properties block (`Свойства`).
 
 mod render;
+mod scroll;
 pub(crate) mod tags;
 #[cfg(test)]
 mod tests;
@@ -116,11 +117,20 @@ pub struct PropertiesUiState {
     pub doc_cache: RefCell<Option<(DocumentId, u64, Option<FrontmatterBlock>)>>,
     pub(crate) targets_cache: RefCell<Option<(u64, VaultTargets)>>,
     pub panel_heights: RefCell<HashMap<u64, f32>>,
+    /// Last measured height while the inline block was expanded. Kept across
+    /// collapse so expanding applies the full height in the same frame instead
+    /// of waiting for the next paint measurement.
+    pub expanded_panel_heights: RefCell<HashMap<u64, f32>>,
+    /// Per-document expanded inline panel height so switching back to an
+    /// already-opened note knows its properties prefix height before frame 1.
+    pub doc_expanded_panel_heights: RefCell<HashMap<DocumentId, f32>>,
     pub row_bounds: RefCell<HashMap<(DocumentId, usize), Bounds<Pixels>>>,
     pub new_row_bounds: RefCell<Option<Bounds<Pixels>>>,
     pub live_input_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub live_caret_x: Rc<Cell<f32>>,
-    pub collapsed_docs: HashSet<DocumentId>,
+    /// Collapsed/expanded and pinned state are global across all notes.
+    pub properties_collapsed: bool,
+    pub properties_pinned: bool,
     pub editing: Option<PropertyEditSession>,
     pub menu: Option<PropertyMenuState>,
     pub(crate) suggest: Option<PropertySuggestState>,
@@ -134,11 +144,14 @@ impl Default for PropertiesUiState {
             doc_cache: RefCell::new(None),
             targets_cache: RefCell::new(None),
             panel_heights: RefCell::new(HashMap::new()),
+            expanded_panel_heights: RefCell::new(HashMap::new()),
+            doc_expanded_panel_heights: RefCell::new(HashMap::new()),
             row_bounds: RefCell::new(HashMap::new()),
             new_row_bounds: RefCell::new(None),
             live_input_bounds: Rc::new(Cell::new(None)),
             live_caret_x: Rc::new(Cell::new(0.0)),
-            collapsed_docs: HashSet::new(),
+            properties_collapsed: false,
+            properties_pinned: false,
             editing: None,
             menu: None,
             suggest: None,
@@ -299,6 +312,19 @@ impl AppView {
             if targets.resolve(&source_rel, target).is_some() {
                 return true;
             }
+            // Once the vault index has notes, a miss means the target is
+            // genuinely absent. Do not fall back to `link_target_exists`:
+            // that resolves by recursively reading the whole vault directory
+            // from disk, and the properties panel calls this on every frame for
+            // every wiki-link property, which made large vaults redraw the
+            // whole window tens of milliseconds slower.
+            let target_path = target.split('#').next().unwrap_or(target);
+            let is_note_target = std::path::Path::new(target_path)
+                .extension()
+                .is_none_or(|ext| ext.eq_ignore_ascii_case("md"));
+            if !targets.is_empty() && is_note_target {
+                return false;
+            }
         }
         self.link_target_exists(target)
     }
@@ -332,49 +358,6 @@ impl AppView {
         }
     }
 
-    pub(crate) fn properties_panel_height_for_leaf(
-        &self,
-        leaf_id: Option<crate::workspace::LeafId>,
-    ) -> f32 {
-        if self.source_mode {
-            return 0.0;
-        }
-        let leaf_doc_id = leaf_id
-            .and_then(|lid| self.state.leaves.get(&lid))
-            .and_then(|leaf| leaf.active_tab())
-            .and_then(|tab| match &tab.content {
-                crate::workspace::TabContent::Document { id } => Some(*id),
-                _ => None,
-            });
-        let has_properties = leaf_doc_id
-            .and_then(|id| self.state.documents.get(&id))
-            .is_some_and(|doc| {
-                self.cached_frontmatter(doc)
-                    .is_some_and(|block| !block.properties.is_empty())
-            });
-        let sidebar_mode = self.config.editor.properties_position.is_sidebar();
-        let props_in_sidebar =
-            leaf_doc_id.is_some_and(|id| self.properties_panel_in_sidebar(id));
-        // Sidebar mode keeps the entry point in the note even while the panel is
-        // open, and a temporary move does the same — but only while the note has
-        // properties to show; otherwise the row is not rendered at all.
-        if has_properties && (sidebar_mode || props_in_sidebar) {
-            return PROPERTIES_HINT_H;
-        }
-        if sidebar_mode || props_in_sidebar {
-            return 0.0;
-        }
-        let lid_tag: u64 = leaf_id
-            .map(|l| (l.0.as_u128() & 0xFFFF_FFFF_FFFF_FFFF) as u64)
-            .unwrap_or(0);
-        self.properties_state
-            .panel_heights
-            .borrow()
-            .get(&lid_tag)
-            .copied()
-            .unwrap_or(0.0)
-    }
-
     /// Whether the right sidebar currently renders this document's properties.
     ///
     /// The editor hides its inline properties block in that case, so the same
@@ -399,10 +382,10 @@ impl AppView {
     }
 
     pub fn toggle_properties_collapsed(&mut self, doc_id: DocumentId, cx: &mut Context<Self>) {
-        if self.properties_state.collapsed_docs.contains(&doc_id) {
-            self.properties_state.collapsed_docs.remove(&doc_id);
+        if self.properties_state.properties_collapsed {
+            self.properties_state.properties_collapsed = false;
         } else {
-            self.properties_state.collapsed_docs.insert(doc_id);
+            self.properties_state.properties_collapsed = true;
             if self
                 .properties_state
                 .editing
@@ -496,7 +479,7 @@ impl AppView {
             return;
         };
         let doc_id = doc.id;
-        self.properties_state.collapsed_docs.remove(&doc_id);
+        self.properties_state.properties_collapsed = false;
         self.properties_state.menu = None;
         self.properties_state.suggest = None;
         self.reset_suggest_anchor();

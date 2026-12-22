@@ -74,7 +74,7 @@ impl Archive {
 }
 
 pub(super) struct Engine {
-    pub(super) archive: Archive,
+    pub(super) archive: Option<Archive>,
     pub(super) runtime: Library,
     pub(super) library: Library,
 }
@@ -131,49 +131,49 @@ pub(super) const ECHO: Model = Model {
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub(super) const ENGINE: Option<Engine> = Some(Engine {
-    archive: Archive { name: "sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-no-tts-lib.tar.bz2", folder: "", sha256: "06bfa330d96cba1963fc7f43df1049db785e0662724a15ff8eb8467d3086db16", bytes: 8_307_815 },
+    archive: Some(Archive { name: "sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-no-tts-lib.tar.bz2", folder: "", sha256: "06bfa330d96cba1963fc7f43df1049db785e0662724a15ff8eb8467d3086db16", bytes: 8_307_815 }),
     runtime: Library { name: "onnxruntime.dll", bytes: 17_799_168 },
     library: Library { name: "sherpa-onnx-c-api.dll", bytes: 4_888_064 },
 });
 
 #[cfg(all(windows, target_arch = "aarch64"))]
 pub(super) const ENGINE: Option<Engine> = Some(Engine {
-    archive: Archive { name: "sherpa-onnx-v2.0.3-win-arm64-shared-MT-Release-no-tts-lib.tar.bz2", folder: "", sha256: "a23808658d58808a2e47e8dbc82484b15c8b0833c524fcff9cc44546c1e52f1f", bytes: 7_910_776 },
+    archive: Some(Archive { name: "sherpa-onnx-v2.0.3-win-arm64-shared-MT-Release-no-tts-lib.tar.bz2", folder: "", sha256: "a23808658d58808a2e47e8dbc82484b15c8b0833c524fcff9cc44546c1e52f1f", bytes: 7_910_776 }),
     runtime: Library { name: "onnxruntime.dll", bytes: 17_635_328 },
     library: Library { name: "sherpa-onnx-c-api.dll", bytes: 5_007_360 },
 });
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(super) const ENGINE: Option<Engine> = Some(Engine {
-    archive: Archive { name: "sherpa-onnx-v2.0.3-linux-x64-shared-no-tts-lib.tar.bz2", folder: "", sha256: "7e8dcc277dfab8efdb4a3461df46983fa565a95313732ecb4ae1682f0b3ff58d", bytes: 9_754_798 },
+    archive: Some(Archive { name: "sherpa-onnx-v2.0.3-linux-x64-shared-no-tts-lib.tar.bz2", folder: "", sha256: "7e8dcc277dfab8efdb4a3461df46983fa565a95313732ecb4ae1682f0b3ff58d", bytes: 9_754_798 }),
     runtime: Library { name: "libonnxruntime.so", bytes: 27_026_609 },
     library: Library { name: "libsherpa-onnx-c-api.so", bytes: 5_016_320 },
 });
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(super) const ENGINE: Option<Engine> = Some(Engine {
-    archive: Archive { name: "sherpa-onnx-v2.0.3-osx-arm64-shared-no-tts-lib.tar.bz2", folder: "", sha256: "fb8854a17d2abd0704217da577a555a6b4b949f509f54f6e5386ded7c74b8818", bytes: 8_763_090 },
+    archive: Some(Archive { name: "sherpa-onnx-v2.0.3-osx-arm64-shared-no-tts-lib.tar.bz2", folder: "", sha256: "fb8854a17d2abd0704217da577a555a6b4b949f509f54f6e5386ded7c74b8818", bytes: 8_763_090 }),
     runtime: Library { name: "libonnxruntime.dylib", bytes: 28_775_120 },
     library: Library { name: "libsherpa-onnx-c-api.dylib", bytes: 4_283_664 },
 });
 
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 pub(super) const ENGINE: Option<Engine> = Some(Engine {
-    archive: Archive { name: "sherpa-onnx-v2.0.3-osx-x64-shared-no-tts-lib.tar.bz2", folder: "", sha256: "cd652ba19061af79af4c475681ae2a204e413f529d1e696c1d9517ac23214c07", bytes: 10_005_986 },
+    archive: Some(Archive { name: "sherpa-onnx-v2.0.3-osx-x64-shared-no-tts-lib.tar.bz2", folder: "", sha256: "cd652ba19061af79af4c475681ae2a204e413f529d1e696c1d9517ac23214c07", bytes: 10_005_986 }),
     runtime: Library { name: "libonnxruntime.dylib", bytes: 32_315_856 },
     library: Library { name: "libsherpa-onnx-c-api.dylib", bytes: 4_629_056 },
 });
 
 #[cfg(all(target_os = "android", target_arch = "aarch64"))]
 pub(super) const ENGINE: Option<Engine> = Some(Engine {
-    archive: Archive { name: "sherpa-onnx-v2.0.3-android.tar.bz2", folder: "arm64-v8a", sha256: "2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db1df0", bytes: 47_988_767 },
+    archive: Some(Archive { name: "sherpa-onnx-v2.0.3-android.tar.bz2", folder: "arm64-v8a", sha256: "2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db1df0", bytes: 47_988_767 }),
     runtime: Library { name: "libonnxruntime.so", bytes: 22_249_560 },
     library: Library { name: "libsherpa-onnx-c-api.so", bytes: 5_055_368 },
 });
 
 #[cfg(all(target_os = "android", target_arch = "x86_64"))]
 pub(super) const ENGINE: Option<Engine> = Some(Engine {
-    archive: Archive { name: "sherpa-onnx-v2.0.3-android.tar.bz2", folder: "x86_64", sha256: "2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db1df0", bytes: 47_988_767 },
+    archive: Some(Archive { name: "sherpa-onnx-v2.0.3-android.tar.bz2", folder: "x86_64", sha256: "2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db1df0", bytes: 47_988_767 }),
     runtime: Library { name: "libonnxruntime.so", bytes: 25_581_120 },
     library: Library { name: "libsherpa-onnx-c-api.so", bytes: 5_619_648 },
 });

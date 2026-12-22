@@ -3603,3 +3603,377 @@ fn image_size_drag_resizes_live_keeps_centered_and_updates_row_height() {
     });
     let _ = std::fs::remove_dir_all(&temp_root);
 }
+
+/// Switching a split away from a huge windowed note must keep that pane on the
+/// same line and inside its visual window. Before the fix the inactive rebuild
+/// recomputed `above_h` from a new estimate while leaving `scroll_top` alone,
+/// so the local scroll left the 6000-line window and the pane went mostly blank
+/// (and each switch shifted the position further).
+#[test]
+fn switching_splits_keeps_the_inactive_big_note_at_its_line() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "aquilum-split-scroll-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    std::fs::create_dir_all(&temp_root).expect("create temp vault");
+    let mut big = String::new();
+    // Short rows at the top, much taller rows later: the frozen estimate from
+    // the first window differs sharply from the average around line 30k.
+    for i in 0..50_000usize {
+        if i < 6_000 {
+            big.push_str(&format!("plain line {i}\n"));
+        } else {
+            big.push_str(&format!("# heading {i}\n"));
+        }
+    }
+    let big_path = temp_root.join("big.md");
+    let small_path = temp_root.join("small.md");
+    std::fs::write(&big_path, big).expect("write big");
+    std::fs::write(&small_path, "small note\n").expect("write small");
+
+    let vault_for_run = temp_root.clone();
+    let big_for_run = big_path.clone();
+    let small_for_run = small_path.clone();
+    gpui::Application::new().run(move |cx: &mut gpui::App| {
+        crate::fonts::register_embedded_fonts(cx);
+        let opts = gpui::WindowOptions {
+            show: false,
+            focus: false,
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(1200.0), px(900.0)),
+            ))),
+            ..Default::default()
+        };
+        let handle = cx
+            .open_window(opts, |_window, cx| {
+                cx.new(|cx| AppView::new(cx, Some(vault_for_run.clone())))
+            })
+            .expect("open AppView split test window");
+
+        let _ = cx.update_window(handle.into(), |root, window, cx| {
+            let _ = window.draw(cx);
+            let app_entity = root.downcast::<AppView>().expect("root view is AppView");
+            app_entity.update(cx, |view, cx| {
+                view.state.open_note(big_for_run.clone());
+                cx.notify();
+            });
+            let _ = window.draw(cx);
+
+            let target_line = 100_000usize;
+            let target_y = app_entity.read_with(cx, |view, _| {
+                let v = view.state.active_view().expect("view");
+                let doc = view.state.active_document().expect("doc");
+                v.doc_y_of_line(doc.line_index.lines(), target_line)
+            });
+            app_entity.update(cx, |view, cx| {
+                view.set_editor_scroll_top_f64(target_y);
+                view.pending_editor_restore = Some(target_y);
+                view.layout_settle_frames.set(3);
+                cx.notify();
+            });
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+
+            let (big_leaf, big_tab, anchor_line) = app_entity.read_with(cx, |view, _| {
+                let leaf = view.state.workspace.active_leaf;
+                let tab = view
+                    .state
+                    .leaves
+                    .get(&leaf)
+                    .and_then(|l| l.active_tab())
+                    .expect("active tab")
+                    .id;
+                let v = view.state.views.get(&tab).expect("view state");
+                let doc = view.state.active_document().expect("doc");
+                let line = v.line_at_doc_y(doc.line_index.lines(), view.current_scroll_top_f64());
+                (leaf, tab, line)
+            });
+            assert!(
+                anchor_line >= 40_000,
+                "pre-split anchor must be far down the windowed document, got {anchor_line}"
+            );
+
+            // Opening the small note in a split makes the small pane active and
+            // turns the big pane into a background surface.
+            let small = small_for_run.clone();
+            app_entity.update(cx, |view, cx| {
+                view.split_tab_in_direction(&small, crate::workspace::SplitDirection::Row, window, cx);
+            });
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+
+            let (top_line, local, visible_rows, window_rows) = app_entity.read_with(cx, |view, _| {
+                let v = view.state.views.get(&big_tab).expect("big view");
+                let doc = view
+                    .state
+                    .documents
+                    .get(&v.doc_id)
+                    .expect("big doc");
+                let top = v.line_at_doc_y(doc.line_index.lines(), v.scroll_top);
+                let local = v.scroll_top - v.properties_scroll_prefix_h.get() - v.above_h;
+                let vr = v.window.height_index.visible_range(local, 800.0, 300.0);
+                (top, local, vr.len(), v.window.visual_rows.len())
+            });
+            assert!(
+                window_rows > 1000,
+                "big view must still hold its windowed rows, got {window_rows}"
+            );
+            assert!(
+                (top_line as isize - anchor_line as isize).abs() <= 2,
+                "inactive big pane shifted from line {anchor_line} to {top_line}"
+            );
+            assert!(
+                visible_rows >= 5,
+                "inactive big pane is blank: local scroll {local:.1} yields only {visible_rows} visible rows"
+            );
+
+            // Switching back must land on the same line again, not shift it.
+            app_entity.update(cx, |view, cx| {
+                view.switch_to_leaf(big_leaf, window, cx);
+            });
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+            let restored_line = app_entity.read_with(cx, |view, _| {
+                let v = view.state.views.get(&big_tab).expect("big view");
+                let doc = view.state.active_document().expect("active doc");
+                let scroll = view.current_scroll_top_f64();
+                v.line_at_doc_y(doc.line_index.lines(), scroll)
+            });
+            assert!(
+                (restored_line as isize - anchor_line as isize).abs() <= 2,
+                "switching back shifted the big pane from line {anchor_line} to {restored_line}"
+            );
+            // The active pane of a split must wrap to its own (half) width, not
+            // the whole workspace width.
+            let (active_max_w, full_max_w, active_wrap_cols, expected_wrap_cols) =
+                app_entity.read_with(cx, |view, cx| {
+                    let v = view.state.views.get(&big_tab).expect("big view");
+                    let active_max_w = v
+                        .window
+                        .wrap_shaper
+                        .as_ref()
+                        .expect("wrapped window has a shaper")
+                        .max_width_px;
+                    let full_max_w = view.avail_table_w_for_leaf(None, 1200.0, true);
+                    let char_w = view.editor_char_width(cx);
+                    let expected_wrap_cols =
+                        view.compute_wrap_cols_for_leaf(Some(big_leaf), 1200.0, char_w);
+                    (active_max_w, full_max_w, v.window.wrap_cols, expected_wrap_cols)
+                });
+            assert!(
+                active_max_w < full_max_w - 50.0,
+                "split pane wraps to full width: {active_max_w} vs {full_max_w}"
+            );
+            assert_eq!(
+                active_wrap_cols, expected_wrap_cols,
+                "split pane must use its own column budget"
+            );
+
+            // Clicking the inactive pane's scrollbar track must map the click
+            // to the real measured track, not an estimate that puts the thumb
+            // below the pointer. Activate the small pane first so the big pane
+            // is inactive again, then click 75% down its track.
+            let small_leaf = app_entity.read_with(cx, |view, _| {
+                *view
+                    .state
+                    .leaves
+                    .keys()
+                    .find(|id| **id != big_leaf)
+                    .expect("second split leaf")
+            });
+            app_entity.update(cx, |view, cx| {
+                view.switch_to_leaf(small_leaf, window, cx);
+            });
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+            let track = app_entity
+                .read_with(cx, |view, _| {
+                    view.tab_drop_layout
+                        .borrow()
+                        .scrollbar_track_bounds
+                        .get(&big_leaf)
+                        .copied()
+                })
+                .expect("inactive pane scrollbar track bounds were recorded");
+            let click_x = f32::from(track.origin.x) + f32::from(track.size.width) * 0.5;
+            let click_y = f32::from(track.origin.y) + f32::from(track.size.height) * 0.75;
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: gpui::point(px(click_x), px(click_y)),
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            let (active_leaf, scroll, total_h, viewport_h) = app_entity.read_with(cx, |view, _| {
+                let view_state = view.state.active_view().expect("active view");
+                let total_h = view_state.total_height();
+                let (_, viewport_h, _, _) =
+                    view.editor_scroll_metrics(total_h, 900.0);
+                (
+                    view.state.workspace.active_leaf,
+                    view.current_scroll_top_f64(),
+                    total_h,
+                    viewport_h,
+                )
+            });
+            assert_eq!(active_leaf, big_leaf, "click must activate the big pane");
+            let max_scroll = AppView::editor_max_scroll(total_h, f64::from(viewport_h));
+            let thumb_h = AppView::editor_thumb_h(viewport_h, total_h, false);
+            let scrollable = (f64::from(viewport_h) - thumb_h).max(1.0);
+            let rel = f64::from(click_y - f32::from(track.origin.y));
+            let target = (rel - thumb_h / 2.0).clamp(0.0, scrollable);
+            let expected = (target / scrollable) * max_scroll;
+            assert!(
+                (scroll - expected).abs() <= max_scroll * 0.01 + 1000.0,
+                "track click mapped to {scroll:.0}, expected {expected:.0} (thumb would sit below cursor)"
+            );
+
+            // Clicking text inside an inactive split pane must activate it and
+            // place the caret under the pointer on the first click, not keep
+            // the old caret position from before the pane was switched.
+            app_entity.update(cx, |view, cx| {
+                view.switch_to_leaf(small_leaf, window, cx);
+            });
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+            let (rows, click_x, click_y, old_cursor_line, expected_line) =
+                app_entity.read_with(cx, |view, _| {
+                    let rows = view
+                        .tab_drop_layout
+                        .borrow()
+                        .editor_rows_bounds
+                        .get(&big_leaf)
+                        .copied()
+                        .expect("inactive pane editor rows bounds were recorded");
+                    let click_x = f32::from(rows.origin.x) + f32::from(rows.size.width) * 0.5;
+                    let click_y = f32::from(rows.origin.y) + f32::from(rows.size.height) * 0.35;
+                    let v = view.state.views.get(&big_tab).expect("big view");
+                    let doc = view.state.documents.get(&v.doc_id).expect("big doc");
+                    let old_cursor_line = v.line_col(doc).0;
+                    let rel_y = f64::from(click_y)
+                        - f64::from(f32::from(rows.origin.y))
+                        + v.scroll_top;
+                    let target_v = v.local_v_idx_at_doc_y(rel_y);
+                    let expected_line = v.window.visual_rows[target_v].line_idx;
+                    (rows, click_x, click_y, old_cursor_line, expected_line)
+                });
+            let _ = rows;
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: gpui::point(px(click_x), px(click_y)),
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            let (active_leaf, cursor_line, selection_anchor, cursor_offset) =
+                app_entity.read_with(cx, |view, _| {
+                    let (line, _) = view
+                        .state
+                        .active_view_and_doc()
+                        .map(|(v, doc)| v.line_col(doc))
+                        .expect("active view after text click");
+                    let v = view.state.active_view().expect("active view");
+                    (
+                        view.state.workspace.active_leaf,
+                        line,
+                        v.selection_anchor,
+                        v.cursor_offset,
+                    )
+                });
+            assert_eq!(
+                active_leaf, big_leaf,
+                "clicking text must activate the clicked pane"
+            );
+            assert_ne!(
+                old_cursor_line, expected_line,
+                "test click must land far from the previous caret"
+            );
+            assert_eq!(
+                cursor_line, expected_line,
+                "first click in an inactive pane must move the caret under the pointer"
+            );
+            assert_eq!(
+                selection_anchor,
+                Some(cursor_offset),
+                "a plain click must collapse the selection at the new caret"
+            );
+
+            // Activating a tab centers the active line in the viewport when
+            // the document has room to scroll, while keeping the caret itself
+            // on the same line.
+            app_entity.update(cx, |view, cx| {
+                view.switch_to_leaf(small_leaf, window, cx);
+            });
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+            app_entity.update(cx, |view, cx| {
+                let big_tab_idx = view
+                    .state
+                    .leaves
+                    .get(&big_leaf)
+                    .and_then(|leaf| leaf.tabs.iter().position(|tab| tab.id == big_tab))
+                    .expect("big tab index");
+                view.select_leaf_tab_centered(big_leaf, big_tab_idx, window, cx);
+            });
+            let _ = window.draw(cx);
+            let _ = window.draw(cx);
+            let (active_leaf, cursor_line, screen_center, viewport_h, row_h) =
+                app_entity.read_with(cx, |view, _| {
+                    let v = view.state.active_view().expect("active view");
+                    let doc = view.state.active_document().expect("active doc");
+                    let (line, col) = v.line_col(doc);
+                    let (v_idx, _) = crate::markdown::find_visual_row_for_cursor(
+                        &v.window.visual_rows,
+                        line,
+                        col,
+                    )
+                    .expect("caret line is in the active window");
+                    let row_top = v.doc_y_of_local_v_idx(v_idx);
+                    let row_h = f64::from(v.window.height_index.height_of(v_idx));
+                    let row_center = row_top + row_h * 0.5 - view.current_scroll_top_f64();
+                    let viewport_h = view
+                        .tab_drop_layout
+                        .borrow()
+                        .editor_rows_bounds
+                        .get(&big_leaf)
+                        .map(|bounds| f32::from(bounds.size.height))
+                        .unwrap_or(0.0);
+                    (
+                        view.state.workspace.active_leaf,
+                        line,
+                        row_center,
+                        viewport_h,
+                        row_h,
+                    )
+                });
+            assert_eq!(
+                active_leaf, big_leaf,
+                "centered tab activation must select the tab's pane"
+            );
+            assert_eq!(
+                cursor_line, expected_line,
+                "centering the tab must not move the caret to another line"
+            );
+            assert!(
+                viewport_h > 50.0,
+                "editor rows bounds must be recorded for centering math"
+            );
+            assert!(
+                (screen_center - f64::from(viewport_h) * 0.5).abs() <= row_h + 2.0,
+                "active line should be centered after tab click: row center {screen_center:.1} vs viewport center {:.1}",
+                f64::from(viewport_h) * 0.5
+            );
+        });
+        cx.quit();
+    });
+    let _ = std::fs::remove_dir_all(&temp_root);
+}

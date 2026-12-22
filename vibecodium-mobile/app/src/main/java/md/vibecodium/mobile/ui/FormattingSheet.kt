@@ -162,6 +162,7 @@ private fun entriesFor(section: FormattingSection): List<FormattingEntry> = when
 }
 
 private val MenuWidth = 344.dp
+private val ReadOnlyToolbarWidth = 160.dp
 private val ToolbarHeight = 52.dp
 private val MenuRowHeight = 50.dp
 private val BackRowHeight = 48.dp
@@ -243,7 +244,7 @@ internal fun EditorContextOverlay(
     ) {
         Surface(
             modifier = Modifier
-                .width(MenuWidth)
+                .width(if (!expanded && current.readOnly) ReadOnlyToolbarWidth else MenuWidth)
                 .heightIn(max = maxHeight)
                 .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
             shape = RoundedCornerShape(if (expanded) 16.dp else 22.dp),
@@ -328,11 +329,16 @@ private fun ToolbarPage(
     onMore: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().height(ToolbarHeight)) {
-        ToolbarButton("Cut", 1f, state.canCut, onCut)
-        ToolbarButton("Copy", 1f, state.canCopy, onCopy)
-        ToolbarButton("Paste", 1f, state.canPaste, onPaste)
-        ToolbarButton("Select all", 1.7f, true, onSelectAll)
-        ToolbarButton("⋮", 0.7f, true, onMore, icon = true)
+        if (state.readOnly) {
+            ToolbarButton("Copy", 1f, state.canCopy, onCopy)
+            ToolbarButton("Select all", 1.5f, true, onSelectAll)
+        } else {
+            ToolbarButton("Cut", 1f, state.canCut, onCut)
+            ToolbarButton("Copy", 1f, state.canCopy, onCopy)
+            ToolbarButton("Paste", 1f, state.canPaste, onPaste)
+            ToolbarButton("Select all", 1.7f, true, onSelectAll)
+            ToolbarButton("⋮", 0.7f, true, onMore, icon = true)
+        }
     }
 }
 

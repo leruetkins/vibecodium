@@ -89,6 +89,9 @@ public final class CoreBridge {
     /** Applies a theme palette (JSON produced by ThemePalette.toNativeJson()). */
     public static native void nativeThemeSetPalette(String json);
 
+    /** Loads the shared font sets ahead of the first editor surface. */
+    public static native void nativePrewarmFonts();
+
     public static native void nativeSurfaceSetEditor(int id, String text, int selection, String language);
 
     public static native String nativeSurfaceTouch(int id, float x, float y, int action);
@@ -112,6 +115,8 @@ public final class CoreBridge {
     public static native String nativeTreeViewport(int id);
 
     public static native void nativeTreeSetScroll(int id, float y);
+
+    public static native void nativeTreeSetBand(int id, float origin);
 
     public static native void nativeTreeSetScrollX(int id, float x);
 
@@ -167,9 +172,75 @@ public final class CoreBridge {
 
     public static native void nativeEditorSetPreview(int id, boolean preview);
 
+    /** Preview cards never edit the note: hides the property add/delete controls. */
+    public static native void nativeEditorSetReadOnly(int id, boolean readOnly);
+
+    /** Resets the reading-view properties panel to expanded for a new note. */
+    public static native void nativeEditorResetPropertiesCollapsed(int id);
+
+    /**
+     * Rewrites one property; a negative index inserts before the closing fence.
+     * Returns the written property index, or -1 when the edit was rejected.
+     */
+    public static native int nativeEditorApplyProperty(
+        int id, int index, String key, String value);
+
+    /** Current rect/text of one property field after a scroll or resize. */
+    public static native String nativeEditorPropertyInline(int id, int index, String field);
+
+    /** Tags from the note frontmatter, for tag autocomplete. */
+    public static native String nativeEditorPropertyTags(int id);
+
+    /** Existing property names, for key autocomplete. */
+    public static native String nativeEditorPropertyKeys(int id);
+
+    /** Accessibility rows for the properties widget (JSON). */
+    public static native String nativeEditorPropertyAccessibility(int id);
+
+    /** Long-press payload for a property row. */
+    public static native String nativeEditorPropertyContext(int id, float x, float y);
+
+    /** Moves one property by one adjacent slot. */
+    public static native boolean nativeEditorMoveProperty(int id, int index, int delta);
+
+    /** Type-menu payload for an existing property. */
+    public static native String nativeEditorPropertyTypeMenu(int id, int index);
+
+    /** Creates an empty frontmatter block when the note has none. */
+    public static native boolean nativeEditorEnsureFrontmatter(int id);
+
+    /** Reveals the raw YAML frontmatter for source editing. */
+    public static native boolean nativeEditorShowPropertiesSource(int id);
+
+    /** Vault-wide type assignments as a JSON object. */
+    public static native void nativeSetPropertyTypes(String json);
+
+    /** 0 usable, 1 empty, 2 duplicate; exclude is -1 for a new property. */
+    public static native int nativeEditorPropertyKeyState(int id, String key, int exclude);
+
+    /** Renames a property without touching its value spelling. */
+    public static native boolean nativeEditorRenameProperty(int id, int index, String key);
+
+    /** Restores/reads the persisted per-note properties fold state. */
+    public static native void nativeEditorSetPropertiesCollapsed(int id, boolean collapsed);
+    public static native void nativeEditorSetPropertiesAddActive(int id, boolean active);
+    public static native void nativeEditorSetPropertyEditingActive(int id, boolean active);
+    public static native void nativeEditorSetAddPropertyType(int id, String type);
+
+    public static native boolean nativeEditorPropertiesCollapsed(int id);
+
+    /** Rewrites a property in the spelling of the selected type. */
+    public static native boolean nativeEditorSetPropertyType(
+        int id, int index, String type, String defaultDate);
+
+    /** Removes one property from the type menu's Remove action. */
+    public static native boolean nativeEditorDeleteProperty(int id, int index);
+
     public static native void nativeEditorSetCurrentLineHighlight(int id, boolean enabled);
 
     public static native void nativeEditorSetGutterWrappedLineHighlight(int id, boolean enabled);
+
+    public static native void nativeEditorSetShowGutter(int id, boolean show);
 
     public static native void nativeEditorSetFontSize(int id, float fontDp, float lineDp);
 
@@ -204,18 +275,63 @@ public final class CoreBridge {
 
     // ------------------------------------------------------------- dictation
 
-    /** Gives cpal's AAudio backend the JVM and application Context. */
-    public static native void nativeInitAndroidContext(android.content.Context context);
+    /** Host callback target for Rust dictation wakeups and Android audio capture. */
+    public interface DictationHost {
+        void onWake();
+        boolean isPlaybackSupported();
+        int startMicrophone();
+        void stopMicrophone();
+        void startPlayback();
+        void stopPlayback();
+    }
+
+    private static volatile DictationHost dictationHost;
+
+    public static void setDictationHost(DictationHost host) {
+        dictationHost = host;
+    }
+
+    public static void onDictationWake() {
+        DictationHost host = dictationHost;
+        if (host != null) host.onWake();
+    }
+
+    public static boolean dictationPlaybackSupported() {
+        DictationHost host = dictationHost;
+        return host != null && host.isPlaybackSupported();
+    }
+
+    public static int dictationStartMic() {
+        DictationHost host = dictationHost;
+        return host != null ? host.startMicrophone() : 0;
+    }
+
+    public static void dictationStopMic() {
+        DictationHost host = dictationHost;
+        if (host != null) host.stopMicrophone();
+    }
+
+    public static void dictationStartPlayback() {
+        DictationHost host = dictationHost;
+        if (host != null) host.startPlayback();
+    }
+
+    public static void dictationStopPlayback() {
+        DictationHost host = dictationHost;
+        if (host != null) host.stopPlayback();
+    }
 
     /** Creates the dictation handle; `dataDir` is the app's files directory. */
     public static native String nativeDictationInit(String dataDir);
 
-    /** Starts microphone recognition; `termsJson` is a JSON array of hotwords. */
-    public static native String nativeDictationStart(String termsJson, boolean english);
+    /** Starts recognition; `termsJson` is a JSON array of hotwords, `source` is microphone/system/both. */
+    public static native String nativeDictationStart(String termsJson, boolean english, String source);
 
     public static native void nativeDictationPause();
 
     public static native void nativeDictationStop();
+
+    public static native void nativeDictationDiscard();
 
     public static native void nativeDictationClose();
 
@@ -230,6 +346,12 @@ public final class CoreBridge {
     public static native void nativeDictationCancel();
 
     public static native String nativeDictationRemove();
+
+    /** Delivers captured PCM16 mono samples from Android AudioRecord to the Rust capture lane. */
+    public static native void nativeDictationAudio(int lane, short[] samples, int count);
+
+    /** Reports the negotiated MediaProjection sample rate (or 0 on refusal/failure). */
+    public static native void nativeDictationPlaybackRate(int rate);
 
     public static int[] rasterizeEmoji(String text, float px) {
         if (text == null || text.isEmpty()) return null;

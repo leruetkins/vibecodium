@@ -57,6 +57,7 @@ mod markdown;
 mod search_session;
 pub mod search;
 pub mod settings;
+pub mod properties;
 
 #[cfg(any(target_os = "android", test))]
 pub mod surface;

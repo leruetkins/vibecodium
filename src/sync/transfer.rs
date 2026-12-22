@@ -1,6 +1,7 @@
 use crate::sync::apply::{apply, fetch};
 use crate::sync::cycle::{stopped, Facts, Outcome, Vault, Watch};
 use crate::sync::decide::Action;
+use crate::sync::log::Log;
 use crate::sync::remote::{Remote, RemoteError};
 use crate::sync::SyncError;
 use std::path::Path;
@@ -15,6 +16,7 @@ pub struct Net<'a> {
     pub remote: &'a dyn Remote,
     pub staging: &'a Path,
     pub watch: &'a dyn Watch,
+    pub log: &'a Log,
 }
 
 pub fn execute(vault: &Vault<'_>, steps: &[(Facts<'_>, Action)], outcome: &mut Outcome) -> Result<(), SyncError> {
@@ -37,10 +39,22 @@ pub fn execute(vault: &Vault<'_>, steps: &[(Facts<'_>, Action)], outcome: &mut O
         drop(sender);
         for (facts, action, fetched) in results {
             if stopped(vault, outcome) {
+                if vault.log.enabled() {
+                    vault.log.line(format_args!("execute_stopped pending_path={:?}", facts.path));
+                }
                 return Ok(());
             }
-            if let Err(error) = fetched.and_then(|step| apply(vault, facts, step)) {
-                fail(vault, outcome, facts.path, error)?;
+            let applied = fetched.and_then(|step| apply(vault, facts, step));
+            match applied {
+                Ok(()) => {
+                    if vault.log.enabled() {
+                        vault.log.line(format_args!(
+                            "action_done path={:?} action={:?}",
+                            facts.path, action
+                        ));
+                    }
+                }
+                Err(error) => fail(vault, outcome, facts.path, error)?,
             }
             if outcome.progress.step(action) {
                 vault.watch.progress(outcome.progress);
@@ -51,6 +65,12 @@ pub fn execute(vault: &Vault<'_>, steps: &[(Facts<'_>, Action)], outcome: &mut O
 }
 
 pub fn fail(vault: &Vault<'_>, outcome: &mut Outcome, path: &str, error: SyncError) -> Result<(), SyncError> {
+    if vault.log.enabled() {
+        vault.log.line(format_args!(
+            "action_failed path={:?} error={} debug={:?}",
+            path, error, error
+        ));
+    }
     match error {
         SyncError::Remote(RemoteError::Auth) => return Err(error),
         SyncError::Changed => vault.records.forget_stat(path)?,

@@ -50,6 +50,26 @@ fn text_alpha_curve() {
 }
 
 #[test]
+fn label_font_size_quantizes_to_quarter_pixels() {
+    use super::render::quantize_label_font_size;
+    for step in 0..=400 {
+        let desired = 4.0 + step as f32 * 0.05;
+        let (font_size, bucket) = quantize_label_font_size(desired, 6.0);
+        assert!(font_size >= 6.0);
+        assert_eq!((font_size * 4.0).fract(), 0.0);
+        assert_eq!(bucket as f32, font_size * 4.0);
+    }
+    let (a, bucket_a) = quantize_label_font_size(9.2, 6.0);
+    let (b, bucket_b) = quantize_label_font_size(9.24, 6.0);
+    assert_eq!(a, 9.25);
+    assert_eq!(b, 9.25);
+    assert_eq!(bucket_a, bucket_b);
+    let (c, bucket_c) = quantize_label_font_size(9.4, 6.0);
+    assert_eq!(c, 9.5);
+    assert_ne!(bucket_a, bucket_c);
+}
+
+#[test]
 fn hit_test_uses_screen_radius_and_drag_threshold() {
     let (dir, index) = make_temp_vault("hit_test", &[("A.md", "[[B]]"), ("B.md", "body")]);
     let mut view = GraphViewState::new(&index, &dir);

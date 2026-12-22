@@ -508,6 +508,7 @@ pub fn clean_link_url(raw: &str) -> String {
     } else if trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
         || trimmed.starts_with("mailto:")
+        || crate::ipc::is_vibecodium_url(trimmed)
     {
         match trimmed.find(|c: char| c.is_whitespace()) {
             Some(idx) => &trimmed[..idx],

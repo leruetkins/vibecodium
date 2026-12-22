@@ -1,4 +1,7 @@
-use gpui::ScrollDelta;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{canvas, point, px, IntoElement, ScrollDelta, ScrollHandle, Styled};
 use crate::icons;
 
 /// Line-based wheel ticks (mice) are divided down by this: one notch moves
@@ -148,4 +151,66 @@ impl SettingsTab {
             Self::CommunityPlugins,
         ]
     }
+
+    /// Maps a serialized tab identifier (from deep links or setting descriptors) to `SettingsTab`.
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "ui" => Self::Ui,
+            "editor" => Self::Editor,
+            "dictation" => Self::Dictation,
+            "reader" => Self::Reader,
+            "search" => Self::Search,
+            "templates" => Self::Templates,
+            "files" => Self::Files,
+            "sync" => Self::Sync,
+            "trash" => Self::Trash,
+            "system" => Self::System,
+            "shortcuts" => Self::Shortcuts,
+            "core-plugins" => Self::CorePlugins,
+            "community-plugins" => Self::CommunityPlugins,
+            other => Self::PluginSettings(other.to_string()),
+        }
+    }
+}
+
+/// Invisible overlay element that scrolls `scroll_handle` once to bring a
+/// highlighted setting row into view when navigated via deep link or search.
+pub(super) fn scroll_highlighted_row_into_view(
+    scroll_handle: ScrollHandle,
+    pending: Rc<Cell<bool>>,
+) -> impl IntoElement {
+    canvas(
+        |bounds, _, _| bounds,
+        move |bounds, _, window, cx| {
+            if !pending.replace(false) {
+                return;
+            }
+            let vp = scroll_handle.bounds();
+            let vp_h = f32::from(vp.size.height);
+            let max_y = f32::from(scroll_handle.max_offset().height);
+            if vp_h <= 0.0 || max_y <= 0.0 {
+                return;
+            }
+            let vp_top = f32::from(vp.top());
+            let vp_bottom = f32::from(vp.bottom());
+            let row_top = f32::from(bounds.top());
+            let row_bottom = f32::from(bounds.bottom());
+            let row_h = f32::from(bounds.size.height);
+
+            if row_top < vp_top + 16.0 || row_bottom > vp_bottom - 16.0 {
+                let target_top = vp_top + (vp_h - row_h).max(0.0) * 0.35;
+                let cur = f32::from(scroll_handle.offset().y);
+                let next = (cur + (target_top - row_top)).clamp(-max_y, 0.0);
+                if (next - cur).abs() > 0.5 {
+                    scroll_handle.set_offset(point(px(0.0), px(next)));
+                    let view_id = window.current_view();
+                    cx.defer(move |cx| {
+                        cx.notify(view_id);
+                    });
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }

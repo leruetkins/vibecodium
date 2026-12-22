@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "Modalità grafo 3D",
-      "graph_3d_mode_desc": "Mostra il grafo delle note in prospettiva 3D. Trascina lo sfondo per ruotare, tasto destro o centrale per spostare."
+      "graph_3d_mode_desc": "Mostra il grafo delle note in prospettiva 3D. Trascina lo sfondo per ruotare, tasto destro o centrale per spostare.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Editor Markdown",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Nascondi sezioni di link vuote",
           "desc": "Nasconde le sezioni di link senza voci nel pannello combinato della barra laterale destra"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Sposta l'allegato nella cartella corretta",
     "no_matches": "Nessuna corrispondenza",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Nessun file modificato di recente",
+    "recent_edited_files": "Modificato di recente",
+    "recent_edited_files_cleared": "L'elenco dei file modificati di recente è stato cancellato",
+    "recent_edited_only_off": "Filtra: tutti i file recenti",
+    "recent_edited_only_on": "Filtro: file modificati di recente"
   },
   "tabs": {
     "fold_tabs": "Piega le linguette",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

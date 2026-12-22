@@ -250,6 +250,7 @@ const SCOPE: SyncSettings = SyncSettings {
     history: false,
     interval: 300,
     remote_folder: None,
+    verbose_log: false,
 };
 
 struct Device {
@@ -331,6 +332,7 @@ impl Device {
     fn try_sync(&self, remote: &dyn Remote) -> Result<Outcome, crate::sync::SyncError> {
         self.probe.moves.lock().unwrap().clear();
         let staging = self.staging();
+        let log = crate::sync::log::Log::new(self.log_path(), self.scope.verbose_log);
         let vault = Vault {
             root: &self.root,
             remote,
@@ -343,8 +345,17 @@ impl Device {
             ignored: &self.ignored.borrow(),
             device: "test",
             language: "ru",
+            log: &log,
         };
         cycle::run(&vault)
+    }
+
+    fn log_path(&self) -> PathBuf {
+        self.directory.path().join("sync.log")
+    }
+
+    fn log_text(&self) -> String {
+        std::fs::read_to_string(self.log_path()).unwrap_or_default()
     }
 
     fn sync(&self, remote: &dyn Remote, allow_deletions: bool) -> Result<Outcome, crate::sync::SyncError> {
@@ -972,6 +983,35 @@ fn file_errors_are_summed_up_with_the_first_real_one() {
         state.status(true),
         crate::sync::SyncStatus::Unsynced { files: 3, first: "Два.md: Dropbox 400: bad".into() }
     );
+    assert_eq!(state.failures.len(), 3);
+    assert_eq!(state.failures[1].path, "Два.md");
+    assert_eq!(state.failures[1].detail, "Dropbox 400: bad\nmore");
+}
+
+#[test]
+fn a_detailed_log_explains_conflict_decisions_and_copies() {
+    let remote = Fake::default();
+    let (laptop, phone) = (
+        Device::new(),
+        Device::with(SyncSettings { verbose_log: true, ..SCOPE }),
+    );
+    laptop.write("Спор.md", "один\nдва\nтри\n");
+    laptop.sync(&remote, false).unwrap();
+    phone.sync(&remote, false).unwrap();
+    laptop.write("Спор.md", "один\nДВА от ноутбука\nтри\n");
+    laptop.sync(&remote, false).unwrap();
+    phone.write("Спор.md", "один\nДВА от телефона\nтри\n");
+    phone.sync(&remote, false).unwrap();
+
+    assert_eq!(phone.copies().len(), 1);
+    let log = phone.log_text();
+    assert!(log.contains("decision path=\"Спор.md\""), "{log}");
+    assert!(log.contains("observe_change path=\"Спор.md\""), "{log}");
+    assert!(log.contains("action=Some(Conflict)"), "{log}");
+    assert!(log.contains("conflict_merge_result"), "{log}");
+    assert!(log.contains("displaced=1"), "{log}");
+    assert!(log.contains("conflict_copy_created"), "{log}");
+    assert!(log.contains("cause=Displaced"), "{log}");
 }
 
 const QUIET: std::time::Duration = std::time::Duration::from_millis(250);

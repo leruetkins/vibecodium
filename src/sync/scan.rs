@@ -150,7 +150,7 @@ mod tests {
     use crate::settings::SyncSettings;
 
     fn scope(trash: bool) -> SyncSettings {
-        SyncSettings { enabled: true, trash, history: true, interval: 300, remote_folder: None }
+        SyncSettings { enabled: true, trash, history: true, interval: 300, remote_folder: None, verbose_log: false }
     }
 
     #[test]

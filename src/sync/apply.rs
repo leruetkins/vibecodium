@@ -35,6 +35,23 @@ impl Drop for Staged {
 }
 
 pub fn fetch(net: &Net<'_>, facts: &Facts<'_>, action: Action) -> Result<Step, SyncError> {
+    if net.log.enabled() {
+        let local = match facts.local {
+            Some(file) => format!("size={} modified={}", file.size, file.modified),
+            None => "none".to_owned(),
+        };
+        let remote = match facts.remote {
+            Some(file) => format!(
+                "rev={} checksum={} size={} modified={}",
+                file.rev, file.checksum, file.size, file.modified
+            ),
+            None => "none".to_owned(),
+        };
+        net.log.line(format_args!(
+            "action_start path={:?} action={:?} local=({}) remote=({})",
+            facts.path, action, local, remote
+        ));
+    }
     Ok(match action {
         Action::Pull => Step::Write(stage(net, present(facts.remote)?)?),
         Action::Push => {
@@ -80,6 +97,19 @@ pub fn remember(
     mut remote: RemoteFile,
 ) -> Result<(), SyncError> {
     remote.path = path.to_owned();
+    if vault.log.enabled() {
+        vault.log.line(format_args!(
+            "record_put path={:?} hash={} local_size={} local_modified={} remote_rev={} remote_checksum={} remote_size={} remote_modified={}",
+            path,
+            hash,
+            local.size,
+            local.modified,
+            remote.rev,
+            remote.checksum,
+            remote.size,
+            remote.modified
+        ));
+    }
     Ok(vault.records.put(&Record { hash, size: local.size, modified: local.modified, remote })?)
 }
 
@@ -135,7 +165,13 @@ fn write_local(
         return match create_content(path, content) {
             WriteOutcome::Written(hash) => Ok(hash),
             WriteOutcome::Conflict { actual } => {
-                let _ = actual;
+                if vault.log.enabled() {
+                    vault.log.line(format_args!(
+                        "pull_create_conflict path={:?} actual={}",
+                        facts.path,
+                        actual.as_deref().unwrap_or("none")
+                    ));
+                }
                 Err(SyncError::Changed)
             }
             WriteOutcome::Failed(error) => Err(SyncError::File(error)),
@@ -145,7 +181,14 @@ fn write_local(
     match write_content_checked(path, content, Some(&expected)) {
         WriteOutcome::Written(hash) => Ok(hash),
         WriteOutcome::Conflict { actual } => {
-            let _ = actual;
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "pull_write_conflict path={:?} expected={} actual={}",
+                    facts.path,
+                    expected,
+                    actual.as_deref().unwrap_or("none")
+                ));
+            }
             Err(SyncError::Changed)
         }
         WriteOutcome::Failed(error) => Err(SyncError::File(error)),
@@ -159,7 +202,14 @@ fn delete_local(vault: &Vault<'_>, facts: &Facts<'_>) -> Result<(), SyncError> {
         vault.records.remove(facts.path)?;
         return Ok(());
     }
-    if hash_file(&path)? != record.hash {
+    let hash = hash_file(&path)?;
+    if hash != record.hash {
+        if vault.log.enabled() {
+            vault.log.line(format_args!(
+                "delete_local_conflict path={:?} record_hash={} actual_hash={}",
+                facts.path, record.hash, hash
+            ));
+        }
         return Err(SyncError::Changed);
     }
     if service(facts.path) {

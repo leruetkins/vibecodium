@@ -75,6 +75,33 @@ impl ShapedLine {
             None,
             &self.decoration_runs,
             &[],
+            true,
+            window,
+            cx,
+        )?;
+
+        Ok(())
+    }
+
+    /// Paint the line without pushing its own scene layer, so a caller that
+    /// paints many lines inside one `Window::paint_layer` shares a single draw
+    /// order/batch for all their glyph sprites.
+    pub fn paint_without_layer(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        paint_line(
+            origin,
+            &self.layout,
+            line_height,
+            TextAlign::default(),
+            None,
+            &self.decoration_runs,
+            &[],
+            false,
             window,
             cx,
         )?;
@@ -147,6 +174,7 @@ impl WrappedLine {
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
+            true,
             window,
             cx,
         )?;
@@ -185,6 +213,7 @@ impl WrappedLine {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -193,6 +222,7 @@ fn paint_line(
     align_width: Option<Pixels>,
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
+    use_layer: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<()> {
@@ -203,7 +233,7 @@ fn paint_line(
             line_height * (wrap_boundaries.len() as f32 + 1.),
         ),
     );
-    window.paint_layer(line_bounds, |window| {
+    let paint = |window: &mut Window| -> Result<()> {
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
         let baseline_offset = point(px(0.), padding_top + layout.ascent);
         let mut decoration_runs = decoration_runs.iter();
@@ -419,7 +449,12 @@ fn paint_line(
         }
 
         Ok(())
-    })
+    };
+    if use_layer {
+        window.paint_layer(line_bounds, paint)
+    } else {
+        paint(window)
+    }
 }
 
 fn paint_line_background(

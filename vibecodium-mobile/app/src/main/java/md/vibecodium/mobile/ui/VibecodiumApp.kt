@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -22,14 +23,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,6 +94,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -105,6 +112,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,6 +143,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -151,6 +163,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -158,6 +174,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -177,6 +194,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
@@ -190,6 +208,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -215,6 +234,7 @@ import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import md.vibecodium.mobile.AppSettingsJson
+import md.vibecodium.mobile.Bookmarks
 import md.vibecodium.mobile.BuildConfig
 import md.vibecodium.mobile.R
 import md.vibecodium.mobile.CoreBridge
@@ -227,6 +247,7 @@ import md.vibecodium.mobile.DocStats
 import md.vibecodium.mobile.EditorMode
 import md.vibecodium.mobile.SelectionToolbarState
 import md.vibecodium.mobile.EditorFontFace
+import md.vibecodium.mobile.FirstDayOfWeek
 import md.vibecodium.mobile.HeadingsSettings
 import md.vibecodium.mobile.HeadingColors
 import md.vibecodium.mobile.HeadingStyle
@@ -239,6 +260,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import md.vibecodium.mobile.NativeEditorView
 import md.vibecodium.mobile.NativeTreeView
+import md.vibecodium.mobile.PropertyContextUi
+import md.vibecodium.mobile.PropertyInlineUi
+import md.vibecodium.mobile.PropertyTypeMenuUi
 import md.vibecodium.mobile.NoteItem
 import md.vibecodium.mobile.SyncFileCategory
 import md.vibecodium.mobile.SyncProgressKind
@@ -259,10 +283,17 @@ import md.vibecodium.mobile.filteredAncestorsForQuery
 import md.vibecodium.mobile.flattenExplorerTree
 import md.vibecodium.mobile.indentAtCursor
 import md.vibecodium.mobile.outdentAtCursor
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import java.io.File
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Date
 import java.util.Locale
 
@@ -280,6 +311,9 @@ private val NoteActionTop = 46.dp
 
 /** Pitch between stacked floating actions, matching the explorer rail's tiles. */
 private val NoteActionStep = 46.dp
+
+/** Shell preference: whether the keyboard button shows the Enter/Backspace capsule. */
+private const val KeyboardCapsuleExpandedKey = "editor_keyboard_capsule_expanded"
 
 /** `lucide-folder-plus`, Obsidian's new-folder nav action. */
 private val NewFolderIcon: ImageVector = ImageVector.Builder(
@@ -310,6 +344,32 @@ private val NewFolderIcon: ImageVector = ImageVector.Builder(
         lineTo(12f, 16f)
         moveTo(9f, 13f)
         lineTo(15f, 13f)
+    }
+}.build()
+
+/** `lucide-folder`, used for an existing folder (no plus). */
+private val FolderIcon: ImageVector = ImageVector.Builder(
+    name = "folder",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f) {
+        moveTo(3f, 18f)
+        lineTo(3f, 5f)
+        curveTo(3f, 3.9f, 3.9f, 3f, 5f, 3f)
+        lineTo(7.9f, 3f)
+        curveTo(8.6f, 3f, 9.2f, 3.3f, 9.6f, 3.9f)
+        lineTo(10.4f, 5.1f)
+        curveTo(10.8f, 5.7f, 11.4f, 6f, 12.1f, 6f)
+        lineTo(19f, 6f)
+        curveTo(20.1f, 6f, 21f, 6.9f, 21f, 8f)
+        lineTo(21f, 18f)
+        curveTo(21f, 19.1f, 20.1f, 20f, 19f, 20f)
+        lineTo(5f, 20f)
+        curveTo(3.9f, 20f, 3f, 19.1f, 3f, 18f)
+        close()
     }
 }.build()
 
@@ -344,8 +404,8 @@ private val NewNoteIcon: ImageVector = ImageVector.Builder(
     }
 }.build()
 
-/** `lucide-calendar`, the daily-note action. */
-private val CalendarIcon: ImageVector = ImageVector.Builder(
+/** `lucide-calendar`, the calendar sidebar icon. */
+internal val CalendarIcon: ImageVector = ImageVector.Builder(
     name = "calendar",
     defaultWidth = 24.dp,
     defaultHeight = 24.dp,
@@ -371,6 +431,37 @@ private val CalendarIcon: ImageVector = ImageVector.Builder(
     }
 }.build()
 
+/** `lucide-calendar-plus`, the daily-note action (matching desktop `ICON_CALENDAR_PLUS`). */
+private val CalendarPlusIcon: ImageVector = ImageVector.Builder(
+    name = "calendar-plus",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f) {
+        moveTo(5f, 4f)
+        curveTo(3.9f, 4f, 3f, 4.9f, 3f, 6f)
+        lineTo(3f, 20f)
+        curveTo(3f, 21.1f, 3.9f, 22f, 5f, 22f)
+        lineTo(19f, 22f)
+        curveTo(20.1f, 22f, 21f, 21.1f, 21f, 20f)
+        lineTo(21f, 6f)
+        curveTo(21f, 4.9f, 20.1f, 4f, 19f, 4f)
+        close()
+        moveTo(16f, 2f)
+        lineTo(16f, 6f)
+        moveTo(8f, 2f)
+        lineTo(8f, 6f)
+        moveTo(3f, 10f)
+        lineTo(21f, 10f)
+        moveTo(12f, 13.5f)
+        lineTo(12f, 18.5f)
+        moveTo(9.5f, 16f)
+        lineTo(14.5f, 16f)
+    }
+}.build()
+
 /** `lucide-chevrons-up-down`, Obsidian's collapse/expand-all action. */
 private val CollapseAllIcon: ImageVector = ImageVector.Builder(
     name = "chevrons-up-down",
@@ -386,6 +477,30 @@ private val CollapseAllIcon: ImageVector = ImageVector.Builder(
         moveTo(7f, 9f)
         lineTo(12f, 4f)
         lineTo(17f, 9f)
+    }
+}.build()
+
+/** `lucide-eye`, the explorer preview toggle. */
+private val EyeIcon: ImageVector = ImageVector.Builder(
+    name = "eye",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f) {
+        moveTo(2f, 12f)
+        curveTo(2f, 12f, 5.5f, 5f, 12f, 5f)
+        curveTo(18.5f, 5f, 22f, 12f, 22f, 12f)
+        curveTo(22f, 12f, 18.5f, 19f, 12f, 19f)
+        curveTo(5.5f, 19f, 2f, 12f, 2f, 12f)
+        close()
+        moveTo(12f, 9f)
+        curveTo(13.66f, 9f, 15f, 10.34f, 15f, 12f)
+        curveTo(15f, 13.66f, 13.66f, 15f, 12f, 15f)
+        curveTo(10.34f, 15f, 9f, 13.66f, 9f, 12f)
+        curveTo(9f, 10.34f, 10.34f, 9f, 12f, 9f)
+        close()
     }
 }.build()
 
@@ -633,6 +748,62 @@ private val KeyboardIcon: ImageVector = ImageVector.Builder(
     }
 }.build()
 
+/** `lucide-corner-down-left`, the Enter key of the floating keyboard panel. */
+private val EnterIcon: ImageVector = ImageVector.Builder(
+    name = "return",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.75f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ) {
+        moveTo(20f, 4f)
+        lineTo(20f, 11f)
+        quadTo(20f, 15f, 16f, 15f)
+        lineTo(4f, 15f)
+        moveTo(9f, 10f)
+        lineTo(4f, 15f)
+        lineTo(9f, 20f)
+    }
+}.build()
+
+/** `lucide-delete`, the Backspace key of the floating keyboard panel. */
+private val BackspaceIcon: ImageVector = ImageVector.Builder(
+    name = "backspace",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.75f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ) {
+        moveTo(20f, 5f)
+        lineTo(9f, 5f)
+        lineTo(2f, 12f)
+        lineTo(9f, 19f)
+        lineTo(20f, 19f)
+        quadTo(22f, 19f, 22f, 17f)
+        lineTo(22f, 7f)
+        quadTo(22f, 5f, 20f, 5f)
+        close()
+        moveTo(18f, 9f)
+        lineTo(12f, 15f)
+        moveTo(12f, 9f)
+        lineTo(18f, 15f)
+    }
+}.build()
+
 /** Material `remove`: the bar of `add` without the upright stroke. */
 private val MinusIcon: ImageVector = ImageVector.Builder(
     name = "remove",
@@ -650,7 +821,7 @@ private val MinusIcon: ImageVector = ImageVector.Builder(
     }
 }.build()
 
-/** Obsidian sidebar-toggle: outer rect (1,2,22,20,r4) + inner rect (4,5,2,14,r2). */
+/** Collapsed floating sidebar: rounded frame with a minimal inner bar. */
 private val SidebarToggleIcon: ImageVector = ImageVector.Builder(
     name = "sidebar-toggle",
     defaultWidth = 24.dp,
@@ -686,9 +857,34 @@ private val SidebarToggleIcon: ImageVector = ImageVector.Builder(
     }
 }.build()
 
+/** Collapsed pinned sidebar: just the rounded frame, no inner fill. */
+private val SidebarEmptyIcon: ImageVector = ImageVector.Builder(
+    name = "sidebar-empty",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.75f,
+    ) {
+        moveTo(5f, 2f)
+        lineTo(19f, 2f)
+        quadTo(23f, 2f, 23f, 6f)
+        lineTo(23f, 18f)
+        quadTo(23f, 22f, 19f, 22f)
+        lineTo(5f, 22f)
+        quadTo(1f, 22f, 1f, 18f)
+        lineTo(1f, 6f)
+        quadTo(1f, 2f, 5f, 2f)
+        close()
+    }
+}.build()
+
 /**
- * Obsidian's sidebar toggle while the drawer is open: the same rounded square
- * as [SidebarToggleIcon], with the inner bar grown to 24% of the viewBox.
+ * Unpinned open sidebar: the rounded square with the inner fill at half width.
  */
 private val SidebarCloseIcon: ImageVector = ImageVector.Builder(
     name = "sidebar-close",
@@ -715,14 +911,48 @@ private val SidebarCloseIcon: ImageVector = ImageVector.Builder(
     }
     path(fill = SolidColor(Color.Black)) {
         moveTo(6f, 5f)
-        lineTo(7.76f, 5f)
-        quadTo(9.76f, 5f, 9.76f, 7f)
-        lineTo(9.76f, 17f)
-        quadTo(9.76f, 19f, 7.76f, 19f)
+        lineTo(10.5f, 5f)
+        quadTo(13f, 5f, 13f, 7f)
+        lineTo(13f, 17f)
+        quadTo(13f, 19f, 10.5f, 19f)
         lineTo(6f, 19f)
         quadTo(4f, 19f, 4f, 17f)
         lineTo(4f, 7f)
         quadTo(4f, 5f, 6f, 5f)
+        close()
+    }
+}.build()
+
+/** Pinned state: extend the sidebar fill inside the frame, leaving a dark inset. */
+private val SidebarPinnedIcon: ImageVector = ImageVector.Builder(
+    name = "sidebar-pinned",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f) {
+        moveTo(5f, 2f)
+        lineTo(19f, 2f)
+        quadTo(23f, 2f, 23f, 6f)
+        lineTo(23f, 18f)
+        quadTo(23f, 22f, 19f, 22f)
+        lineTo(5f, 22f)
+        quadTo(1f, 22f, 1f, 18f)
+        lineTo(1f, 6f)
+        quadTo(1f, 2f, 5f, 2f)
+        close()
+    }
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(6f, 5f)
+        lineTo(18f, 5f)
+        quadTo(19.5f, 5f, 19.5f, 6.5f)
+        lineTo(19.5f, 17.5f)
+        quadTo(19.5f, 19f, 18f, 19f)
+        lineTo(6f, 19f)
+        quadTo(4.5f, 19f, 4.5f, 17.5f)
+        lineTo(4.5f, 6.5f)
+        quadTo(4.5f, 5f, 6f, 5f)
         close()
     }
 }.build()
@@ -855,7 +1085,7 @@ fun VibecodiumApp(controller: VibecodiumController) {
                 enabled = state.vaultChooserOpen || state.settingsOpen || state.drawer != null ||
                     state.viewerPath != null || state.historyIndex > 0 ||
                     state.explorerMenuPath != null || state.movePath != null ||
-                    state.explorerRenamePath != null,
+                    state.explorerRenamePath != null || state.titleRenamePath != null,
             ) {
                 controller.back()
             }
@@ -985,7 +1215,7 @@ private data class EditorSlice(
     val editorMode: EditorMode,
     val lines: List<MarkdownLine>,
     val markdownText: String,
-    val bookmarks: Set<String>,
+    val bookmarks: Bookmarks,
     val stats: DocStats,
     val headings: HeadingsSettings,
     val highlightCurrentLine: Boolean,
@@ -993,6 +1223,7 @@ private data class EditorSlice(
     val find: FindUiState = FindUiState(),
     val settingsOpen: Boolean = false,
     val overlayOpen: Boolean = false,
+    val titleRenamePath: String? = null,
     val focusRequestId: Long = 0L,
 )
 
@@ -1006,6 +1237,7 @@ internal fun newestFirstTabOrder(tabs: List<Tab>): List<Int> = tabs.indices.reve
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhoneShell(state: UiState, controller: VibecodiumController) {
+    android.util.Log.d("RecompDbg", "PhoneShell")
     val editor = remember(controller) {
         derivedStateOf {
             val current = controller.state
@@ -1023,7 +1255,9 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                 find = current.find,
                 settingsOpen = current.settingsOpen,
                 overlayOpen = current.settingsOpen || current.renamePath != null ||
+                    current.titleRenamePath != null ||
                     current.deletePath != null || current.vaultChooserOpen,
+                titleRenamePath = current.titleRenamePath,
                 focusRequestId = current.focusRequestId,
             )
         }
@@ -1054,6 +1288,54 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
             )
             .padding(bottom = stableNavBottom),
     ) {
+        val isTablet = maxWidth >= 600.dp
+        val context = LocalContext.current
+        val sidebarPrefs = remember(context) {
+            context.getSharedPreferences("vibecodium", Context.MODE_PRIVATE)
+        }
+        val minTabletSidebarWidth = 220.dp
+        val maxTabletSidebarWidth = minOf(520.dp, maxWidth * 0.6f)
+            .coerceAtLeast(minTabletSidebarWidth)
+        val defaultTabletSidebarWidth = (maxWidth * 0.30f)
+            .coerceIn(260.dp, 360.dp)
+            .coerceIn(minTabletSidebarWidth, maxTabletSidebarWidth)
+        var sidebarPinned by rememberSaveable {
+            mutableStateOf(sidebarPrefs.getBoolean("tablet_sidebar_pinned", false))
+        }
+        var sidebarPinnedVisible by rememberSaveable { mutableStateOf(true) }
+        var sidebarWidthDp by rememberSaveable {
+            mutableStateOf(
+                sidebarPrefs.getFloat(
+                    "tablet_sidebar_width_dp",
+                    defaultTabletSidebarWidth.value,
+                )
+            )
+        }
+        val effectiveSidebarWidth = sidebarWidthDp.dp
+            .coerceIn(minTabletSidebarWidth, maxTabletSidebarWidth)
+        var sidebarResizing by remember { mutableStateOf(false) }
+        var sidebarPinning by remember { mutableStateOf(false) }
+        val sidebarPinScope = rememberCoroutineScope()
+        val showPinnedSidebar = isTablet && sidebarPinned && sidebarPinnedVisible
+        val pinnedSidebarWidth = if (showPinnedSidebar) effectiveSidebarWidth else 0.dp
+        val persistSidebarWidth = {
+            sidebarPrefs.edit()
+                .putFloat("tablet_sidebar_width_dp", sidebarWidthDp)
+                .apply()
+        }
+        val setSidebarPinned: (Boolean) -> Unit = { pinned ->
+            sidebarPinned = pinned
+            sidebarPrefs.edit()
+                .putBoolean("tablet_sidebar_pinned", pinned)
+                .apply()
+        }
+        val unpinSidebar: () -> Unit = {
+            setSidebarPinned(false)
+            sidebarPinnedVisible = true
+            if (controller.state.drawer != Drawer.Left) {
+                controller.toggleDrawer(Drawer.Left)
+            }
+        }
         val drawerWidth = phoneDrawerWidth(maxWidth)
         val leftDrawerWidth = leftDrawerWidth(maxWidth)
         val navbarEnabled = state.settings.navbarEnabled
@@ -1084,6 +1366,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
             state.settingsOpen,
             editor.value.activeTab,
             editor.value.editorMode,
+            editor.value.titleRenamePath,
         ) {
             chromeHidden = false
             lastAnchor[0] = 0f
@@ -1131,46 +1414,76 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
             }
         }
         Box(Modifier.fillMaxSize()) {
-            EditorArea(
-                editor.value,
-                controller,
-                state.settings.editorFontDp,
-                state.settings.codeFontDp,
-                state.settings.textFontFace,
-                state.settings.codeFontFace,
-                state.settings.headings,
-                imeVisible,
-                navbarEnabled,
-                chromeProgress,
-                // Drawers are full-screen browsing surfaces; the keyboard
-                // must not cover them.
-                state.drawer != null,
-                onEditorScroll,
-            )
+            Box(Modifier.fillMaxSize().padding(start = pinnedSidebarWidth)) {
+                EditorArea(
+                    editor.value,
+                    controller,
+                    state.settings.editorFontDp,
+                    state.settings.codeFontDp,
+                    state.settings.textFontFace,
+                    state.settings.codeFontFace,
+                    state.settings.headings,
+                    imeVisible,
+                    navbarEnabled,
+                    chromeProgress,
+                    // Drawers are full-screen browsing surfaces; the keyboard
+                    // must not cover them.
+                    state.drawer != null && !showPinnedSidebar,
+                    pinnedSidebarWidth,
+                    sidebarResizing,
+                    onEditorScroll,
+                )
+            }
 
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .graphicsLayer {
-                        alpha = chromeProgress.value
-                        translationY = -(56.dp + ViewHeaderTopPadding).toPx() * (1f - chromeProgress.value)
+            val pinSidebar: () -> Unit = {
+                sidebarPinning = true
+                sidebarPinScope.launch {
+                    delay(220)
+                    focusManager.clearFocus()
+                    controller.closeOverlays()
+                    setSidebarPinned(true)
+                    sidebarPinnedVisible = true
+                    sidebarPinning = false
+                }
+            }
+
+            if (!showPinnedSidebar) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .graphicsLayer {
+                            alpha = chromeProgress.value
+                            translationY = -(56.dp + ViewHeaderTopPadding).toPx() * (1f - chromeProgress.value)
+                        }
+                        .semantics {
+                            if (chromeProgress.value < 0.05f) invisibleToUser()
+                        },
+                ) {
+                    FloatingIconButton(
+                        icon = if (isTablet && sidebarPinned) SidebarEmptyIcon else SidebarToggleIcon,
+                        description = "Open explorer",
+                        tint = if (state.drawer == Drawer.Left) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier
+                            .padding(start = 6.dp, top = ViewHeaderTopPadding)
+                            .size(44.dp),
+                        fillOnLongPress = sidebarPinning,
+                        onLongClick = if (isTablet) {
+                            if (sidebarPinned) unpinSidebar else pinSidebar
+                        } else {
+                            null
+                        },
+                    ) {
+                        if (isTablet && sidebarPinned) {
+                            sidebarPinnedVisible = true
+                        } else {
+                            controller.toggleDrawer(Drawer.Left)
+                        }
                     }
-                    .semantics {
-                        if (chromeProgress.value < 0.05f) invisibleToUser()
-                    },
-            ) {
-                FloatingIconButton(
-                    icon = SidebarToggleIcon,
-                    description = "Open explorer",
-                    tint = if (state.drawer == Drawer.Left) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier
-                        .padding(start = 6.dp, top = ViewHeaderTopPadding)
-                        .size(44.dp),
-                ) { controller.toggleDrawer(Drawer.Left) }
+                }
             }
 
             if (controller.popupCover) {
@@ -1186,6 +1499,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
+                    .padding(start = pinnedSidebarWidth)
                     .graphicsLayer {
                         alpha = navProgress.value
                         translationY =
@@ -1207,7 +1521,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                 )
             }
 
-            if (state.drawer == Drawer.Left) {
+            if (state.drawer == Drawer.Left && !showPinnedSidebar) {
                 // Opaque: the editor behind the explorer must not show through.
                 DrawerBackdrop(alpha = 1f) {
                     focusManager.clearFocus()
@@ -1220,22 +1534,40 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
             // panel takes its place: composing the whole drawer and tree on
             // the first frame was the largest cost of a cold start.
             var drawerWarm by remember { mutableStateOf(false) }
-            val showDrawer = drawerWarm || state.drawer == Drawer.Left
-            LaunchedEffect(state.drawer) {
-                if (state.drawer == Drawer.Left) drawerWarm = true
+            val showDrawer = drawerWarm || state.drawer == Drawer.Left || showPinnedSidebar
+            LaunchedEffect(state.drawer, showPinnedSidebar) {
+                if (state.drawer == Drawer.Left || showPinnedSidebar) drawerWarm = true
             }
             if (showDrawer) {
                 LeftDrawer(
                     state,
                     controller,
                     renameActive = state.explorerRenamePath != null,
+                    pinned = showPinnedSidebar,
+                    treeVisible = state.drawer == Drawer.Left || showPinnedSidebar,
+                    onClose = {
+                        if (showPinnedSidebar) {
+                            sidebarPinnedVisible = false
+                        }
+                        focusManager.clearFocus()
+                        controller.closeOverlays()
+                    },
+                    onPin = if (isTablet && !sidebarPinned) pinSidebar else null,
+                    onUnpin = if (isTablet && sidebarPinned) unpinSidebar else null,
+                    resizeFrozen = sidebarResizing,
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .width(leftDrawerWidth)
+                        .width(if (showPinnedSidebar) effectiveSidebarWidth else leftDrawerWidth)
                         .fillMaxHeight()
-                        .offset(x = if (state.drawer == Drawer.Left) 0.dp else -leftDrawerWidth)
+                        .offset(
+                            x = if (state.drawer == Drawer.Left || showPinnedSidebar) {
+                                0.dp
+                            } else {
+                                -leftDrawerWidth
+                            },
+                        )
                         .then(
-                            if (state.drawer == Drawer.Left) {
+                            if (state.drawer == Drawer.Left || showPinnedSidebar) {
                                 Modifier
                             } else {
                                 Modifier.semantics { invisibleToUser() }
@@ -1251,6 +1583,53 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                         .offset(x = -leftDrawerWidth)
                         .background(palette.surfaceAlt),
                 )
+            }
+            if (showPinnedSidebar) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = pinnedSidebarWidth - 12.dp)
+                        .width(24.dp)
+                        .fillMaxHeight()
+                        .pointerInput(maxTabletSidebarWidth) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { sidebarResizing = true },
+                                onDragEnd = {
+                                    sidebarResizing = false
+                                    persistSidebarWidth()
+                                },
+                                onDragCancel = {
+                                    sidebarResizing = false
+                                    persistSidebarWidth()
+                                },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val base = sidebarWidthDp.coerceIn(
+                                    minTabletSidebarWidth.value,
+                                    maxTabletSidebarWidth.value,
+                                )
+                                val next = base + dragAmount / density.density
+                                sidebarWidthDp = next.coerceIn(
+                                    minTabletSidebarWidth.value,
+                                    maxTabletSidebarWidth.value,
+                                )
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .width(if (sidebarResizing) 2.dp else 1.dp)
+                            .fillMaxHeight()
+                            .background(
+                                if (sidebarResizing) {
+                                    palette.accent
+                                } else {
+                                    Color.Transparent
+                                },
+                            ),
+                    )
+                }
             }
             if (state.drawer == Drawer.Right) {
                 DrawerBackdrop(alpha = 1f) {
@@ -1295,6 +1674,8 @@ private fun EditorArea(
     navbarEnabled: Boolean,
     chromeProgress: State<Float>,
     keyboardHidden: Boolean,
+    sidebarInset: Dp,
+    resizeFrozen: Boolean,
     onEditorScroll: (Float, Float, Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1305,8 +1686,21 @@ private fun EditorArea(
     }
     // With the keyboard up, do not fall back to the bottom-bar height: either
     // the window already shrank to the IME (inset 0) or the IME overlays it.
+    // While dictation runs, reserve the floating mic capsule above the IME
+    // only while it actually sits right above the keyboard. If the capsule was
+    // moved elsewhere, the last line can use that strip again.
+    val dictationNearKeyboard = remember { mutableStateOf(false) }
+    val dictationCapsuleInsetPx = if (
+        controller.dictation.active &&
+        dictationNearKeyboard.value &&
+        (imeVisible || imeBottomPx > 0)
+    ) {
+        with(density) { 64.dp.toPx() }
+    } else {
+        0f
+    }
     val bottomInsetPx = if (imeVisible || imeBottomPx > 0) {
-        (imeBottomPx - navBottomPx).coerceAtLeast(0).toFloat()
+        (imeBottomPx - navBottomPx).coerceAtLeast(0).toFloat() + dictationCapsuleInsetPx
     } else {
         idleBottomInsetPx
     }
@@ -1324,7 +1718,9 @@ private fun EditorArea(
                     controller = controller,
                     visible = !editor.settingsOpen && !editor.overlayOpen,
                     imeVisible = imeVisible,
-                    navbarLift = if (navbarEnabled) NavbarHeight * chromeProgress.value else 0.dp,
+                    navbarLift = if (navbarEnabled) NavbarHeight else 0.dp,
+                    chromeProgress = chromeProgress,
+                    nearKeyboardState = dictationNearKeyboard,
                 )
             }
         }
@@ -1348,8 +1744,11 @@ private fun EditorArea(
             imeVisible,
             navbarEnabled,
             bottomInsetPx,
+            dictationNearKeyboard,
             chromeProgress,
             keyboardHidden,
+            sidebarInset,
+            resizeFrozen,
             onEditorScroll,
             editor.highlightCurrentLine,
             editor.highlightWrappedLineInGutter,
@@ -1401,14 +1800,21 @@ private fun EditorScreen(
     imeVisible: Boolean,
     navbarEnabled: Boolean,
     bottomInsetPx: Float,
+    dictationNearKeyboard: MutableState<Boolean>,
     chromeProgress: State<Float>,
     keyboardHidden: Boolean,
+    sidebarInset: Dp,
+    resizeFrozen: Boolean,
     onEditorScroll: (Float, Float, Boolean) -> Unit,
     highlightCurrentLine: Boolean,
     highlightWrappedLineInGutter: Boolean,
 ) {
+    android.util.Log.d("RecompDbg", "EditorScreen")
     val bottomInset = if (imeVisible || !navbarEnabled) 0.dp else NavbarHeight + 12.dp
     val preview = state.editorMode == EditorMode.Preview
+    val titleRenaming = state.titleRenamePath == tab.path
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val topInsetPx = with(LocalDensity.current) { (ViewHeaderTopPadding + ViewHeaderHeight + 10.dp).toPx() }
     val findBarSpace = if (state.find.open) {
         (if (state.find.replaceOpen) 92.dp else 54.dp)
@@ -1422,7 +1828,16 @@ private fun EditorScreen(
     // overlay leaf, not the whole editor screen.
     val selectionToolbar = remember { mutableStateOf<SelectionToolbarState?>(null) }
     val editorScroll = remember { mutableStateOf(0f to 0f) }
+    val context = LocalContext.current
+    val shellPrefs = remember(context) {
+        context.getSharedPreferences("vibecodium", Context.MODE_PRIVATE)
+    }
     var keyboardPrompt by remember { mutableStateOf(!preview) }
+    var keyboardExtrasOpen by remember {
+        mutableStateOf(shellPrefs.getBoolean(KeyboardCapsuleExpandedKey, false))
+    }
+    var backspacePressed by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
     val onViewReady: (NativeEditorView) -> Unit = remember { { editorView = it } }
     val onCaretPlaced: () -> Unit = remember { { keyboardPrompt = true } }
     LaunchedEffect(tab.path, preview) {
@@ -1456,7 +1871,7 @@ private fun EditorScreen(
     }
     var prevImeVisible by remember { mutableStateOf(false) }
     LaunchedEffect(imeVisible) {
-        if (imeVisible && !prevImeVisible && !preview) {
+        if (imeVisible && !prevImeVisible && !preview && !titleRenaming) {
             // A floating keyboard does not change the window insets, so the
             // native inset handler cannot reveal the caret for it.
             editorView?.onKeyboardShown()
@@ -1505,6 +1920,7 @@ private fun EditorScreen(
             editorTopInsetPx,
             bottomInsetPx,
             preview,
+            resizeFrozen,
             { y, max, user ->
                 editorScroll.value = y to max
                 onEditorScroll(y, max, user)
@@ -1525,7 +1941,6 @@ private fun EditorScreen(
         val edgeDensity = LocalDensity.current
         val topFadePx = with(edgeDensity) { 25.dp.toPx() }
         val bottomFadePx = with(edgeDensity) { if (imeVisible) 15.dp.toPx() else 35.dp.toPx() }
-        val chrome = chromeProgress.value.coerceIn(0f, 1f)
         val imeBottomPx = (
             WindowInsets.ime.getBottom(edgeDensity) -
                 WindowInsets.navigationBars.getBottom(edgeDensity)
@@ -1536,47 +1951,47 @@ private fun EditorScreen(
         // With the toolbars visible, start the fade 16 dp higher so the first
         // lines under the header are already partially transparent.
         val topRaisePx = with(edgeDensity) { 18.dp.toPx() }
-        val topOpaquePx = (editorTopInsetPx - topRaisePx).coerceAtLeast(0f) * chrome
-        val topBandPx = (topOpaquePx + topFadePx).coerceAtLeast(topFadePx)
-        val topStop = (topOpaquePx / topBandPx).coerceIn(0f, 1f)
-        val bottomToolbarPx = when {
-            // 0 when adjustResize already shrank the window to the keyboard.
-            imeVisible -> imeBottomPx
-            navbarEnabled -> with(edgeDensity) { NavbarHeight.toPx() } * chrome
-            else -> 0f
-        }
-        val bottomBandPx = (bottomToolbarPx + bottomFadePx).coerceAtLeast(bottomFadePx)
-        val bottomStop = (bottomFadePx / bottomBandPx).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(with(edgeDensity) { topBandPx.toDp() })
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0f to edgePalette.background,
-                                topStop to edgePalette.background,
-                                1f to Color.Transparent,
-                            ),
-                        ),
+        val bottomToolbarFullPx = with(edgeDensity) { NavbarHeight.toPx() }
+        // The toolbar show/hide animation must not recompose the whole editor
+        // screen on every frame: chromeProgress is read in the draw phase only.
+        Canvas(Modifier.fillMaxSize()) {
+            val chrome = chromeProgress.value.coerceIn(0f, 1f)
+            val topOpaquePx = (editorTopInsetPx - topRaisePx).coerceAtLeast(0f) * chrome
+            val topBandPx = (topOpaquePx + topFadePx).coerceAtLeast(topFadePx)
+            val topStop = (topOpaquePx / topBandPx).coerceIn(0f, 1f)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to edgePalette.background,
+                        topStop to edgePalette.background,
+                        1f to Color.Transparent,
                     ),
+                    startY = 0f,
+                    endY = topBandPx,
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, topBandPx),
             )
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(with(edgeDensity) { bottomBandPx.toDp() })
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0f to Color.Transparent,
-                                bottomStop to edgePalette.background,
-                                1f to edgePalette.background,
-                            ),
-                        ),
+            val bottomToolbarPx = when {
+                // 0 when adjustResize already shrank the window to the keyboard.
+                imeVisible -> imeBottomPx
+                navbarEnabled -> bottomToolbarFullPx * chrome
+                else -> 0f
+            }
+            val bottomBandPx = (bottomToolbarPx + bottomFadePx).coerceAtLeast(bottomFadePx)
+            val bottomStop = (bottomFadePx / bottomBandPx).coerceIn(0f, 1f)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.Transparent,
+                        bottomStop to edgePalette.background,
+                        1f to edgePalette.background,
                     ),
+                    startY = size.height - bottomBandPx,
+                    endY = size.height,
+                ),
+                topLeft = Offset(0f, size.height - bottomBandPx),
+                size = Size(size.width, bottomBandPx),
             )
         }
         EditorScrollbar(editorScroll, imeBottomPx)
@@ -1604,37 +2019,138 @@ private fun EditorScreen(
         // Drawn before the header so the popup page cover, which the header
         // paints, also hides this button while a menu is open.
         if (!preview && keyboardPrompt && !imeVisible) {
-            // The navbar slides down with the chrome; the keyboard button
-            // follows the same progress instead of leaving an empty gap.
-            val bottomPadding = if (navbarEnabled) {
-                16.dp + NavbarHeight * chromeProgress.value
-            } else {
-                16.dp
-            }
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = bottomPadding)
-                    .size(48.dp),
+                    .padding(end = 16.dp, bottom = 16.dp)
+                    .graphicsLayer {
+                        if (navbarEnabled) {
+                            translationY = -NavbarHeight.toPx() * chromeProgress.value.coerceIn(0f, 1f)
+                        }
+                    }
+                    .animateContentSize(
+                        animationSpec = tween(160),
+                        alignment = Alignment.CenterEnd,
+                    ),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 3.dp,
                 shadowElevation = 6.dp,
             ) {
-                IconButton(
-                    onClick = {
-                        editorView?.showKeyboard()
-                    },
-                    modifier = Modifier.fillMaxSize(),
+                Row(
+                    modifier = Modifier.height(48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        KeyboardIcon,
-                        contentDescription = "Show keyboard",
-                        modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                    if (keyboardExtrasOpen) {
+                        IconButton(
+                            onClick = { editorView?.insertNewline() },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                EnterIcon,
+                                contentDescription = "Insert new line",
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        val backspaceScale by animateFloatAsState(
+                            targetValue = if (backspacePressed) 0.82f else 1f,
+                            animationSpec = tween(90),
+                            label = "backspaceScale",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .graphicsLayer {
+                                    scaleX = backspaceScale
+                                    scaleY = backspaceScale
+                                }
+                                .background(
+                                    if (backspacePressed) {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    CircleShape,
+                                )
+                                .pointerInput(editorView, haptic) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            backspacePressed = true
+                                            coroutineScope {
+                                                val repeat = launch {
+                                                    delay(viewConfiguration.longPressTimeoutMillis)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    while (true) {
+                                                        editorView?.backspace()
+                                                        delay(55L)
+                                                    }
+                                                }
+                                                try {
+                                                    editorView?.backspace()
+                                                    tryAwaitRelease()
+                                                } finally {
+                                                    repeat.cancel()
+                                                    backspacePressed = false
+                                                }
+                                            }
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                BackspaceIcon,
+                                contentDescription = "Delete text",
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    editorView?.showKeyboard()
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val expanded = !keyboardExtrasOpen
+                                    keyboardExtrasOpen = expanded
+                                    shellPrefs.edit()
+                                        .putBoolean(KeyboardCapsuleExpandedKey, expanded)
+                                        .apply()
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            KeyboardIcon,
+                            contentDescription = "Show keyboard",
+                            modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
+        }
+        if (titleRenaming) {
+            // Catch taps outside the inline title pill so they commit the rename
+            // instead of moving the editor caret or toggling preview elements.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(tab.path) {
+                        detectTapGestures {
+                            controller.confirmTitleRename()
+                            if (controller.state.titleRenamePath == null) {
+                                focusManager.clearFocus()
+                                keyboard?.hide()
+                            }
+                        }
+                    },
+            )
         }
         Box(
             Modifier
@@ -1649,7 +2165,13 @@ private fun EditorScreen(
                     if (chromeProgress.value < 0.05f) invisibleToUser()
                 },
         ) {
-            ViewHeader(state, tab, controller, onHideKeyboard = { editorView?.hideKeyboard() })
+            ViewHeader(
+                state,
+                tab,
+                controller,
+                sidebarInset,
+                onHideKeyboard = { editorView?.hideKeyboard() },
+            )
         }
         EditorContextOverlay(
             state = selectionToolbar,
@@ -1669,8 +2191,11 @@ private fun EditorScreen(
             controller = controller,
             visible = !state.settingsOpen && !state.overlayOpen && (!preview || controller.dictation.active),
             imeVisible = imeVisible,
-            navbarLift = if (navbarEnabled) NavbarHeight * chromeProgress.value else 0.dp,
+            navbarLift = if (navbarEnabled) NavbarHeight else 0.dp,
+            chromeProgress = chromeProgress,
             keyboardButtonVisible = !preview && keyboardPrompt && !imeVisible,
+            keyboardCapsuleExpanded = keyboardExtrasOpen,
+            nearKeyboardState = dictationNearKeyboard,
         )
     }
 }
@@ -1710,14 +2235,15 @@ private object FullScreenPositionProvider : PopupPositionProvider {
 }
 
 /**
- * Obsidian-style tab dropdown: a boundeded full-width LazyColumn under the
- * title pill with its own scrollbar (the stock DropdownMenu cannot host one).
+ * Obsidian-style tab dropdown sized to the editor under the title pill, with
+ * its own scrollbar (the stock DropdownMenu cannot host one).
  */
 @Composable
 private fun TabsDropdown(
     state: EditorSlice,
     controller: VibecodiumController,
     anchorBottomPx: Int,
+    sidebarInset: Dp,
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1725,7 +2251,7 @@ private fun TabsDropdown(
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     // The list starts where the file-name pill starts; the dimmed note stays
     // visible in the empty gutter on the left.
-    val leftInset = 60.dp
+    val leftInset = sidebarInset + if (sidebarInset > 0.dp) 8.dp else 60.dp
     val rightInset = 12.dp
     val menuWidth = (screenWidth - leftInset - rightInset).coerceAtLeast(200.dp)
     // The Popup window starts below the status bar, while the anchor is in
@@ -1756,7 +2282,7 @@ private fun TabsDropdown(
                 index = index,
                 tab = tab,
                 active = index == state.activeTab,
-                bookmarked = tab.path in state.bookmarks,
+                bookmarked = state.bookmarks.contains(tab.path),
             )
         }
     }
@@ -1782,30 +2308,32 @@ private fun TabsDropdown(
             // list and stays transparent everywhere else.
             // New note sits in the header gutter, left of the menu and under
             // the explorer toggle, so it only shows while this menu is open.
-            FloatingIconButton(
-                icon = NewNoteIcon,
-                description = "New note",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 6.dp, top = NoteActionTop)
-                    .size(44.dp),
-            ) {
-                onDismiss()
-                controller.newNote()
-            }
-            if (controller.state.settings.dailyNotes.enabled) {
+            if (sidebarInset <= 0.dp) {
                 FloatingIconButton(
-                    icon = CalendarIcon,
-                    description = "Daily note",
+                    icon = NewNoteIcon,
+                    description = "New note",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 6.dp, top = NoteActionTop + NoteActionStep)
+                        .padding(start = 6.dp, top = NoteActionTop)
                         .size(44.dp),
                 ) {
                     onDismiss()
-                    controller.openDailyNote()
+                    controller.newNote()
+                }
+                if (controller.state.settings.dailyNotes.enabled) {
+                    FloatingIconButton(
+                        icon = CalendarPlusIcon,
+                        description = "Daily note",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 6.dp, top = NoteActionTop + NoteActionStep)
+                            .size(44.dp),
+                    ) {
+                        onDismiss()
+                        controller.openDailyNote()
+                    }
                 }
             }
             Column(
@@ -1876,15 +2404,160 @@ private fun TabsDropdown(
 }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TitleDropdownPill(
+    tab: Tab,
+    renaming: Boolean,
+    controller: VibecodiumController,
+    onOpenTabs: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val pillShape = RoundedCornerShape(percent = 50)
+    if (!renaming) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = pillShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 3.dp,
+            shadowElevation = 4.dp,
+        ) {
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .combinedClickable(
+                        onClick = onOpenTabs,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            controller.beginTitleRename()
+                        },
+                    )
+                    .padding(start = 16.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = tab.title + if (tab.dirty) " •" else "",
+                    modifier = Modifier.weight(1f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Open tabs",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val initialSelection = remember(tab.path) { TextRange(0, tab.title.length) }
+    var fieldValue by remember(tab.path) {
+        mutableStateOf(TextFieldValue(tab.title, initialSelection))
+    }
+    LaunchedEffect(tab.path) {
+        focusRequester.requestFocus()
+        // Some IMEs collapse the preselection when the input connection is
+        // created, so apply it again once focus has settled.
+        withFrameNanos { }
+        fieldValue = fieldValue.copy(selection = initialSelection)
+        keyboard?.show()
+    }
+    DisposableEffect(Unit) {
+        onDispose { keyboard?.hide() }
+    }
+    fun commit() {
+        controller.confirmTitleRename(fieldValue.text)
+        if (controller.state.titleRenamePath == null) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = pillShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(start = 16.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = fieldValue,
+                onValueChange = {
+                    fieldValue = it
+                    controller.updateTitleRenameValue(it.text)
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { commit() }),
+                decorationBox = { inner ->
+                    Box(
+                        Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (fieldValue.text.isEmpty()) {
+                            Text(
+                                "Note name",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            IconButton(
+                onClick = ::commit,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "Confirm rename",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ViewHeader(
     state: EditorSlice,
     tab: Tab,
     controller: VibecodiumController,
+    sidebarInset: Dp,
     onHideKeyboard: () -> Unit,
 ) {
-    val bookmarked = tab.path in state.bookmarks
+    android.util.Log.d("RecompDbg", "ViewHeader")
+    val bookmarked = state.bookmarks.contains(tab.path)
     val preview = state.editorMode == EditorMode.Preview
+    val titleRenaming = state.titleRenamePath == tab.path
     var menuOpen by remember { mutableStateOf(false) }
     var tabsMenuOpen by remember { mutableStateOf(false) }
     var titleBottomPx by remember { mutableStateOf(0) }
@@ -1913,7 +2586,7 @@ private fun ViewHeader(
             .fillMaxWidth()
             .height(ViewHeaderHeight)
             .then(popupBackdrop)
-            .padding(start = 60.dp, end = 12.dp),
+            .padding(start = if (sidebarInset > 0.dp) 8.dp else 60.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The floating explorer button is rendered by PhoneShell at the
@@ -1924,45 +2597,22 @@ private fun ViewHeader(
                 .fillMaxHeight()
                 .onGloballyPositioned { titleBottomPx = it.boundsInWindow().bottom.roundToInt() },
         ) {
-            Surface(
-                onClick = {
+            TitleDropdownPill(
+                tab = tab,
+                renaming = titleRenaming,
+                controller = controller,
+                onOpenTabs = {
                     onHideKeyboard()
                     controller.popupCover = true
                     tabsMenuOpen = true
                 },
-                modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(percent = 50),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 3.dp,
-                shadowElevation = 4.dp,
-            ) {
-                Row(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(start = 16.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = tab.title + if (tab.dirty) " •" else "",
-                        modifier = Modifier.weight(1f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Open tabs",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (tabsMenuOpen) {
+            )
+            if (tabsMenuOpen && !titleRenaming) {
                 TabsDropdown(
                     state = state,
                     controller = controller,
                     anchorBottomPx = titleBottomPx,
+                    sidebarInset = sidebarInset,
                     onDismiss = {
                         tabsMenuOpen = false
                         controller.popupCover = false
@@ -1982,6 +2632,7 @@ private fun ViewHeader(
                     icon = if (preview) EditThreeIcon else BookOpenIcon,
                     description = if (preview) "Edit view" else "Reading view",
                 ) {
+                    controller.dismissTitleRename()
                     controller.setEditorMode(if (preview) EditorMode.Source else EditorMode.Preview)
                 }
                 Box {
@@ -1989,6 +2640,7 @@ private fun ViewHeader(
                         icon = Icons.Default.MoreVert,
                         description = "More options",
                     ) {
+                        controller.dismissTitleRename()
                         onHideKeyboard()
                         controller.popupCover = true
                         menuOpen = true
@@ -2018,22 +2670,47 @@ private fun FloatingIconButton(
     modifier: Modifier = Modifier
         .size(44.dp),
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    fillOnLongPress: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (fillOnLongPress) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 3.dp,
         shadowElevation = 4.dp,
     ) {
-        IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
-            Icon(
-                icon,
-                contentDescription = description,
-                modifier = Modifier.size(24.dp),
-                tint = tint,
-            )
+        if (onLongClick == null) {
+            IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    icon,
+                    contentDescription = description,
+                    modifier = Modifier.size(24.dp),
+                    tint = tint,
+                )
+            }
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = description,
+                    modifier = Modifier.size(24.dp),
+                    tint = if (fillOnLongPress) MaterialTheme.colorScheme.onPrimary else tint,
+                )
+            }
         }
     }
 }
@@ -2263,6 +2940,14 @@ private fun NoteActionItems(
     }
     if (tab.language == null) {
         DropdownMenuItem(
+            text = { Text("Add property") },
+            onClick = { onDismiss(); controller.requestAddProperty() },
+        )
+        DropdownMenuItem(
+            text = { Text("Properties source") },
+            onClick = { onDismiss(); controller.showPropertiesSource() },
+        )
+        DropdownMenuItem(
             text = { Text("Outline") },
             onClick = { onDismiss(); controller.toggleDrawer(Drawer.Right) },
         )
@@ -2327,6 +3012,7 @@ private fun EditorScrollbar(
     state: MutableState<Pair<Float, Float>>,
     imeBottomPx: Float,
 ) {
+    android.util.Log.d("RecompDbg", "EditorScrollbar")
     Canvas(Modifier.fillMaxSize()) {
         val (scroll, max) = state.value
         if (max <= 0.5f) return@Canvas
@@ -2353,6 +3039,167 @@ private fun EditorScrollbar(
 
 // --------------------------------------------------------------------- source
 
+/** One note a property value can link to, addressed by its vault path. */
+private data class LinkTarget(
+    /** Note name shown first in the suggester. */
+    val name: String,
+    /** Folder part of the vault path, empty for root notes. */
+    val folder: String,
+    /** Vault-relative path without the extension, written in the link. */
+    val insert: String,
+    /** Full note path used to open the link. */
+    val path: String,
+)
+
+/** One autocomplete row: title, optional folder line and replacement text. */
+private data class PropertySuggestion(
+    val label: String,
+    val text: String,
+    val detail: String = "",
+)
+
+private fun noteLinkTargets(notes: List<NoteItem>): List<LinkTarget> =
+    notes
+        .mapNotNull { note ->
+            val relative = note.path.removeSuffix(".${note.extension}")
+            if (relative.isEmpty()) {
+                null
+            } else {
+                LinkTarget(
+                    name = note.basename,
+                    folder = relative.substringBeforeLast('/', ""),
+                    insert = relative,
+                    path = note.path,
+                )
+            }
+        }
+        .distinctBy { it.insert.lowercase() }
+
+/** Resolves a wikilink value to a note path, by path or unique basename. */
+internal fun resolveNoteLink(raw: String, notes: List<NoteItem>): String? {
+    val target = raw
+        .removePrefix("[[")
+        .removeSuffix("]]")
+        .substringBefore('|')
+        .substringBefore('#')
+        .trim()
+    if (target.isEmpty()) return null
+    notes.firstOrNull {
+        it.path.equals(target, ignoreCase = true) ||
+            it.path.removeSuffix(".${it.extension}").equals(target, ignoreCase = true)
+    }?.let { return it.path }
+    val byName = notes.filter { it.basename.equals(target, ignoreCase = true) }
+    return if (byName.size == 1) byName[0].path else null
+}
+
+private fun noteTags(text: String): List<String> =
+    Regex("#([\\p{L}\\p{N}_/-]+)")
+        .findAll(text)
+        .map { it.groupValues[1] }
+        .distinct()
+        .toList()
+
+/**
+ * Key autocomplete from existing property names; value autocomplete for
+ * links from note paths and for tags (`#...`) from note tags.
+ */
+private fun propertySuggestions(
+    edit: PropertyInlineUi,
+    keys: List<String>,
+    tags: List<String>,
+    links: List<LinkTarget>,
+): List<PropertySuggestion> {
+    val text = edit.text
+    if (edit.field == "key") {
+        val prefix = text.trim().lowercase()
+        if (prefix.isEmpty()) return emptyList()
+        return keys
+            .filter {
+                it.lowercase().startsWith(prefix) && it.lowercase() != prefix
+            }
+            .take(6)
+            .map { PropertySuggestion(it, it) }
+    }
+    if (edit.type != "text") return emptyList()
+    return completionSuggestions(text, links, tags)
+}
+
+/** Link and tag completions for a scalar or list-item input. */
+private fun completionSuggestions(
+    text: String,
+    links: List<LinkTarget>,
+    tags: List<String>,
+): List<PropertySuggestion> {
+    val linkStart = text.lastIndexOf("[[")
+    if (linkStart >= 0 && text.indexOf("]]", linkStart) < 0) {
+        val query = text.substring(linkStart + 2)
+        if (query.contains('|') || query.contains(']')) return emptyList()
+        return rankedLinks(query, links).map { target ->
+            PropertySuggestion(
+                target.name,
+                text.substring(0, linkStart) + "[[" + target.insert + "]]",
+                target.folder,
+            )
+        }
+    }
+    val tag = Regex("#([\\p{L}\\p{N}_/-]*)$").find(text)
+    if (tag != null) {
+        val query = tag.groupValues[1]
+        return tags
+            .filter {
+                it.contains(query, ignoreCase = true) &&
+                    !it.equals(query, ignoreCase = true)
+            }
+            .take(6)
+            .map { name ->
+                PropertySuggestion("#$name", text.substring(0, tag.range.first) + "#" + name)
+            }
+    }
+    // Obsidian-style quick search: typing a plain word lists matching notes
+    // and picking one inserts the wikilink, so "[[" never has to be typed.
+    val query = text.trim()
+    if (query.isEmpty() || query.contains('[') || query.contains(']')) return emptyList()
+    return rankedLinks(query, links).map { target ->
+        PropertySuggestion(target.name, "[[" + target.insert + "]]", target.folder)
+    }
+}
+
+/**
+ * Quick-search ordering: the exact path, then paths starting with the query,
+ * then substring matches; shorter paths win inside a rank.
+ */
+private fun rankedLinks(query: String, links: List<LinkTarget>): List<LinkTarget> {
+    val needle = query.trim().lowercase()
+    if (needle.isEmpty()) return emptyList()
+    return links
+        .asSequence()
+        .distinctBy { it.insert.lowercase() }
+        .mapNotNull { target ->
+            val name = target.name.lowercase()
+            val path = target.insert.lowercase()
+            val rank = when {
+                name == needle -> 0
+                name.startsWith(needle) -> 1
+                name.contains(needle) -> 2
+                path.startsWith(needle) -> 3
+                path.contains(needle) -> 4
+                else -> null
+            }
+            if (rank == null) null else Triple(rank, target.name.length, target)
+        }
+        .sortedWith(
+            compareBy(
+                { it.first },
+                { it.second },
+                { it.third.name.lowercase() },
+                { it.third.insert.lowercase() },
+            ),
+        )
+        .map { it.third }
+        .take(6)
+        .toList()
+}
+
 @Composable
 private fun SourceEditor(
     state: EditorSlice,
@@ -2366,6 +3213,7 @@ private fun SourceEditor(
     topInsetPx: Float,
     bottomInsetPx: Float,
     preview: Boolean,
+    resizeFrozen: Boolean,
     onScroll: (Float, Float, Boolean) -> Unit,
     onViewReady: (NativeEditorView) -> Unit,
     onCaretPlaced: () -> Unit,
@@ -2373,45 +3221,1578 @@ private fun SourceEditor(
     highlightCurrentLine: Boolean,
     highlightWrappedLineInGutter: Boolean,
 ) {
-    AndroidView(
-        factory = { context ->
-            NativeEditorView(
-                context = context,
-                onTextChanged = { text, selection ->
-                    controller.updateNativeEditor(text, selection)
-                },
-                idleBottomInsetPx = bottomInsetPx,
-            ).also { view ->
-                controller.attachEditorView(view)
-                view.setOnTabFrameShown { shownPath -> controller.onTabFrameShown(shownPath) }
-                view.setOnHistoryChanged { canUndo, canRedo ->
-                    controller.setEditorHistoryState(canUndo, canRedo)
-                }
-                view.setOnSelectionToolbarChange(onSelectionToolbarChange)
-                onViewReady(view)
+    android.util.Log.d("RecompDbg", "SourceEditor")
+    // The strip an edge overscroll reveals must match the native editor paint.
+    val palette = LocalVibecodiumPalette.current
+    val clipboard = LocalClipboardManager.current
+    val editorBackground = palette.background.toArgb()
+    var inlineEdit by remember(tab.path) { mutableStateOf<PropertyInlineUi?>(null) }
+    var listEdit by remember(tab.path) { mutableStateOf<PropertyInlineUi?>(null) }
+    var dateEdit by remember(tab.path) { mutableStateOf<PropertyInlineUi?>(null) }
+    var typeMenu by remember(tab.path) { mutableStateOf<PropertyTypeMenuUi?>(null) }
+    var propertyMenu by remember(tab.path) { mutableStateOf<PropertyContextUi?>(null) }
+    var pendingAdd by remember(tab.path) { mutableStateOf<PropertyInlineUi?>(null) }
+    var listDraft by remember(tab.path) { mutableStateOf("") }
+    val latestInline by rememberUpdatedState(inlineEdit)
+    val latestList by rememberUpdatedState(listEdit)
+    val latestTypeMenu by rememberUpdatedState(typeMenu)
+    // Plain holder, not Compose state: writing it from the scroll callback
+    // would re-run AndroidView.update on every scroll tick, which re-registers
+    // setOnScrollChanged and fires a spurious non-user scroll event.
+    val lastScrollY = remember(tab.path) { floatArrayOf(0f) }
+    val currentPath by rememberUpdatedState(tab.path)
+    var editorView by remember(tab.path) { mutableStateOf<NativeEditorView?>(null) }
+
+    // Tell the core before the IME animates: its inset handler must not scroll
+    // to the native caret while a property cell owns the input.
+    val syncPropertyEditingFlag: () -> Unit = {
+        editorView?.setPropertyEditingActive(
+            inlineEdit != null || listEdit != null || dateEdit != null,
+        )
+    }
+
+    // The field is the only text input; the native canvas keeps painting the
+    // property block. On commit the core rewrites the YAML line through undo.
+    // A fresh add opens its value field right away, like Obsidian's add row.
+    val commitInline: (PropertyInlineUi, Boolean) -> Unit = commit@{ expected, resumeValue ->
+        val edit = inlineEdit ?: return@commit
+        // A late focus-loss callback from a field that was already replaced
+        // must not commit the newly opened row.
+        if (edit.index != expected.index ||
+            edit.field != expected.field ||
+            edit.isNew != expected.isNew
+        ) {
+            return@commit
+        }
+        val view = editorView ?: return@commit
+        val key = (if (edit.field == "key") edit.text else edit.key).trim()
+        if (key.isEmpty()) {
+            if (edit.isNew) {
+                // Abandoning an empty new property is not an error.
+                inlineEdit = null
+                return@commit
             }
-        },
-        modifier = Modifier.fillMaxSize(),
-        onRelease = { view ->
-            view.setOnSelectionToolbarChange(null)
-            controller.attachEditorView(null)
-        },
-        update = { view ->
-            view.setOnSelectionToolbarChange(onSelectionToolbarChange)
-            view.setTopInset(topInsetPx)
-            view.setBottomInset(bottomInsetPx)
-            view.setOnScrollChanged(onScroll)
-            view.setOnCaretPlaced(onCaretPlaced)
-            view.setEditorPreview(preview)
-            view.setEditorFont(editorFontDp, AppSettingsJson.editorLineDp(editorFontDp))
-            view.setEditorCodeFont(codeFontDp)
-            view.setEditorFonts(textFontFace, codeFontFace)
-            view.setEditorHeadings(headings)
-            view.setEditorCurrentLineHighlight(highlightCurrentLine)
-            view.setEditorGutterWrappedLineHighlight(highlightWrappedLineInGutter)
-            view.setEditor(tab.text, tab.selection, tab.language, tab.path)
-        },
+            controller.showMessage("Property name cannot be empty")
+            return@commit
+        }
+        if (edit.field == "value" &&
+            edit.type == "number" &&
+            edit.text.isNotBlank() &&
+            edit.text.toDoubleOrNull() == null
+        ) {
+            controller.showMessage("Enter a valid number")
+            return@commit
+        }
+        val exclude = if (edit.isNew) -1 else edit.index
+        when (view.propertyKeyState(key, exclude)) {
+            1 -> {
+                controller.showMessage("Property name cannot be empty")
+                return@commit
+            }
+            2 -> {
+                controller.showMessage("A property with this name already exists")
+                return@commit
+            }
+        }
+        var written = -1
+        if (edit.field == "key" && !edit.isNew) {
+            // Rename in place: value spelling, lists and block items survive.
+            if (!view.renameProperty(edit.index, key)) {
+                controller.showMessage("Could not rename the property")
+                return@commit
+            }
+            controller.movePropertyType(edit.key, key)
+            written = edit.index
+        } else {
+            val value = when {
+                edit.field == "key" -> if (edit.assigned) {
+                    when (edit.type) {
+                        "list" -> "[]"
+                        "number" -> "0"
+                        "checkbox" -> "false"
+                        "date" -> LocalDate.now().toString()
+                        else -> ""
+                    }
+                } else {
+                    // Automatic: the empty value infers Text.
+                    ""
+                }
+                edit.type == "list" -> listYaml(edit.items)
+                edit.type == "text" -> if (edit.assigned) edit.text else quoteYaml(edit.text)
+                else -> edit.text
+            }
+            written = view.applyProperty(edit.index, key, value)
+            if (written < 0) {
+                controller.showMessage("Could not update the property")
+                return@commit
+            }
+            if (edit.isNew && edit.assigned) {
+                controller.assignPropertyType(key, edit.type)
+            }
+        }
+        inlineEdit = null
+        if (resumeValue && edit.isNew && written >= 0) {
+            view.propertyInline(written, "value")?.let { next ->
+                when (next.type) {
+                    "list" -> {
+                        listDraft = ""
+                        listEdit = next
+                    }
+                    "date" -> dateEdit = next
+                    "checkbox" -> Unit
+                    else -> inlineEdit = next
+                }
+            }
+        }
+        syncPropertyEditingFlag()
+    }
+
+    /** Writes a list item still sitting in the add field, then closes it. */
+    val commitListDraft: () -> Unit = {
+        val active = listEdit
+        if (active != null) {
+            val text = listDraft.trim()
+            if (text.isNotEmpty()) {
+                val item = if (active.tag) text.trimStart('#') else text
+                val items = active.items + item
+                editorView?.applyProperty(active.index, active.key, listYaml(items))
+            }
+            listEdit = null
+        }
+        listDraft = ""
+        syncPropertyEditingFlag()
+    }
+
+    /** Confirms whatever property field is open; tapping the note uses this. */
+    val commitPropertyEdit: () -> Unit = {
+        inlineEdit?.let { commitInline(it, false) }
+        commitListDraft()
+        dateEdit = null
+        typeMenu = null
+        propertyMenu = null
+        pendingAdd = null
+        syncPropertyEditingFlag()
+    }
+
+    val closePanels: (Boolean) -> Unit = { commit ->
+        if (commit) {
+            commitPropertyEdit()
+        } else {
+            inlineEdit = null
+            listEdit = null
+            listDraft = ""
+        }
+        dateEdit = null
+        typeMenu = null
+        propertyMenu = null
+        pendingAdd = null
+        syncPropertyEditingFlag()
+    }
+
+    val openPayload: (PropertyInlineUi) -> Unit = { payload ->
+        closePanels(true)
+        when {
+            payload.field == "value" && payload.type == "list" -> {
+                listDraft = ""
+                listEdit = payload
+            }
+            payload.field == "value" && payload.type == "date" -> dateEdit = payload
+            else -> inlineEdit = payload
+        }
+        syncPropertyEditingFlag()
+    }
+
+    val openAddTypeMenu: (PropertyInlineUi) -> Unit = { payload ->
+        closePanels(false)
+        pendingAdd = payload
+        typeMenu = PropertyTypeMenuUi(
+            index = -1,
+            type = "text",
+            inferred = "text",
+            reserved = false,
+            assigned = false,
+            warning = false,
+            checked = false,
+            value = "",
+            key = "",
+            x = payload.x,
+            y = payload.y,
+            height = payload.height,
+            fontPx = payload.fontPx,
+            cardRgb = payload.cardRgb,
+        )
+    }
+
+    val openPropertyInline = rememberUpdatedState<(PropertyInlineUi) -> Unit> { payload ->
+        if (payload.isNew) openAddTypeMenu(payload) else openPayload(payload)
+    }
+    val openPropertyTypeMenu = rememberUpdatedState<(PropertyTypeMenuUi) -> Unit> { menu ->
+        closePanels(true)
+        typeMenu = menu
+    }
+    val openPropertyContext = rememberUpdatedState<(PropertyContextUi) -> Unit> { menu ->
+        closePanels(true)
+        propertyMenu = menu
+    }
+
+    val keyPool = remember(
+        inlineEdit?.field,
+        inlineEdit?.index,
+        inlineEdit?.isNew,
+        editorView,
+    ) {
+        if (inlineEdit?.field == "key") {
+            val current = editorView?.propertyKeys().orEmpty()
+            (current + controller.propertyTypeKeys()).distinctBy { it.lowercase() }
+        } else {
+            emptyList()
+        }
+    }
+    val knownTags = remember(tab.text, editorView) {
+        (editorView?.propertyTags().orEmpty() + noteTags(tab.text)).distinct()
+    }
+    val linkTargets = remember(controller.state.notes) {
+        noteLinkTargets(controller.state.notes)
+    }
+    val suggestions = remember(inlineEdit, keyPool, knownTags, linkTargets) {
+        inlineEdit?.let {
+            propertySuggestions(it, keyPool, knownTags, linkTargets)
+        } ?: emptyList()
+    }
+
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        AndroidView(
+            factory = { context ->
+                NativeEditorView(
+                    context = context,
+                    onTextChanged = { text, selection ->
+                        controller.updateNativeEditor(text, selection)
+                    },
+                    idleBottomInsetPx = bottomInsetPx,
+                    onPropertyInline = { payload ->
+                        openPropertyInline.value(payload)
+                    },
+                    onPropertyTypeMenu = { menu ->
+                        openPropertyTypeMenu.value(menu)
+                    },
+                    onPropertiesCollapsedChanged = { collapsed ->
+                        controller.setPropertiesCollapsed(collapsed)
+                    },
+                    onPropertyContext = { context ->
+                        openPropertyContext.value(context)
+                    },
+                    onOpenLink = { target ->
+                        resolveNoteLink(target, controller.state.notes)?.let { path ->
+                            controller.openNote(path)
+                        }
+                    },
+                ).also { view ->
+                    editorView = view
+                    view.setEditorBackground(editorBackground)
+                    controller.attachEditorView(view)
+                    view.setOnTabFrameShown { shownPath -> controller.onTabFrameShown(shownPath) }
+                    view.setOnHistoryChanged { canUndo, canRedo ->
+                        controller.setEditorHistoryState(canUndo, canRedo)
+                    }
+                    view.setOnSelectionToolbarChange(onSelectionToolbarChange)
+                    onViewReady(view)
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { view ->
+                view.setOnSelectionToolbarChange(null)
+                controller.attachEditorView(null)
+                if (editorView === view) editorView = null
+                inlineEdit = null
+                listEdit = null
+                dateEdit = null
+                typeMenu = null
+                propertyMenu = null
+                pendingAdd = null
+            },
+            update = { view ->
+                editorView = view
+                view.setEditorBackground(editorBackground)
+                view.setOnSelectionToolbarChange(onSelectionToolbarChange)
+                view.setTopInset(topInsetPx)
+                view.setBottomInset(bottomInsetPx)
+                view.setOnScrollChanged { y, max, user ->
+                    onScroll(y, max, user)
+                    // Overlays are positioned in editor coordinates. Applying
+                    // the scroll delta keeps them glued to their rows while the
+                    // user scrolls the note.
+                    val delta = y - lastScrollY[0]
+                    lastScrollY[0] = y
+                    if (delta != 0f) {
+                        inlineEdit?.let { inlineEdit = it.copy(y = it.y - delta) }
+                        listEdit?.let { listEdit = it.copy(y = it.y - delta) }
+                        typeMenu?.let { typeMenu = it.copy(y = it.y - delta) }
+                    }
+                }
+                view.setOnCaretPlaced(onCaretPlaced)
+                // A tap in the note confirms an open property cell before the
+                // caret moves into the text.
+                view.setOnEditorTap { commitPropertyEdit() }
+                view.setResizeFrozen(resizeFrozen)
+                view.setEditorPreview(preview)
+                view.setEditorFont(editorFontDp, AppSettingsJson.editorLineDp(editorFontDp))
+                view.setEditorCodeFont(codeFontDp)
+                view.setEditorFonts(textFontFace, codeFontFace)
+                view.setEditorHeadings(headings)
+                view.setEditorCurrentLineHighlight(highlightCurrentLine)
+                view.setEditorGutterWrappedLineHighlight(highlightWrappedLineInGutter)
+                view.setEditor(
+                    tab.text,
+                    tab.selection,
+                    tab.language,
+                    tab.path,
+                    controller.propertiesCollapsed(),
+                )
+            },
+        )
+        val addingProperty = inlineEdit?.let { it.index < 0 } == true
+        LaunchedEffect(addingProperty, inlineEdit?.type, editorView) {
+            editorView?.setPropertiesAddActive(addingProperty)
+            if (addingProperty) {
+                inlineEdit?.type?.let { editorView?.setAddPropertyType(it) }
+            }
+        }
+        val propertyEditing = inlineEdit != null || listEdit != null ||
+            dateEdit != null || typeMenu != null || propertyMenu != null
+        LaunchedEffect(propertyEditing, editorView) {
+            if (propertyEditing) {
+                editorView?.suspendPropertyEditing()
+            } else {
+                editorView?.resumePropertyEditing()
+            }
+        }
+        inlineEdit?.let { edit ->
+            InlinePropertyField(
+                edit = edit,
+                numeric = edit.field == "value" && edit.type == "number",
+                suggestions = suggestions,
+                onSuggestion = { suggestion ->
+                    inlineEdit = inlineEdit?.copy(
+                        text = suggestion.text,
+                        revision = (inlineEdit?.revision ?: 0) + 1,
+                    )
+                },
+                // Opening the type menu on a new row must not commit the add.
+                commitOnBlur = !(edit.isNew && typeMenu?.index == -1),
+                onTypeClick = if (edit.isNew) {
+                    {
+                        typeMenu = PropertyTypeMenuUi(
+                            index = -1,
+                            type = edit.type,
+                            inferred = if (edit.assigned) edit.type else "text",
+                            reserved = false,
+                            assigned = edit.assigned,
+                            warning = false,
+                            checked = false,
+                            value = edit.value,
+                            key = edit.text,
+                            x = edit.x,
+                            y = edit.y,
+                            height = edit.height,
+                            fontPx = edit.fontPx,
+                            cardRgb = edit.cardRgb,
+                        )
+                    }
+                } else {
+                    null
+                },
+                onChange = { text ->
+                    if (inlineEdit == edit) inlineEdit = edit.copy(text = text)
+                },
+                onCommit = { commitInline(edit, true) },
+            )
+        }
+        listEdit?.let { edit ->
+            ListPropertyEditor(
+                edit = edit,
+                links = linkTargets,
+                tags = knownTags,
+                onCommit = { items ->
+                    editorView?.applyProperty(edit.index, edit.key, listYaml(items))
+                    listEdit = listEdit?.copy(items = items)
+                },
+                onDraftChange = { listDraft = it },
+                onOpenLink = { item ->
+                    resolveNoteLink(item, controller.state.notes)?.let { path ->
+                        controller.openNote(path)
+                    }
+                },
+            )
+        }
+        dateEdit?.let { edit ->
+            PropertyDateDialog(
+                edit = edit,
+                onPick = { value ->
+                    editorView?.applyProperty(edit.index, edit.key, value)
+                    dateEdit = null
+                },
+                onDismiss = { dateEdit = null },
+            )
+        }
+        typeMenu?.let { menu ->
+            PropertyTypeMenu(
+                menu = menu,
+                onSelect = { type ->
+                    if (menu.index < 0) {
+                        val pending = pendingAdd
+                        if (pending != null) {
+                            pendingAdd = null
+                            inlineEdit = pending.copy(
+                                type = type ?: "text",
+                                assigned = type != null,
+                            )
+                        } else {
+                            inlineEdit = inlineEdit?.copy(
+                                type = type ?: "text",
+                                assigned = type != null,
+                            )
+                        }
+                        syncPropertyEditingFlag()
+                    } else {
+                        // Vault-wide assignment; the value is not rewritten.
+                        controller.assignPropertyType(menu.key, type)
+                    }
+                    typeMenu = null
+                },
+                onEditKey = {
+                    editorView?.propertyInline(menu.index, "key")?.let { openPayload(it) }
+                },
+                onEditValue = {
+                    if (menu.type == "checkbox") {
+                        editorView?.applyProperty(
+                            menu.index,
+                            menu.key,
+                            (!menu.checked).toString(),
+                        )
+                    } else {
+                        editorView?.propertyInline(menu.index, "value")?.let { openPayload(it) }
+                    }
+                    typeMenu = null
+                },
+                onCopyKey = {
+                    clipboard.setText(AnnotatedString(menu.key))
+                    typeMenu = null
+                },
+                onCopyValue = {
+                    clipboard.setText(AnnotatedString(menu.value))
+                    typeMenu = null
+                },
+                onMoveUp = {
+                    editorView?.moveProperty(menu.index, -1)
+                    typeMenu = null
+                },
+                onMoveDown = {
+                    editorView?.moveProperty(menu.index, 1)
+                    typeMenu = null
+                },
+                onRemove = {
+                    if (menu.index < 0) {
+                        inlineEdit = null
+                        pendingAdd = null
+                    } else {
+                        editorView?.deleteProperty(menu.index)
+                    }
+                    typeMenu = null
+                },
+                onDismiss = { typeMenu = null },
+            )
+        }
+        propertyMenu?.let { menu ->
+            PropertyContextMenu(
+                menu = menu,
+                onEditKey = {
+                    editorView?.propertyInline(menu.index, "key")?.let { openPayload(it) }
+                },
+                onEditValue = {
+                    if (menu.type == "checkbox") {
+                        editorView?.applyProperty(
+                            menu.index,
+                            menu.key,
+                            (!menu.checked).toString(),
+                        )
+                        propertyMenu = null
+                    } else {
+                        editorView?.propertyInline(menu.index, "value")?.let { openPayload(it) }
+                    }
+                },
+                onType = {
+                    editorView?.propertyTypeMenu(menu.index)?.let { typeMenu = it }
+                    propertyMenu = null
+                },
+                onCopyKey = {
+                    clipboard.setText(AnnotatedString(menu.key))
+                    propertyMenu = null
+                },
+                onCopyValue = {
+                    clipboard.setText(AnnotatedString(menu.value))
+                    propertyMenu = null
+                },
+                onMoveUp = {
+                    editorView?.moveProperty(menu.index, -1)
+                    propertyMenu = null
+                },
+                onMoveDown = {
+                    editorView?.moveProperty(menu.index, 1)
+                    propertyMenu = null
+                },
+                onRemove = {
+                    editorView?.deleteProperty(menu.index)
+                    propertyMenu = null
+                },
+                onDismiss = { propertyMenu = null },
+            )
+        }
+    }
+
+    val addRequest = controller.state.propertyAddRequest
+    LaunchedEffect(addRequest) {
+        if (addRequest == 0L) return@LaunchedEffect
+        controller.consumePropertyAddRequest()
+        val view = editorView ?: return@LaunchedEffect
+        val payload = view.beginAddProperty() ?: return@LaunchedEffect
+        openAddTypeMenu(payload)
+    }
+
+    // The IME shrinks the viewport after the field appears. Scroll just
+    // enough to keep the field above the keyboard instead of following the
+    // native caret into the note body.
+    val keyboardMarginPx = with(LocalDensity.current) { 40.dp.toPx() }
+    LaunchedEffect(
+        inlineEdit?.y,
+        inlineEdit?.height,
+        listEdit?.y,
+        listEdit?.height,
+        bottomInsetPx,
+        editorView,
+        keyboardMarginPx,
+    ) {
+        val view = editorView ?: return@LaunchedEffect
+        if (view.height <= 0) return@LaunchedEffect
+        val edit = inlineEdit ?: listEdit ?: return@LaunchedEffect
+        val overflow =
+            edit.y + edit.height - (view.height - bottomInsetPx - keyboardMarginPx)
+        if (overflow > 0f) view.scrollByPixels(overflow)
+    }
+
+    // The IME resizes the surface after the field appears; pull the rect once
+    // more so the field stays glued to its row.
+    LaunchedEffect(inlineEdit?.index, inlineEdit?.field, inlineEdit?.isNew) {
+        val edit = inlineEdit ?: return@LaunchedEffect
+        delay(320)
+        val current = inlineEdit
+        if (current != null && current.index == edit.index && current.field == edit.field) {
+            editorView?.propertyInline(current.index, current.field)?.let { fresh ->
+                if (inlineEdit == current) {
+                    inlineEdit = fresh.copy(
+                        type = current.type,
+                        items = current.items,
+                        tag = current.tag,
+                        reserved = current.reserved,
+                        assigned = current.assigned,
+                        warning = current.warning,
+                        text = current.text,
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(listEdit?.index) {
+        val edit = listEdit ?: return@LaunchedEffect
+        delay(320)
+        editorView?.propertyInline(edit.index, "value")?.let { fresh ->
+            if (listEdit?.index == edit.index) listEdit = fresh
+        }
+    }
+    LaunchedEffect(
+        inlineEdit?.index,
+        inlineEdit?.field,
+        inlineEdit?.isNew,
+        listEdit?.index,
+        listDraft,
+    ) {
+        controller.setBeforeTabSwitch(
+            if (inlineEdit == null && listEdit == null) {
+                null
+            } else {
+                { commitPropertyEdit() }
+            },
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose { controller.setBeforeTabSwitch(null) }
+    }
+}
+
+/** Exact lucide outlines for property type controls. */
+private fun lucideVector(name: String, pathData: String): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) { addPathNodes(pathData) }
+    }.build()
+
+private val TypeTextIcon = lucideVector(
+    "lucide-text",
+    "M17 6.1H3 M21 12.1H3 M15.1 18H3",
+)
+private val TypeListIcon = lucideVector(
+    "lucide-list",
+    "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01",
+)
+private val TypeNumberIcon = lucideVector(
+    "lucide-binary",
+    "M6 4h4v6H6z M14 14h4v6h-4z M6 20h4 M14 10h4 M6 14h2v6 M14 4h2v6",
+)
+private val TypeCheckboxIcon = lucideVector(
+    "lucide-square-check",
+    "M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11",
+)
+private val TypeDateIcon = lucideVector(
+    "lucide-calendar",
+    "M8 2v4 M16 2v4 M3 10h18 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+)
+private val LucideTrashIcon = lucideVector(
+    "lucide-trash-2",
+    "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6",
+)
+private val LucideWarningIcon = lucideVector(
+    "lucide-triangle-alert",
+    "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01",
+)
+
+private fun typeIcon(type: String): ImageVector = when (type) {
+    "list" -> TypeListIcon
+    "number" -> TypeNumberIcon
+    "checkbox" -> TypeCheckboxIcon
+    "date" -> TypeDateIcon
+    else -> TypeTextIcon
+}
+
+/** Lucide path data for one property type. */
+private fun typeIconPath(type: String): String = when (type) {
+    "list" -> "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01"
+    "number" -> "M6 4h4v6H6z M14 14h4v6h-4z M6 20h4 M14 10h4 M6 14h2v6 M14 4h2v6"
+    "checkbox" -> "M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"
+    "date" -> "M8 2v4 M16 2v4 M3 10h18 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+    else -> "M17 6.1H3 M21 12.1H3 M15.1 18H3"
+}
+
+/** Draws a stroked lucide path; used where Icon vectors do not render. */
+@Composable
+private fun LucideStrokeIcon(
+    pathData: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    val path = remember(pathData) {
+        runCatching {
+            PathParser().parsePathString(pathData).toPath()
+        }.getOrNull()
+    }
+    Canvas(modifier) {
+        val shape = path ?: return@Canvas
+        // Draw a fixed 18dp glyph centered in the icon cell.
+        val glyph = 18.dp.toPx()
+        val offsetX = ((size.width - glyph) * 0.5f).coerceAtLeast(0f)
+        val offsetY = ((size.height - glyph) * 0.5f).coerceAtLeast(0f)
+        withTransform({
+            translate(offsetX, offsetY)
+            scale(glyph / 24f, glyph / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero)
+        }) {
+            drawPath(
+                path = shape,
+                color = tint,
+                style = Stroke(
+                    width = 1.75f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+    }
+}
+
+/** Compact type glyph used inside the add-property field and its menu. */
+@Composable
+private fun PropertyTypeGlyph(type: String, palette: ThemePalette) {
+    Icon(
+        typeIcon(type),
+        null,
+        Modifier.size(15.dp),
+        tint = palette.textMuted,
     )
+}
+
+/** Floating editor for one property key or value, painted over its row. */
+@Composable
+private fun InlinePropertyField(
+    edit: PropertyInlineUi,
+    numeric: Boolean,
+    suggestions: List<PropertySuggestion> = emptyList(),
+    onSuggestion: (PropertySuggestion) -> Unit = {},
+    commitOnBlur: Boolean = true,
+    onTypeClick: (() -> Unit)? = null,
+    onChange: (String) -> Unit,
+    onCommit: () -> Unit,
+) {
+    val palette = LocalVibecodiumPalette.current
+    val density = LocalDensity.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember(edit.index, edit.field, edit.isNew) { FocusRequester() }
+    var hadFocus by remember(edit.index, edit.field, edit.isNew) { mutableStateOf(false) }
+    var committed by remember(edit.index, edit.field, edit.isNew) { mutableStateOf(false) }
+    var suggestionDown by remember(edit.index, edit.field, edit.isNew) {
+        mutableStateOf(false)
+    }
+    val scope = rememberCoroutineScope()
+    var blurJob by remember(edit.index, edit.field, edit.isNew) {
+        mutableStateOf<Job?>(null)
+    }
+    val scheduleBlurCommit: () -> Unit = {
+        blurJob?.cancel()
+        blurJob = scope.launch {
+            delay(250)
+            if (!committed) {
+                committed = true
+                onCommit()
+                committed = false
+            }
+        }
+    }
+    var fieldValue by remember(edit.index, edit.field, edit.isNew, edit.revision) {
+        // Start with the caret at the end, ready to append or backspace.
+        mutableStateOf(TextFieldValue(edit.text, TextRange(edit.text.length)))
+    }
+    val card = Color(0xFF000000.toInt() or (edit.cardRgb and 0xFFFFFF))
+    val fontSize = with(density) { edit.fontPx.toSp() }
+    Column(
+        Modifier
+            .offset { IntOffset(edit.x.roundToInt(), edit.y.roundToInt()) }
+            .width(with(density) { edit.width.toDp() }),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(with(density) { edit.height.toDp() })
+                .clip(RoundedCornerShape(3.dp))
+                .background(card)
+                .border(
+                    1.dp,
+                    palette.accent.copy(alpha = 0.65f),
+                    RoundedCornerShape(3.dp),
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+        // The add row paints its own type icon on the canvas; the field only
+        // covers the key column, like editing an existing property.
+        BasicTextField(
+            value = fieldValue,
+            onValueChange = { next ->
+                fieldValue = next
+                onChange(next.text)
+            },
+            textStyle = TextStyle(color = palette.text, fontSize = fontSize),
+            cursorBrush = SolidColor(palette.accent),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (!committed) {
+                        blurJob?.cancel()
+                        committed = true
+                        onCommit()
+                        committed = false
+                    }
+                },
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                // Keep the caret off the border, like a padded table cell.
+                .padding(start = 8.dp, end = 6.dp)
+                .focusRequester(focusRequester)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Enter || event.key == Key.Tab)
+                    ) {
+                        if (!committed) {
+                            blurJob?.cancel()
+                            committed = true
+                            onCommit()
+                            committed = false
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .onFocusChanged { state ->
+                    if (state.isFocused) {
+                        hadFocus = true
+                    } else if (
+                        hadFocus && commitOnBlur && !committed && !suggestionDown
+                    ) {
+                        if (suggestions.isNotEmpty()) {
+                            scheduleBlurCommit()
+                        } else {
+                            committed = true
+                            onCommit()
+                            committed = false
+                        }
+                    }
+                },
+        )
+        }
+        if (suggestions.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(card)
+                    .border(
+                        1.dp,
+                        palette.accent.copy(alpha = 0.4f),
+                        RoundedCornerShape(6.dp),
+                    ),
+            ) {
+                suggestions.forEach { suggestion ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .pointerInput(suggestion) {
+                                detectTapGestures(
+                                    onPress = {
+                                        blurJob?.cancel()
+                                        suggestionDown = true
+                                        tryAwaitRelease()
+                                        suggestionDown = false
+                                    },
+                                    onTap = {
+                                        blurJob?.cancel()
+                                        onSuggestion(suggestion)
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            suggestion.label,
+                            color = palette.text,
+                            fontSize = fontSize,
+                            maxLines = 1,
+                        )
+                        if (suggestion.detail.isNotEmpty()) {
+                            Text(
+                                suggestion.detail,
+                                color = palette.textMuted,
+                                fontSize = (fontSize.value * 0.82f).sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(focusRequester) {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
+    LaunchedEffect(edit.type) {
+        if (edit.isNew) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+    LaunchedEffect(edit.revision) {
+        if (edit.revision > 0) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { blurJob?.cancel() }
+    }
+}
+
+/** Quotes a scalar so the core parser reports a Text property. */
+private fun quoteYaml(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+/** YAML flow list; quotes keep wikilinks and commas intact. */
+private fun listYaml(items: List<String>): String =
+    items.joinToString(separator = ", ", prefix = "[", postfix = "]") { item ->
+        "\"" + item.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    }
+
+/**
+ * List property value widget: pills with an add field, matching Obsidian's
+ * mobile list rows. Every add/remove/edit is written through the core undo
+ * stack immediately.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ListPropertyEditor(
+    edit: PropertyInlineUi,
+    links: List<LinkTarget>,
+    tags: List<String>,
+    onCommit: (List<String>) -> Unit,
+    onDraftChange: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
+) {
+    val palette = LocalVibecodiumPalette.current
+    val density = LocalDensity.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var items by remember(edit.index) { mutableStateOf(edit.items) }
+    var draft by remember(edit.index) { mutableStateOf("") }
+    var editValue by remember(edit.index) { mutableStateOf(TextFieldValue("", TextRange(0))) }
+    var editing by remember(edit.index) { mutableStateOf(-1) }
+    var addFocused by remember(edit.index) { mutableStateOf(false) }
+    var editFocused by remember(edit.index, editing) { mutableStateOf(false) }
+    var suggestionDown by remember(edit.index) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var blurJob by remember(edit.index) { mutableStateOf<Job?>(null) }
+    val addFocus = remember(edit.index) { FocusRequester() }
+    val editFocus = remember(edit.index) { FocusRequester() }
+    val card = Color(0xFF000000.toInt() or (edit.cardRgb and 0xFFFFFF))
+    val fontSize = with(density) { edit.fontPx.toSp() }
+    val rowScroll = rememberScrollState()
+
+    fun setDraft(value: String) {
+        draft = value
+        onDraftChange(value)
+    }
+
+    fun commit(next: List<String>) {
+        items = next
+        onCommit(next)
+    }
+
+    fun clean(item: String): String =
+        if (edit.tag) item.trimStart('#') else item
+
+    fun isLink(item: String): Boolean =
+        item.startsWith("[[") && item.endsWith("]]")
+
+    fun label(item: String): String = when {
+        edit.tag && !item.startsWith('#') -> "#$item"
+        isLink(item) -> {
+            // Obsidian shows the alias or the note name, not the vault path.
+            val inner = item.removePrefix("[[").removeSuffix("]]")
+            val parts = inner.split('|', limit = 2)
+            val target = parts[0].trim()
+            val alias = parts.getOrNull(1)?.trim().orEmpty()
+            alias.ifEmpty {
+                target.substringAfterLast('/').removeSuffix(".md")
+            }
+        }
+        else -> item
+    }
+
+    fun beginEdit(index: Int, text: String) {
+        editing = index
+        editValue = TextFieldValue(text, TextRange(text.length))
+        setDraft("")
+    }
+
+    fun commitDraft() {
+        val text = clean(draft.trim())
+        if (text.isNotEmpty()) commit(items + text)
+        setDraft("")
+    }
+
+    fun scheduleBlurCommit() {
+        blurJob?.cancel()
+        blurJob = scope.launch {
+            delay(250)
+            if (editing == -1 && draft.isNotBlank()) commitDraft()
+        }
+    }
+
+    val suggestions = remember(draft, links, tags, edit.tag) {
+        if (edit.tag) {
+            val query = draft.trim()
+            if (query.isEmpty()) {
+                emptyList()
+            } else {
+                tags
+                    .filter {
+                        it.startsWith(query, ignoreCase = true) &&
+                            !it.equals(query, ignoreCase = true)
+                    }
+                    .take(6)
+                    .map { PropertySuggestion("#$it", it) }
+            }
+        } else {
+            completionSuggestions(draft, links, tags)
+        }
+    }
+
+    Column(
+        Modifier
+            .offset { IntOffset(edit.x.roundToInt(), edit.y.roundToInt()) }
+            .width(with(density) { edit.width.toDp() }),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(with(density) { edit.height.toDp() })
+                .clip(RoundedCornerShape(3.dp))
+                .background(card)
+                .border(
+                    1.dp,
+                    palette.accent.copy(alpha = 0.65f),
+                    RoundedCornerShape(3.dp),
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .horizontalScroll(rowScroll)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEachIndexed { index, item ->
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(palette.surfaceAlt)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (editing == index) {
+                            BasicTextField(
+                                value = editValue,
+                                onValueChange = { editValue = it },
+                                textStyle = TextStyle(color = palette.text, fontSize = fontSize),
+                                cursorBrush = SolidColor(palette.accent),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = {
+                                    val next = items.toMutableList()
+                                    val text = clean(editValue.text.trim())
+                                    if (text.isEmpty()) next.removeAt(index) else next[index] = text
+                                    editing = -1
+                                    commit(next)
+                                    addFocus.requestFocus()
+                                }),
+                                modifier = Modifier
+                                    .width(90.dp)
+                                    .focusRequester(editFocus)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) {
+                                            editFocused = true
+                                        } else if (editFocused && editing == index) {
+                                            val next = items.toMutableList()
+                                            val text = clean(editValue.text.trim())
+                                            if (text.isEmpty()) next.removeAt(index) else next[index] = text
+                                            editing = -1
+                                            commit(next)
+                                        }
+                                    },
+                            )
+                        } else {
+                            val linked = isLink(item)
+                            Text(
+                                label(item),
+                                color = when {
+                                    linked -> palette.link
+                                    edit.tag -> palette.tag
+                                    else -> palette.text
+                                },
+                                fontSize = fontSize,
+                                textDecoration = if (linked) {
+                                    TextDecoration.Underline
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (linked) {
+                                                onOpenLink(item)
+                                            } else {
+                                                beginEdit(index, item)
+                                            }
+                                        },
+                                        onLongClick = { beginEdit(index, item) },
+                                    )
+                                    .padding(horizontal = 2.dp),
+                            )
+                            Text(
+                                "×",
+                                color = palette.textFaint,
+                                fontSize = fontSize,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .clickable {
+                                        val next = items.toMutableList()
+                                        next.removeAt(index)
+                                        commit(next)
+                                    },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                BasicTextField(
+                    value = if (editing == -1) draft else "",
+                    onValueChange = { if (editing == -1) setDraft(it) },
+                    textStyle = TextStyle(color = palette.text, fontSize = fontSize),
+                    cursorBrush = SolidColor(palette.accent),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        blurJob?.cancel()
+                        commitDraft()
+                        addFocus.requestFocus()
+                    }),
+                    modifier = Modifier
+                        .width(110.dp)
+                        .focusRequester(addFocus)
+                        .onFocusChanged { state ->
+                            if (state.isFocused) {
+                                addFocused = true
+                            } else if (
+                                addFocused && editing == -1 && draft.isNotBlank() &&
+                                !suggestionDown
+                            ) {
+                                if (suggestions.isNotEmpty()) {
+                                    scheduleBlurCommit()
+                                } else {
+                                    commitDraft()
+                                }
+                            }
+                        },
+                )
+            }
+        }
+        if (suggestions.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(card)
+                    .border(
+                        1.dp,
+                        palette.accent.copy(alpha = 0.4f),
+                        RoundedCornerShape(6.dp),
+                    ),
+            ) {
+                suggestions.forEach { suggestion ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .pointerInput(suggestion) {
+                                detectTapGestures(
+                                    onPress = {
+                                        blurJob?.cancel()
+                                        suggestionDown = true
+                                        tryAwaitRelease()
+                                        suggestionDown = false
+                                    },
+                                    onTap = {
+                                        blurJob?.cancel()
+                                        if (editing >= 0) {
+                                            val next = items.toMutableList()
+                                            next[editing] = suggestion.text
+                                            editing = -1
+                                            commit(next)
+                                        } else {
+                                            commit(items + suggestion.text)
+                                        }
+                                        setDraft("")
+                                        addFocus.requestFocus()
+                                        keyboard?.show()
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            suggestion.label,
+                            color = palette.text,
+                            fontSize = fontSize,
+                            maxLines = 1,
+                        )
+                        if (suggestion.detail.isNotEmpty()) {
+                            Text(
+                                suggestion.detail,
+                                color = palette.textMuted,
+                                fontSize = (fontSize.value * 0.82f).sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(rowScroll.maxValue) {
+        if (rowScroll.maxValue > 0) rowScroll.scrollTo(rowScroll.maxValue)
+    }
+    LaunchedEffect(addFocus) {
+        addFocus.requestFocus()
+        keyboard?.show()
+    }
+    LaunchedEffect(editing) {
+        if (editing >= 0) {
+            editFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { blurJob?.cancel() }
+    }
+}
+
+/** Date widget: Obsidian opens the platform date picker for date properties. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PropertyDateDialog(
+    edit: PropertyInlineUi,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initial = runCatching {
+        LocalDate.parse(edit.text)
+            .atStartOfDay()
+            .toInstant(ZoneOffset.UTC)
+            .toEpochMilli()
+    }.getOrNull()
+    val state = rememberDatePickerState(initialSelectedDateMillis = initial)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                val millis = state.selectedDateMillis
+                if (millis == null) {
+                    onDismiss()
+                } else {
+                    val date = Instant.ofEpochMilli(millis)
+                        .atZone(ZoneOffset.UTC)
+                        .toLocalDate()
+                        .toString()
+                    onPick(date)
+                }
+            }) { Text("OK") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    ) {
+        DatePicker(state = state)
+    }
+}
+
+/** One menu line with a fixed icon cell so every label starts at the same x. */
+@Composable
+private fun PropertyMenuRow(
+    label: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    icon: (@Composable () -> Unit)? = null,
+) {
+    val palette = LocalVibecodiumPalette.current
+    val error = MaterialTheme.colorScheme.error
+    val textColor = when {
+        danger -> error
+        enabled -> palette.text
+        else -> palette.textMuted.copy(alpha = 0.45f)
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            icon?.invoke()
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            color = textColor,
+            fontSize = 14.sp,
+            maxLines = 1,
+        )
+        if (selected) {
+            Icon(
+                Icons.Filled.Check,
+                null,
+                Modifier.size(16.dp),
+                tint = palette.accent,
+            )
+        }
+    }
+}
+
+/**
+ * Obsidian's property type menu, anchored at the row's left glyph. Reserved
+ * keys (tags/aliases) keep List selected and disable the other types.
+ */
+@Composable
+private fun PropertyTypeMenu(
+    menu: PropertyTypeMenuUi,
+    onSelect: (String?) -> Unit,
+    onEditKey: () -> Unit,
+    onEditValue: () -> Unit,
+    onCopyKey: () -> Unit,
+    onCopyValue: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalVibecodiumPalette.current
+    val error = MaterialTheme.colorScheme.error
+    Box(
+        Modifier
+            .offset { IntOffset(menu.x.roundToInt(), menu.y.roundToInt()) }
+            .size(1.dp),
+    ) {
+        val menuShape = RoundedCornerShape(12.dp)
+        DropdownMenu(
+            expanded = true,
+            onDismissRequest = onDismiss,
+            shape = menuShape,
+            border = BorderStroke(1.dp, palette.outline.copy(alpha = 0.9f)),
+        ) {
+            Column(
+                Modifier
+                    .width(264.dp)
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (menu.warning) {
+                    Text(
+                        "Value does not match the assigned type",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        color = error,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (menu.index >= 0) {
+                    PropertyMenuRow(
+                        label = "Edit key",
+                        onClick = onEditKey,
+                        icon = {
+                            LucideStrokeIcon(
+                                "M12 20h9 M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z",
+                                palette.textMuted,
+                                Modifier.size(28.dp),
+                            )
+                        },
+                    )
+                    PropertyMenuRow(
+                        label = if (menu.type == "checkbox") "Toggle value" else "Edit value",
+                        onClick = onEditValue,
+                        icon = {
+                            LucideStrokeIcon(
+                                if (menu.type == "checkbox") {
+                                    "M20 6 9 17l-5-5"
+                                } else {
+                                    "M12 20h9 M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"
+                                },
+                                palette.textMuted,
+                                Modifier.size(28.dp),
+                            )
+                        },
+                    )
+                    PropertyMenuRow(
+                        label = "Copy key",
+                        onClick = onCopyKey,
+                        icon = {
+                            LucideStrokeIcon(
+                                "M8 8h12v12H8z M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
+                                palette.textMuted,
+                                Modifier.size(28.dp),
+                            )
+                        },
+                    )
+                    PropertyMenuRow(
+                        label = "Copy value",
+                        onClick = onCopyValue,
+                        icon = {
+                            LucideStrokeIcon(
+                                "M8 8h12v12H8z M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
+                                palette.textMuted,
+                                Modifier.size(28.dp),
+                            )
+                        },
+                    )
+                    PropertyMenuRow(
+                        label = "Move up",
+                        onClick = onMoveUp,
+                        icon = {
+                            LucideStrokeIcon(
+                                "M12 19V5 M5 12l7-7 7 7",
+                                palette.textMuted,
+                                Modifier.size(28.dp),
+                            )
+                        },
+                    )
+                    PropertyMenuRow(
+                        label = "Move down",
+                        onClick = onMoveDown,
+                        icon = {
+                            LucideStrokeIcon(
+                                "M12 5v14 M19 12l-7 7-7-7",
+                                palette.textMuted,
+                                Modifier.size(28.dp),
+                            )
+                        },
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                }
+                PropertyMenuRow(
+                    label = "Automatic (${propertyTypeLabel(menu.inferred)})",
+                    selected = !menu.reserved && !menu.assigned,
+                    enabled = !menu.reserved,
+                    onClick = { onSelect(null) },
+                    icon = {
+                        LucideStrokeIcon(
+                            "M12 16v-4 M12 8h.01 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
+                            palette.textMuted,
+                            Modifier.size(28.dp),
+                        )
+                    },
+                )
+                val types = listOf(
+                    "text" to "Text",
+                    "list" to "List",
+                    "number" to "Number",
+                    "checkbox" to "Checkbox",
+                    "date" to "Date",
+                )
+                types.forEach { (id, label) ->
+                    val selected = if (menu.reserved) {
+                        id == "list"
+                    } else {
+                        menu.assigned && menu.type == id
+                    }
+                    PropertyMenuRow(
+                        label = label,
+                        selected = selected,
+                        enabled = !menu.reserved || id == "list",
+                        onClick = { onSelect(id) },
+                        icon = {
+                            LucideStrokeIcon(
+                                typeIconPath(id),
+                                palette.textMuted,
+                                Modifier.size(28.dp),
+                            )
+                        },
+                    )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                PropertyMenuRow(
+                    label = "Remove",
+                    danger = true,
+                    onClick = onRemove,
+                    icon = {
+                        LucideStrokeIcon(
+                            "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6",
+                            MaterialTheme.colorScheme.error,
+                            Modifier.size(28.dp),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun propertyTypeLabel(type: String): String = when (type) {
+    "number" -> "Number"
+    "checkbox" -> "Checkbox"
+    "date" -> "Date"
+    "list" -> "List"
+    else -> "Text"
+}
+
+/** Long-press menu for a property row: edit, copy, reorder and remove. */
+@Composable
+private fun PropertyContextMenu(
+    menu: PropertyContextUi,
+    onEditKey: () -> Unit,
+    onEditValue: () -> Unit,
+    onType: () -> Unit,
+    onCopyKey: () -> Unit,
+    onCopyValue: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalVibecodiumPalette.current
+    val error = MaterialTheme.colorScheme.error
+    Box(
+        Modifier
+            .offset { IntOffset(menu.x.roundToInt(), menu.y.roundToInt()) }
+            .size(1.dp),
+    ) {
+        DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+            Text(
+                menu.key,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                color = palette.textMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+            DropdownMenuItem(
+                text = { Text("Edit key") },
+                onClick = onEditKey,
+            )
+            DropdownMenuItem(
+                text = { Text(if (menu.type == "checkbox") "Toggle value" else "Edit value") },
+                onClick = onEditValue,
+            )
+            DropdownMenuItem(
+                text = { Text("Property type") },
+                onClick = onType,
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Copy key") },
+                onClick = onCopyKey,
+            )
+            DropdownMenuItem(
+                text = { Text("Copy value") },
+                onClick = onCopyValue,
+            )
+            DropdownMenuItem(
+                text = { Text("Move up") },
+                onClick = onMoveUp,
+            )
+            DropdownMenuItem(
+                text = { Text("Move down") },
+                onClick = onMoveDown,
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Remove", color = error) },
+                onClick = onRemove,
+            )
+        }
+    }
 }
 
 // -------------------------------------------------------------------- preview
@@ -2891,7 +5272,7 @@ private fun MobileNavbar(
                     onDismiss = { menuOpen = false },
                     tab = tab,
                     editorMode = state.editorMode,
-                    bookmarked = tab.path.isNotEmpty() && tab.path in state.bookmarks,
+                    bookmarked = tab.path.isNotEmpty() && state.bookmarks.contains(tab.path),
                     activeTab = state.activeTab,
                     controller = controller,
                     anchorBottomPx = 0,
@@ -3197,6 +5578,12 @@ private fun LeftDrawer(
     state: UiState,
     controller: VibecodiumController,
     renameActive: Boolean,
+    pinned: Boolean,
+    treeVisible: Boolean,
+    onClose: () -> Unit,
+    onPin: (() -> Unit)? = null,
+    onUnpin: (() -> Unit)? = null,
+    resizeFrozen: Boolean = false,
     modifier: Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -3209,7 +5596,11 @@ private fun LeftDrawer(
     val contentBottom = with(density) { imeBottomPx.toDp() }
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(topEnd = PanelCornerRadius, bottomEnd = PanelCornerRadius),
+        shape = if (pinned) {
+            RoundedCornerShape(PanelCornerRadius)
+        } else {
+            RoundedCornerShape(topEnd = PanelCornerRadius, bottomEnd = PanelCornerRadius)
+        },
         color = palette.surfaceAlt,
         tonalElevation = 0.dp,
     ) {
@@ -3228,12 +5619,13 @@ private fun LeftDrawer(
                     // Same spot as the editor's explorer toggle: opening the
                     // drawer swaps that button for this one.
                     CompactToolbarButton(
-                        SidebarCloseIcon,
+                        if (pinned) SidebarPinnedIcon else SidebarCloseIcon,
                         "Close explorer",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(DrawerRailTile),
+                        onLongClick = if (pinned) onUnpin else onPin,
                     ) {
-                        focusManager.clearFocus()
-                        controller.closeOverlays()
+                        onClose()
                     }
                     CompactToolbarButton(
                         NewNoteIcon,
@@ -3242,7 +5634,7 @@ private fun LeftDrawer(
                     ) { controller.newNote() }
                     if (state.settings.dailyNotes.enabled) {
                         CompactToolbarButton(
-                            CalendarIcon,
+                            CalendarPlusIcon,
                             "Daily note",
                             modifier = Modifier.size(DrawerRailTile),
                         ) { controller.openDailyNote() }
@@ -3277,7 +5669,12 @@ private fun LeftDrawer(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                    for (mode in DrawerMode.entries) {
+                    val modes = remember(state.settings.calendar.enabled) {
+                        DrawerMode.entries.filter {
+                            it != DrawerMode.Calendar || state.settings.calendar.enabled
+                        }
+                    }
+                    for (mode in modes) {
                         val active = state.drawerMode == mode
                         Box(
                             Modifier
@@ -3326,7 +5723,7 @@ private fun LeftDrawer(
                             },
                         ),
                 ) {
-                    TreeList(state, controller)
+                    TreeList(state, controller, treeVisible, resizeFrozen)
                 }
                 if (overlayMode) {
                     Surface(
@@ -3336,12 +5733,11 @@ private fun LeftDrawer(
                     ) {
                         when (state.drawerMode) {
                             DrawerMode.Search -> SearchPanel(state, controller)
-                            DrawerMode.Bookmarks -> key(state.bookmarks, state.notes) {
-                                BookmarkedList(state, controller)
-                            }
+                            DrawerMode.Bookmarks -> BookmarkedList(state, controller)
                             DrawerMode.Recent -> key(state.recentFiles, state.notes) {
                                 RecentList(state, controller)
                             }
+                            DrawerMode.Calendar -> CalendarPanel(state, controller)
                             DrawerMode.Files -> Unit
                         }
                     }
@@ -3409,6 +5805,7 @@ private fun drawerModeLabel(mode: DrawerMode): String = when (mode) {
     DrawerMode.Search -> "Search"
     DrawerMode.Bookmarks -> "Bookmarks"
     DrawerMode.Recent -> "Recent"
+    DrawerMode.Calendar -> "Calendar"
 }
 
 private fun drawerModeIcon(mode: DrawerMode): ImageVector = when (mode) {
@@ -3416,6 +5813,7 @@ private fun drawerModeIcon(mode: DrawerMode): ImageVector = when (mode) {
     DrawerMode.Search -> Icons.Default.Search
     DrawerMode.Bookmarks -> Icons.Default.Star
     DrawerMode.Recent -> HistoryIcon
+    DrawerMode.Calendar -> CalendarIcon
 }
 
 @Composable
@@ -3488,11 +5886,28 @@ private fun RightDrawer(state: UiState, controller: VibecodiumController, modifi
 }
 
 @Composable
-private fun TreeList(state: UiState, controller: VibecodiumController) {
+private fun TreeList(
+    state: UiState,
+    controller: VibecodiumController,
+    drawerVisible: Boolean,
+    sidebarResizing: Boolean = false,
+) {
     var filterFocused by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val palette = LocalVibecodiumPalette.current
+    // Explorer preview card: shown below the tree when the feature is on and
+    // the eye is active; its top edge is draggable.
+    val showFilePreview = state.settings.filePreview && state.filePreview.enabled
+    var previewFraction by remember { mutableStateOf(0.45f) }
+    var splitHeight by remember { mutableStateOf(0) }
+    // The card's top edge grows into an accent bar while it is held, so the
+    // drag affordance is visible before the finger moves.
+    var previewResizing by remember { mutableStateOf(false) }
+    val contentResizeFrozen = previewResizing || sidebarResizing
+    LaunchedEffect(state.filePreview.path, state.tabs) {
+        controller.syncFilePreviewText()
+    }
     Column(Modifier.fillMaxSize()) {
         Box(
             Modifier.pointerInput(Unit) {
@@ -3633,11 +6048,16 @@ private fun TreeList(state: UiState, controller: VibecodiumController) {
             }
         }
         val toggleState = rememberUpdatedState(toggle)
-        if (rows.isEmpty()) {
-            Placeholder("No matching files.")
-            return@Column
+        val noMatches = rows.isEmpty()
+        val editorPath = state.tabs.getOrNull(state.activeTab)?.path
+        // With the preview card open the card's note or image is the row the
+        // user picked, so it owns the tree highlight; without a pick the
+        // editor's note stays highlighted.
+        val activePath = if (showFilePreview) {
+            state.filePreview.path ?: editorPath
+        } else {
+            editorPath
         }
-        val activePath = state.tabs.getOrNull(state.activeTab)?.path
         val treeJson = remember(rows, activePath, collapsed, state.fileQuery) {
             val query = state.fileQuery.trim()
             val array = JSONArray()
@@ -3681,9 +6101,21 @@ private fun TreeList(state: UiState, controller: VibecodiumController) {
         LaunchedEffect(renamePath, rows) {
             if (renamePath != null && renameRow == null) controller.dismissExplorerRename()
         }
-        Box(
+        Column(
             Modifier
                 .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { splitHeight = it.height },
+        ) {
+        Box(
+            Modifier
+                .weight(
+                    if (showFilePreview) {
+                        (1f - previewFraction).coerceAtLeast(0.15f)
+                    } else {
+                        1f
+                    },
+                )
                 .fillMaxWidth()
                 .clipToBounds()
                 .onSizeChanged { treeHeight = it.height },
@@ -3697,16 +6129,25 @@ private fun TreeList(state: UiState, controller: VibecodiumController) {
                         },
                         onTouchStart = { if (!renamingNow) focusManager.clearFocus() },
                         onPress = { path -> pressedPath.value = path },
-                    ).also { treeView = it }
+                    ).also {
+                        it.setScrollbarColors(palette.textFaint.toArgb(), palette.surfaceAlt.toArgb())
+                        treeView = it
+                    }
                 },
                 modifier = Modifier.fillMaxSize(),
                 update = {
+                    it.setScrollbarColors(palette.textFaint.toArgb(), palette.surfaceAlt.toArgb())
                     it.setRows(treeJson)
-                    it.setDrawerVisible(state.drawer == Drawer.Left)
+                    it.setDrawerVisible(drawerVisible)
                     it.setInteractive(state.drawerMode == DrawerMode.Files)
                     it.setRenaming(renameRow != null)
+                    it.setPreviewMode(showFilePreview)
+                    it.setResizeFrozen(contentResizeFrozen)
                 },
             )
+            if (noMatches) {
+                Placeholder("No matching files.")
+            }
             // Rows dissolve into the drawer surface at the bottom edge, where
             // the tree meets the vault footer without a divider.
             Box(
@@ -3747,6 +6188,64 @@ private fun TreeList(state: UiState, controller: VibecodiumController) {
                     onCommit = { controller.confirmExplorerRename(it) },
                 )
             }
+        }
+        if (showFilePreview) {
+            // Grabbing the card's top edge rebalances the tree and the card.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(12.dp)
+                    .pointerInput(Unit) {
+                        // Observe only: mark the edge held on touch-down and
+                        // release it on up, without stealing the drag gesture.
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val pressed = event.changes.any { it.pressed }
+                                if (previewResizing != pressed) previewResizing = pressed
+                            }
+                        }
+                    }
+                    .pointerInput(splitHeight) {
+                        detectVerticalDragGestures(
+                            onDragStart = { previewResizing = true },
+                            onDragEnd = { previewResizing = false },
+                            onDragCancel = { previewResizing = false },
+                        ) { _, dragAmount ->
+                            if (splitHeight > 0) {
+                                previewFraction = (previewFraction - dragAmount / splitHeight)
+                                    .coerceIn(0.2f, 0.8f)
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
+                        .height(if (previewResizing) 3.dp else 1.dp)
+                        .background(
+                            if (previewResizing) {
+                                palette.accent
+                            } else {
+                                palette.outline.copy(alpha = 0.6f)
+                            },
+                        ),
+                )
+            }
+            FilePreviewCard(
+                preview = state.filePreview,
+                settings = state.settings,
+                controller = controller,
+                empty = noMatches,
+                resizeFrozen = contentResizeFrozen,
+                modifier = Modifier
+                    .weight(previewFraction)
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
+            )
+        }
         }
     }
 }
@@ -3875,6 +6374,11 @@ private fun handleTreeAction(
     if (path.isEmpty()) return
     when (kind) {
         "toggle" -> onToggle(path)
+        // Preview mode: a tap shows the note in the card; opening it in the
+        // editor is the card header's button.
+        "preview_note" -> controller.previewFile(path)
+        // Preview mode shows image files in the card as well.
+        "preview_file" -> controller.previewFile(path)
         "open_note" -> {
             // The drawer closes from openNote() once the note is loaded.
             controller.openNote(path)
@@ -3909,6 +6413,19 @@ private fun ExplorerToolbar(state: UiState, controller: VibecodiumController) {
             enabled = state.folders.isNotEmpty(),
             modifier = Modifier.width(44.dp).fillMaxHeight(),
         ) { controller.toggleAllFolders() }
+        if (state.settings.filePreview) {
+            val previewOn = state.filePreview.enabled
+            CompactToolbarButton(
+                EyeIcon,
+                if (previewOn) "Hide file preview" else "Show file preview",
+                tint = if (previewOn) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.width(44.dp).fillMaxHeight(),
+            ) { controller.toggleFilePreview() }
+        }
     }
 }
 
@@ -3954,15 +6471,39 @@ private fun DrawerSyncButton(state: UiState, controller: VibecodiumController) {
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun CompactToolbarButton(
     icon: ImageVector,
     description: String,
     enabled: Boolean = true,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+    if (onLongClick == null) {
+        IconButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+            Icon(
+                icon,
+                contentDescription = description,
+                modifier = Modifier.size(26.dp),
+                tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            )
+        }
+        return
+    }
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier.combinedClickable(
+            enabled = enabled,
+            onClick = onClick,
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClick()
+            },
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(
             icon,
             contentDescription = description,
@@ -3974,57 +6515,395 @@ private fun CompactToolbarButton(
 
 @Composable
 private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
-    val notes = state.notes.filter { it.path in state.bookmarks }
-    if (notes.isEmpty()) {
-        Placeholder("No bookmarked notes yet.\nUse the star in the note header.")
-        return
-    }
+    val bookmarks = state.bookmarks
+    val notesByPath = remember(state.notes) { state.notes.associateBy { it.path } }
+    val entriesByPath = remember(state.entries) { state.entries.associateBy { it.path } }
     val activePath = state.tabs.getOrNull(state.activeTab)?.path
-    val entries = remember(notes, activePath) {
-        notes.map { note ->
-            NoteListEntry(
-                path = note.path,
-                title = note.basename,
-                detail = note.path,
-                active = note.path == activePath,
-                bookmarked = true,
+    fun labelOf(path: String): String =
+        notesByPath[path]?.basename
+            ?: entriesByPath[path]?.name
+            ?: path.substringAfterLast('/').ifBlank { path }
+    fun open(path: String) {
+        if (notesByPath.containsKey(path)) controller.openNote(path)
+        else controller.openAttachment(path)
+    }
+
+    var renameIndex by remember { mutableStateOf<Int?>(null) }
+    var renameValue by remember { mutableStateOf("") }
+    var menuIndex by remember { mutableStateOf<Int?>(null) }
+    var itemMenuPath by remember { mutableStateOf<String?>(null) }
+    var movePath by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val empty = bookmarks.root.isEmpty() && bookmarks.groups.all { it.paths.isEmpty() }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Bookmarks",
+                modifier = Modifier.weight(1f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        controller.createBookmarkGroup()
+                        // Like the desktop, name the new folder right away.
+                        val index = controller.state.bookmarks.groups.lastIndex
+                        renameValue = controller.state.bookmarks.groups
+                            .getOrNull(index)?.title.orEmpty()
+                        renameIndex = index
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    NewFolderIcon,
+                    contentDescription = "New bookmark folder",
+                    modifier = Modifier.size(17.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        if (empty) {
+            Placeholder("No bookmarks yet.\nUse the star in the note header.")
+        } else {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 18.dp),
+                ) {
+                    bookmarks.groups.forEachIndexed { index, group ->
+                        item(key = "group-$index") {
+                            BookmarkGroupHeader(
+                                title = group.title,
+                                expanded = group.title in state.expandedBookmarkGroups,
+                                count = group.paths.size,
+                                onToggle = { controller.toggleBookmarkGroup(group.title) },
+                                onMenu = { menuIndex = index },
+                            )
+                        }
+                        if (group.title in state.expandedBookmarkGroups) {
+                            items(group.paths, key = { "group-$index-$it" }) { path ->
+                                BookmarkRow(
+                                    title = labelOf(path),
+                                    detail = path,
+                                    active = path == activePath,
+                                    indented = true,
+                                    onClick = { open(path) },
+                                    onMenu = { itemMenuPath = path },
+                                )
+                            }
+                        }
+                    }
+                    items(bookmarks.root, key = { "root-$it" }) { path ->
+                        BookmarkRow(
+                            title = labelOf(path),
+                            detail = path,
+                            active = path == activePath,
+                            indented = false,
+                            onClick = { open(path) },
+                            onMenu = { itemMenuPath = path },
+                        )
+                    }
+                }
+                ThinScrollbar(
+                    listState,
+                    Modifier.align(Alignment.TopEnd).fillMaxHeight().width(4.dp),
+                )
+            }
+        }
+    }
+
+    val groupMenu = menuIndex?.let { index -> bookmarks.groups.getOrNull(index)?.let { index to it } }
+    if (groupMenu != null) {
+        val (index, group) = groupMenu
+        AlertDialog(
+            onDismissRequest = { menuIndex = null },
+            title = { Text(group.title) },
+            text = {
+                Column {
+                    TextButton(
+                        onClick = {
+                            renameValue = group.title
+                            renameIndex = index
+                            menuIndex = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Rename folder", modifier = Modifier.fillMaxWidth()) }
+                    TextButton(
+                        onClick = {
+                            controller.deleteBookmarkGroup(index)
+                            menuIndex = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "Delete folder",
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { menuIndex = null }) { Text("Close") }
+            },
+        )
+    }
+
+    renameIndex?.let { index ->
+        AlertDialog(
+            onDismissRequest = { renameIndex = null },
+            title = { Text("Rename folder") },
+            text = {
+                OutlinedTextField(
+                    value = renameValue,
+                    onValueChange = { renameValue = it },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameValue.isNotBlank(),
+                    onClick = {
+                        controller.renameBookmarkGroup(index, renameValue)
+                        renameIndex = null
+                    },
+                ) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameIndex = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    itemMenuPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { itemMenuPath = null },
+            title = { Text(labelOf(path)) },
+            text = {
+                Column {
+                    TextButton(
+                        onClick = {
+                            movePath = path
+                            itemMenuPath = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Move to folder…", modifier = Modifier.fillMaxWidth()) }
+                    TextButton(
+                        onClick = {
+                            controller.toggleBookmark(path)
+                            itemMenuPath = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "Remove bookmark",
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { itemMenuPath = null }) { Text("Close") }
+            },
+        )
+    }
+
+    movePath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { movePath = null },
+            title = { Text("Move to folder") },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    item(key = "move-root") {
+                        TextButton(
+                            onClick = {
+                                controller.moveBookmarkToGroup(path, null)
+                                movePath = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Bookmarks (root)", modifier = Modifier.fillMaxWidth()) }
+                    }
+                    bookmarks.groups.forEachIndexed { index, group ->
+                        item(key = "move-$index") {
+                            TextButton(
+                                onClick = {
+                                    controller.moveBookmarkToGroup(path, index)
+                                    movePath = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(group.title, modifier = Modifier.fillMaxWidth()) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { movePath = null }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BookmarkGroupHeader(
+    title: String,
+    expanded: Boolean,
+    count: Int,
+    onToggle: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .combinedClickable(onClick = onToggle, onLongClick = onMenu)
+            .padding(start = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Icon(
+            FolderIcon,
+            contentDescription = null,
+            modifier = Modifier.padding(start = 4.dp).size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            count.toString(),
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onMenu),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = "Folder actions",
+                modifier = Modifier.size(17.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
-    val colors = NoteListColors(
-        activeBackground = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f).toArgb(),
-        text = MaterialTheme.colorScheme.onSurface.toArgb(),
-        muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb(),
-        accent = MaterialTheme.colorScheme.primary.toArgb(),
-        divider = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f).toArgb(),
-    )
-    AndroidView(
-        factory = { context -> NoteListView(context) },
-        modifier = Modifier.fillMaxSize(),
-        update = { view ->
-            view.setData(entries, colors, onOpen = { path -> controller.openNote(path) })
-        },
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+}
+
+@Composable
+private fun BookmarkRow(
+    title: String,
+    detail: String,
+    active: Boolean,
+    indented: Boolean,
+    onClick: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .background(
+                if (active) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onMenu)
+            .padding(start = if (indented) 38.dp else 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
+            Text(
+                title,
+                fontSize = 13.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                detail,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onMenu),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = "Bookmark actions",
+                modifier = Modifier.size(17.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    HorizontalDivider(
+        modifier = Modifier.padding(start = if (indented) 38.dp else 0.dp),
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f),
     )
 }
 
 @Composable
 private fun RecentList(state: UiState, controller: VibecodiumController) {
     val byPath = state.notes.associateBy { it.path }
-    val recent = state.recentFiles
-        .mapNotNull { entry -> byPath[entry.path]?.let { it to entry.openedAt } }
+    val editedOnly = state.recentEditedOnly
+    val source = if (editedOnly) state.recentEditedFiles else state.recentFiles
+    val recent = source
+        .mapNotNull { entry ->
+            // The edited list falls back to the opened time for entries that
+            // were recorded before this list existed.
+            val timestamp = if (editedOnly) {
+                entry.editedAt.takeIf { it > 0 } ?: entry.openedAt
+            } else {
+                entry.openedAt
+            }
+            byPath[entry.path]?.let { it to timestamp }
+        }
         .take(30)
-    if (recent.isEmpty()) {
-        Placeholder("Notes you open will appear here.")
-        return
-    }
     val entries = remember(recent, state.bookmarks) {
-        recent.map { (note, openedAt) ->
+        recent.map { (note, timestamp) ->
             NoteListEntry(
                 path = note.path,
                 title = note.basename,
-                detail = if (openedAt > 0) dateTimeLabel(openedAt) else "—",
+                detail = if (timestamp > 0) dateTimeLabel(timestamp) else "—",
                 active = false,
-                bookmarked = note.path in state.bookmarks,
+                bookmarked = state.bookmarks.contains(note.path),
                 closable = true,
             )
         }
@@ -4045,29 +6924,77 @@ private fun RecentList(state: UiState, controller: VibecodiumController) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Recent",
+                if (editedOnly) "Recently edited" else "Recent files",
                 modifier = Modifier.weight(1f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = { controller.clearRecent() }) {
+            // Desktop's Recent Files pencil toggle: switched to the edited
+            // list, the icon turns into the accent colour.
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        if (editedOnly) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .clickable { controller.toggleRecentEditedOnly() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    EditThreeIcon,
+                    contentDescription = if (editedOnly) {
+                        "Show recently opened"
+                    } else {
+                        "Show recently edited"
+                    },
+                    modifier = Modifier.size(16.dp),
+                    tint = if (editedOnly) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            TextButton(
+                onClick = {
+                    if (editedOnly) controller.clearRecentEdited() else controller.clearRecent()
+                },
+            ) {
                 Text("Clear all", fontSize = 12.sp)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-        AndroidView(
-            factory = { context -> NoteListView(context) },
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            update = { view ->
-                view.setData(
-                    entries,
-                    colors,
-                    onOpen = { path -> controller.openNote(path) },
-                    onClose = { path -> controller.removeRecent(path) },
-                )
-            },
-        )
+        if (recent.isEmpty()) {
+            Placeholder(
+                if (editedOnly) {
+                    "Notes you edit will appear here."
+                } else {
+                    "Notes you open will appear here."
+                },
+            )
+        } else {
+            AndroidView(
+                factory = { context -> NoteListView(context) },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                update = { view ->
+                    view.setData(
+                        entries,
+                        colors,
+                        onOpen = { path -> controller.openNote(path) },
+                        onClose = { path ->
+                            if (editedOnly) controller.removeRecentEdited(path)
+                            else controller.removeRecent(path)
+                        },
+                    )
+                },
+            )
+        }
     }
 }
 
@@ -5570,6 +8497,16 @@ private fun SettingsSectionContent(
             SettingsSection.Dictation -> DictationSettingsGroup(state, controller)
 
             SettingsSection.Files -> {
+                SettingsGroup("Explorer") {
+                    SettingsSwitchRow(
+                        title = "File preview",
+                        description = "Read-only preview card below the file tree: tap a " +
+                            "note or image to preview it, open it with the card header button",
+                        checked = settings.filePreview,
+                        onChange = controller::setFilePreviewEnabled,
+                        showDivider = false,
+                    )
+                }
                 SettingsGroup("Vault") {
                     SettingsInfoRow("Name", state.vaultName ?: "—")
                     SettingsInfoRow(
@@ -5599,12 +8536,31 @@ private fun SettingsSectionContent(
 
             SettingsSection.DailyNotes -> {
                 val daily = settings.dailyNotes
+                val calendar = settings.calendar
                 SettingsGroup("Daily notes") {
                     SettingsSwitchRow(
                         title = "Enable daily notes",
-                        description = "Show the calendar button in the sidebar",
+                        description = "Show the daily note button in the sidebar",
                         checked = daily.enabled,
                         onChange = controller::setDailyNotesEnabled,
+                        showDivider = true,
+                    )
+                    SettingsSwitchRow(
+                        title = "Calendar panel",
+                        description = "Monthly calendar in the sidebar linked to your daily notes",
+                        checked = calendar.enabled,
+                        onChange = controller::setCalendarEnabled,
+                        showDivider = true,
+                    )
+                    SettingsChoiceRow(
+                        title = "First day of week",
+                        description = "Choose which weekday starts each row in the calendar grid",
+                        value = calendar.firstDayOfWeek,
+                        options = listOf(
+                            "Monday" to FirstDayOfWeek.Monday,
+                            "Sunday" to FirstDayOfWeek.Sunday,
+                        ),
+                        onSelect = controller::setCalendarFirstDayOfWeek,
                         showDivider = false,
                     )
                 }
@@ -5625,6 +8581,14 @@ private fun SettingsSectionContent(
                         value = daily.format,
                         placeholder = "{{YYYY}}-{{MM}}-{{DD}}",
                         onValueChange = controller::setDailyNoteFormat,
+                        showDivider = true,
+                    )
+                    SettingsTextFieldRow(
+                        title = "Time entry format",
+                        description = "Format for timestamp headings (## HH:mm) and the calendar + entry button",
+                        value = daily.timeFormat,
+                        placeholder = "HH:mm",
+                        onValueChange = controller::setDailyTimeFormat,
                         showDivider = true,
                     )
                     SettingsChoiceRow(

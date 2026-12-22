@@ -175,9 +175,10 @@
             true,
             10,
             None,
+            None,
             false,
             &std::collections::HashSet::new(),
-            crate::markdown::CodeScanState::default(),
+            Some(crate::markdown::CodeScanState::default()),
             table_kind,
             |_, _| None,
         );
@@ -400,9 +401,10 @@
             true,
             80,
             None,
+            None,
             false,
             &collapsed,
-            crate::markdown::CodeScanState::default(),
+            Some(crate::markdown::CodeScanState::default()),
             |_, _| None,
             |_, _| None,
         );
@@ -443,9 +445,10 @@
             true,
             80,
             None,
+            None,
             false,
             &std::collections::HashSet::new(),
-            crate::markdown::CodeScanState::default(),
+            Some(crate::markdown::CodeScanState::default()),
             |_, _| None,
             |_, _| None,
         );
@@ -453,5 +456,32 @@
             assert!(!w.line_hidden(line));
             let row = w.first_row_of_line(line).unwrap();
             assert!(w.height_index.height_of(row) > 0.0);
+        }
+    }
+
+    #[test]
+    fn unknown_initial_state_keeps_code_states_neutral() {
+        let text = "plain line\n```rust\nfn main() {}\n```\nafter fence";
+        let w = EditorWindow::build_from_slice_with_tables(
+            text,
+            100,
+            105,
+            0,
+            text.len(),
+            true,
+            80,
+            None,
+            None,
+            false,
+            &std::collections::HashSet::new(),
+            None,
+            |_, _| None,
+            |_, _| None,
+        );
+        for line in 100..105 {
+            assert!(
+                w.code_states.get(line).and_then(|s| s.as_ref()).is_none(),
+                "line {line} must stay neutral while fence parity is pending"
+            );
         }
     }

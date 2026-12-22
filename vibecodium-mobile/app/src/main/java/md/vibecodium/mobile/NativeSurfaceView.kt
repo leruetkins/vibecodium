@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.Rect
@@ -29,9 +30,10 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.Magnifier
-import android.widget.OverScroller
 import android.widget.Toast
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 import android.view.accessibility.AccessibilityNodeInfo
@@ -56,23 +58,252 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Fling friction. The platform default is 0.015, which stops noticeably sooner
- * than browser or desktop-editor inertia; a lower value keeps the fling
- * coasting longer without changing the initial speed.
+ * Speed-adaptive exponential decay rate (`dv/dt = -k(v0) * v`).
+ *
+ * Gentle flicks use higher decay ([FLING_DECAY_LOW_SPEED]) so they stop
+ * quickly for reading; fast multi-flick streaks use lower decay
+ * ([FLING_DECAY_HIGH_SPEED]) so they carry car-like momentum farther while
+ * still feathering out smoothly at the end without abrupt braking.
  */
-private const val SCROLL_FRICTION = 0.010f
+private const val FLING_DECAY_LOW_SPEED = 1.45f
+private const val FLING_DECAY_HIGH_SPEED = 0.85f
+private const val FLING_DECAY_BLEND_MIN_V = 10_000f
+
+/** Speed (px/s) below which a fling settles cleanly to rest without sub-pixel crawl. */
+private const val FLING_MIN_ACTIVE_VELOCITY = 140f
+
+/** Launch speed scale for editor flicks so single flicks feel effortless and responsive. */
+private const val FLING_VELOCITY_SCALE = 1.15f
+
+/** Maximum duration of a catch-and-flick gesture that keeps stacking prior fling speed. */
+private const val FLING_STACK_MAX_DURATION_MS = 350L
+
+/** Share of a caught fling's remaining speed added to a same-direction flick. */
+private const val FLING_STACK_CARRY = 0.90f
+
+/** Progressive multiplier added per consecutive same-direction flick (1.0, 1.45, 1.9, 2.35...). */
+private const val FLING_STACK_STEP = 0.45f
+
+/** Maximum streak index contributing to [FLING_STACK_STEP]. */
+private const val FLING_STACK_MAX_STREAK = 8
+
+/** Safety cap for stacked fling speed, in px/s (covered by velocity-biased band lookahead). */
+private const val FLING_STACK_MAX_VELOCITY = 120_000f
+
+/**
+ * Platform-independent speed-adaptive exponential-decay fling scroller.
+ *
+ * Replaces `android.widget.OverScroller` because some OEM skins (e.g. Huawei
+ * EMUI / HarmonyOS) override `SplineOverScroller` and ignore `setFriction()`.
+ * Picking a lower decay rate for higher launch speeds gives car-like coasting
+ * on rapid multi-flick streaks while preserving the soft exponential landing
+ * at low speeds.
+ */
+internal class FlingScroller {
+    var currY: Float = 0f
+        private set
+    /** Non-negative speed magnitude in px/s. */
+    var currVelocity: Float = 0f
+        private set
+    var isFinished: Boolean = true
+        private set
+
+    private var startY = 0f
+    private var initialVelocity = 0f
+    private var decayRate = FLING_DECAY_LOW_SPEED
+    private var startTimeNanos = 0L
+
+    fun abortAnimation() {
+        isFinished = true
+        currVelocity = 0f
+    }
+
+    fun fling(startY: Float, velocityY: Float, nowNanos: Long = System.nanoTime()) {
+        val speed = kotlin.math.abs(velocityY)
+        val t = ((speed - FLING_DECAY_BLEND_MIN_V) /
+            (FLING_STACK_MAX_VELOCITY - FLING_DECAY_BLEND_MIN_V)).coerceIn(0f, 1f)
+        this.startY = startY
+        this.currY = startY
+        this.initialVelocity = velocityY
+        this.decayRate = FLING_DECAY_LOW_SPEED + t * (FLING_DECAY_HIGH_SPEED - FLING_DECAY_LOW_SPEED)
+        this.currVelocity = speed
+        this.startTimeNanos = nowNanos
+        this.isFinished = speed < FLING_MIN_ACTIVE_VELOCITY
+    }
+
+    fun computeScrollOffset(nowNanos: Long): Boolean {
+        if (isFinished) return false
+        val dt = ((nowNanos - startTimeNanos) / 1_000_000_000.0).coerceAtLeast(0.0)
+        val decay = kotlin.math.exp(-decayRate * dt).toFloat()
+        val signedVel = initialVelocity * decay
+        currY = startY + initialVelocity * (1f - decay) / decayRate
+        currVelocity = kotlin.math.abs(signedVel)
+        if (currVelocity < FLING_MIN_ACTIVE_VELOCITY) {
+            isFinished = true
+            currVelocity = 0f
+            return false
+        }
+        return true
+    }
+}
+
+/**
+ * Remembers the velocity of an active fling caught at touch-down so consecutive
+ * same-direction flicks stack momentum like Obsidian/WebView instead of resetting
+ * to zero on every swipe.
+ */
+internal class FlingMomentum {
+    private var caughtVelocity = 0f
+    private var caughtAtMs = 0L
+    private var streak = 0
+
+    fun reset() {
+        caughtVelocity = 0f
+        caughtAtMs = 0L
+        streak = 0
+    }
+
+    /** Captures signed finger-convention velocity (`+` = finger moving down). */
+    fun capture(activeFling: Boolean, signedVelocity: Float, nowMs: Long) {
+        if (activeFling && signedVelocity != 0f) {
+            caughtVelocity = signedVelocity
+            caughtAtMs = nowMs
+        } else {
+            reset()
+        }
+    }
+
+    /**
+     * Adds carried speed and ramps up a progressive multiplier with each
+     * consecutive same-direction flick so long notes can be traversed quickly.
+     */
+    fun combine(vy: Float, nowMs: Long, minVelocity: Float): Float {
+        val carried = caughtVelocity
+        val elapsed = nowMs - caughtAtMs
+        val prevStreak = streak
+        reset()
+        val base = vy.coerceIn(-FLING_STACK_MAX_VELOCITY, FLING_STACK_MAX_VELOCITY)
+        if (carried == 0f || elapsed < 0L || elapsed > FLING_STACK_MAX_DURATION_MS ||
+            kotlin.math.abs(base) <= minVelocity || (base > 0f) != (carried > 0f)
+        ) {
+            streak = if (kotlin.math.abs(base) > minVelocity) 1 else 0
+            return base
+        }
+        val nextStreak = (prevStreak + 1).coerceAtLeast(2)
+        streak = nextStreak
+        val multiplier = 1f + (nextStreak - 1).coerceAtMost(FLING_STACK_MAX_STREAK) * FLING_STACK_STEP
+        return (base * multiplier + carried * FLING_STACK_CARRY)
+            .coerceIn(-FLING_STACK_MAX_VELOCITY, FLING_STACK_MAX_VELOCITY)
+    }
+}
 
 /** Extra rows rendered above and below the viewport, as a fraction of its height. */
-private const val BAND_MARGIN_RATIO = 0.70f
+private const val BAND_MARGIN_RATIO = 1.0f
 
 /** How much of the margin is shifted toward the direction of travel. */
 private const val BAND_DIRECTION_BIAS = 0.35f
 
 /** Request the next band while this much of the leading margin is still left. */
-private const val BAND_TRIGGER_RATIO = 0.75f
+private const val BAND_TRIGGER_RATIO = 0.55f
 
 /** Smallest band origin move worth a repaint. */
 private const val BAND_MIN_MOVE_RATIO = 0.15f
+
+/** Safety timeout to release an in-flight band slot if TextureView stops drawing. */
+private const val BAND_TEX_UPDATE_TIMEOUT_MS = 100L
+
+/** Largest edge stretch, as a fraction of the viewport height. */
+private const val OVERSCROLL_MAX_RATIO = 0.30f
+
+/** Tension of the rubber-band curve (0.55 is the iOS/browser feel). */
+private const val OVERSCROLL_TENSION = 0.55f
+
+/** Spring stiffness and damping ratio of the release bounce. */
+private const val OVERSCROLL_STIFFNESS = 380f
+private const val OVERSCROLL_DAMPING_RATIO = 0.72f
+
+/** Share of the release velocity carried into the spring-back. */
+private const val OVERSCROLL_RELEASE_VELOCITY = 0.5f
+
+/** Share of a fling's speed handed to the edge spring when it hits the end. */
+private const val OVERSCROLL_FLING_BOUNCE = 0.45f
+
+/** Raw pull is remembered up to this many viewports, keeping reversal finite. */
+private const val OVERSCROLL_PULL_RANGE_VIEWPORTS = 3f
+
+/**
+ * Content displacement for a raw finger travel [pull] past an edge. A positive
+ * [pull] means the finger dragged past the last line, a negative one past the
+ * first; the result has the same sign and saturates at [OVERSCROLL_MAX_RATIO]
+ * of the viewport, so the stretch never runs away.
+ */
+internal fun rubberBandOffset(pull: Float, viewportHeight: Int): Float {
+    if (pull == 0f) return 0f
+    val limit = viewportHeight.coerceAtLeast(1) * OVERSCROLL_MAX_RATIO
+    val x = kotlin.math.abs(pull)
+    val damped = limit * (1f - 1f / (x * OVERSCROLL_TENSION / limit + 1f))
+    return if (pull < 0f) -damped else damped
+}
+
+/** Inverse of [rubberBandOffset]: the raw pull that produces [offset]. */
+internal fun rubberBandPull(offset: Float, viewportHeight: Int): Float {
+    if (offset == 0f) return 0f
+    val limit = viewportHeight.coerceAtLeast(1) * OVERSCROLL_MAX_RATIO
+    val x = kotlin.math.abs(offset).coerceAtMost(limit - 0.01f)
+    val pull = limit / OVERSCROLL_TENSION * (x / (limit - x))
+    return if (offset < 0f) -pull else pull
+}
+
+/**
+ * Keeps the drag that runs past the first or last line separate from the
+ * scroll itself. The raw travel is remembered so reversing the finger first
+ * removes the stretch before the document starts moving again, exactly like a
+ * browser's rubber band.
+ */
+internal class EdgeOverscroll {
+    var pull = 0f
+        private set
+
+    fun reset() {
+        pull = 0f
+    }
+
+    /** Restores a raw pull, e.g. when catching a settling edge mid-flight. */
+    fun restore(rawPull: Float) {
+        pull = rawPull
+    }
+
+    /**
+     * Applies a drag of [delta] pixels (positive scrolls the text up) and
+     * returns the new, still clamped scroll position. [pullLimit] bounds the
+     * remembered raw travel in pixels.
+     */
+    fun drag(delta: Float, scroll: Float, maxScroll: Float, pullLimit: Float): Float {
+        if (pull == 0f) {
+            val raw = scroll + delta
+            return when {
+                raw < 0f -> {
+                    pull = raw.coerceAtLeast(-pullLimit)
+                    0f
+                }
+                raw > maxScroll -> {
+                    pull = (raw - maxScroll).coerceAtMost(pullLimit)
+                    maxScroll
+                }
+                else -> raw
+            }
+        }
+        val next = pull + delta
+        if (next == 0f || (next < 0f) != (pull < 0f)) {
+            // The finger came back past the edge: spend the reversal on the
+            // stretch and only then start scrolling again.
+            pull = 0f
+            return (scroll + next).coerceIn(0f, maxScroll)
+        }
+        pull = next.coerceIn(-pullLimit, pullLimit)
+        return scroll
+    }
+}
 
 /**
  * Where the Compose selection toolbar should sit and which clipboard actions
@@ -87,6 +318,8 @@ data class SelectionToolbarState(
     val canCopy: Boolean,
     val canPaste: Boolean,
     val hasSelection: Boolean,
+    /** Preview surfaces only offer copy and select-all. */
+    val readOnly: Boolean = false,
 )
 
 /**
@@ -109,27 +342,137 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
     private var pendingState: (() -> Unit)? = null
 
     protected val textureView: TextureView = TextureView(context)
+    private val resizeSnapshotOverlay = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.MATRIX
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        visibility = View.GONE
+    }
+    @Volatile
+    private var restoreSnapshotAfterResizeFrame = false
+    @Volatile
+    private var resizeFrameRendered = false
+
+    /**
+     * While non-zero, the texture keeps the buffer geometry of this viewport
+     * height and only the view is clipped. A preview divider drag then changes
+     * the visible area without resizing or re-rendering the native surface.
+     */
+    @Volatile
+    protected var frozenViewportHeight: Int = 0
+        private set
+    @Volatile
+    protected var frozenViewportWidth: Int = 0
+        private set
+
+    fun setResizeFrozen(frozen: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { setResizeFrozen(frozen) }
+            return
+        }
+        if (frozen) {
+            if (frozenViewportHeight == 0) {
+                frozenViewportHeight = height.coerceAtLeast(1)
+                frozenViewportWidth = width.coerceAtLeast(1)
+            }
+        } else {
+            if (frozenViewportHeight == 0) return
+            val layoutW = width.coerceAtLeast(1)
+            val layoutH = height.coerceAtLeast(1)
+            val margin = computeBandMargin(layoutH)
+            val textureWillResize =
+                textureView.width != layoutW || textureView.height != layoutH + margin
+            if (needsResizeSnapshot() && textureWillResize) beginResizeSnapshot()
+            frozenViewportHeight = 0
+            frozenViewportWidth = 0
+            requestLayout()
+            invalidate()
+        }
+    }
+
+    /** Whether unfreezing needs a snapshot to hide the resize frame. */
+    protected open fun needsResizeSnapshot(): Boolean = false
+
+    protected fun layoutViewportHeight(): Int =
+        if (frozenViewportHeight > 0) frozenViewportHeight else height
+
+    protected fun layoutViewportWidth(): Int =
+        if (frozenViewportWidth > 0) frozenViewportWidth else width
+
+    /** Vertical slice of the texture visible at the top of the view. */
+    protected open fun visibleTextureOffset(): Int = 0
+
+    /**
+     * Shows the current frame 1:1 top-aligned while the native surface catches
+     * up with a new size, instead of letting TextureView stretch the old
+     * buffer to the new bounds for a frame.
+     */
+    protected fun beginResizeSnapshot() {
+        val snapshot = textureView.bitmap ?: return
+        val offsetY = visibleTextureOffset().toFloat()
+        resizeSnapshotOverlay.setImageBitmap(snapshot)
+        resizeSnapshotOverlay.imageMatrix = Matrix().apply {
+            setTranslate(0f, -offsetY)
+        }
+        resizeSnapshotOverlay.visibility = View.VISIBLE
+        restoreSnapshotAfterResizeFrame = true
+        resizeFrameRendered = false
+        textureView.alpha = 0f
+    }
+
+    private fun finishResizeSnapshotIfReady() {
+        if (!restoreSnapshotAfterResizeFrame || !resizeFrameRendered) return
+        restoreSnapshotAfterResizeFrame = false
+        resizeFrameRendered = false
+        textureView.alpha = 1f
+        resizeSnapshotOverlay.setImageDrawable(null)
+        resizeSnapshotOverlay.visibility = View.GONE
+    }
 
     protected open fun computeBandMargin(viewportHeight: Int): Int = 0
 
     protected open fun onBandLayoutChanged() = Unit
 
+    /** Called when this surface's viewport changes after its first layout. */
+    protected open fun onViewportSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = Unit
+
+    /** Called after TextureView has latched a newly rendered surface frame. */
+    protected open fun onSurfaceFrameUpdated() = Unit
+
+    /** Called after a resize has been rendered into the surface buffer. */
+    protected open fun onSurfaceResizeRenderComplete() = Unit
+
     init {
         LIVE_VIEWS.add(this)
         textureView.surfaceTextureListener = this
         addView(textureView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(resizeSnapshotOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         clipChildren = true
         clipToPadding = true
         isFocusable = true
         isFocusableInTouchMode = true
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (oldw > 0 && oldh > 0 && (w != oldw || h != oldh) &&
+            frozenViewportHeight == 0 && frozenViewportWidth == 0
+        ) {
+            onViewportSizeChanged(w, h, oldw, oldh)
+        }
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val w = right - left
         val h = bottom - top
-        val margin = computeBandMargin(h)
-        if (textureView.left != 0 || textureView.top != -margin || textureView.right != w || textureView.bottom != h + margin) {
-            textureView.layout(0, -margin, w, h + margin)
+        val layoutW = layoutViewportWidth()
+        val layoutH = layoutViewportHeight()
+        val margin = computeBandMargin(layoutH)
+        var textureMoved = false
+        if (textureView.left != 0 || textureView.top != -margin || textureView.right != layoutW || textureView.bottom != layoutH + margin) {
+            textureView.layout(0, -margin, layoutW, layoutH + margin)
+            textureMoved = true
         }
         for (i in 0 until childCount) {
             val child = getChildAt(i)
@@ -139,7 +482,7 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
                 }
             }
         }
-        if (changed) {
+        if (changed || textureMoved) {
             onBandLayoutChanged()
         }
     }
@@ -166,7 +509,9 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
             }
             CoreBridge.nativeSurfaceEndUpdate(surfaceId)
             val rendered = CoreBridge.nativeSurfaceRender(surfaceId)
+            if (restoreSnapshotAfterResizeFrame) resizeFrameRendered = true
             onRenderFinished(rendered)
+            onSurfaceResizeRenderComplete()
             mainHandler.post {
                 textureView.postInvalidateOnAnimation()
             }
@@ -189,7 +534,9 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
             }
             CoreBridge.nativeSurfaceEndUpdate(surfaceId)
             val rendered = CoreBridge.nativeSurfaceRender(surfaceId)
+            if (restoreSnapshotAfterResizeFrame) resizeFrameRendered = true
             onRenderFinished(rendered)
+            onSurfaceResizeRenderComplete()
             mainHandler.post {
                 textureView.postInvalidateOnAnimation()
             }
@@ -212,7 +559,10 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
         return true
     }
 
-    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
+        finishResizeSnapshotIfReady()
+        onSurfaceFrameUpdated()
+    }
 
     protected open fun onRenderFinished(rendered: Float) = Unit
 
@@ -237,6 +587,18 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
 
     protected fun isSurfaceAttached(): Boolean = attached
 
+    private var editorBackgroundColor = 0
+
+    /**
+     * Paints the strip an edge overscroll reveals with the editor colour, so
+     * the rubber band reads as one surface instead of a gap.
+     */
+    fun setEditorBackground(color: Int) {
+        if (color == editorBackgroundColor) return
+        editorBackgroundColor = color
+        setBackgroundColor(color)
+    }
+
     private val vsyncScheduled = AtomicBoolean(false)
     private val renderDirty = AtomicBoolean(false)
     private val renderRunning = AtomicBoolean(false)
@@ -249,10 +611,7 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
             renderer.execute {
                 try {
                     if (attached) {
-                        val t0 = System.nanoTime()
                         CoreBridge.nativeSurfaceRender(surfaceId)
-                        val dtMs = (System.nanoTime() - t0) / 1_000_000f
-                        android.util.Log.d("VibecodiumPaint", "nativeSurfaceRender took ${dtMs}ms")
                     }
                 } finally {
                     renderRunning.set(false)
@@ -351,6 +710,11 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
             for (view in LIVE_VIEWS.toList()) view.requestFullRender()
         }
 
+        /** Repaint every attached surface after global property types change. */
+        fun refreshAll() {
+            for (view in LIVE_VIEWS.toList()) view.requestFullRender()
+        }
+
         /**
          * One dedicated render thread shared by every surface. It keeps a
          * Looper so `Choreographer` can drive frames from here instead of the
@@ -393,6 +757,13 @@ class NativeTreeView(
 
     private var rows: List<TreeRowInfo> = emptyList()
     private var lastJson: String? = null
+
+    /**
+     * Explorer preview mode: a tap on a note shows it in the card below the
+     * tree instead of opening it. The card's header button opens the editor.
+     * Off keeps the old one-tap-opens behavior.
+     */
+    private var previewMode = false
 
     private val helper: ExploreByTouchHelper by lazy {
         object : ExploreByTouchHelper(this) {
@@ -463,21 +834,112 @@ class NativeTreeView(
         }
     }
 
-    private val treeScroller = OverScroller(context).apply { setFriction(SCROLL_FRICTION) }
+    private val treeScroller = FlingScroller()
+    private val treeFlingMomentum = FlingMomentum()
+    private var treeFlingDirection = 0f
     @Volatile private var treeMaxScroll = 0f
     private var velocityTracker: VelocityTracker? = null
     @Volatile private var treeFlinging = false
+    private val edgeOverscroll = EdgeOverscroll()
+    /** Visual edge stretch of the tree texture, in pixels. */
+    private var treeOverscroll = 0f
+    private var treeOverscrollVelocity = 0f
+    private var treeSettling = false
+    private var treeSettleLastNanos = 0L
+    /** Scroll position shown by the tree texture (single UI-thread source of truth). */
+    @Volatile private var knownTreeScroll = 0f
+    /** Top offset of the currently rendered tree band inside the 3x viewport buffer. */
+    private var treeBandOrigin = 0f
+    @Volatile private var treeRebaseOrigin: Float? = null
+    @Volatile private var treeRebaseDisplayScroll: Float? = null
+    private val treeBandGeneration = AtomicInteger(0)
+    private class TreeRenderedBand(val origin: Float, val generation: Int) {
+        @Volatile var finalOrigin: Float = origin
+        @Volatile var renderDone: Boolean = false
+        @Volatile var texDone: Boolean = false
+        @Volatile var finished: Boolean = false
+        @Volatile var timeout: Runnable? = null
+    }
+    private data class TreePendingBand(val origin: Float, val generation: Int)
+    private val pendingTreeRenderedOrigin = AtomicReference<TreeRenderedBand?>(null)
+    private val isRenderingTreeBand = AtomicBoolean(false)
+    @Volatile private var forcePendingTreeBandRender = false
+    @Volatile private var pendingTreeBandOrigin: TreePendingBand? = null
+    private var treeBandLastScroll = 0f
+    private var treeBandScrollDirection = 0
+    /** Scroll position when the current gesture started. */
+    private var gestureStartScroll = 0f
+    /** Predicted clamped position from the latest vertical drag sample. */
+    private var gestureCurrentScroll = 0f
+    /** Scroll range when the current gesture started. */
+    private var gestureMaxScroll = 0f
+    /** True once the finger crossed the drag threshold on the vertical axis. */
+    private var treeVerticalDragStarted = false
+    /** Vertical touch coordinate offset by the initial slop so reversal never jumps. */
+    private var treeDragAnchorY = 0f
+    private var lastTreeHorizontalX = 0f
+    private val treeSettleFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!treeSettling) return
+            if (treeSettleLastNanos == 0L) {
+                treeSettleLastNanos = frameTimeNanos
+                postFrame(this)
+                return
+            }
+            val dt = ((frameTimeNanos - treeSettleLastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            treeSettleLastNanos = frameTimeNanos
+            val damping = 2f * OVERSCROLL_DAMPING_RATIO * kotlin.math.sqrt(OVERSCROLL_STIFFNESS)
+            treeOverscrollVelocity +=
+                (-OVERSCROLL_STIFFNESS * treeOverscroll - damping * treeOverscrollVelocity) * dt
+            treeOverscroll += treeOverscrollVelocity * dt
+            if (kotlin.math.abs(treeOverscroll) < 0.5f &&
+                kotlin.math.abs(treeOverscrollVelocity) < 24f
+            ) {
+                treeOverscroll = 0f
+                treeOverscrollVelocity = 0f
+                treeSettling = false
+                applyTreeOverscroll()
+                helper.invalidateRoot()
+                return
+            }
+            applyTreeOverscroll()
+            postFrame(this)
+        }
+    }
     private val treeFling = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!treeFlinging) return
-            val more = treeScroller.computeScrollOffset()
-            val currentY = treeScroller.currY.toFloat().coerceIn(0f, treeMaxScroll)
+            val more = treeScroller.computeScrollOffset(frameTimeNanos)
+            val rawY = treeScroller.currY
+            val clampedY = rawY.coerceIn(0f, treeMaxScroll)
+            val currentY = clampedY.roundToInt().toFloat()
+            val overhang = rawY - clampedY
+            val atEdge = overhang != 0f
+            knownTreeScroll = currentY
+            treeOverscroll = if (atEdge) -rubberBandOffset(overhang, safeTreeViewportHeight()) else 0f
+            applyTreeScrollTranslation()
             submitScroll(currentY)
-            requestRender()
-            if (more && !treeScroller.isFinished && currentY > 0f && currentY < treeMaxScroll) {
+            scrollbarOverlay.update(currentY, treeMaxScroll)
+            checkTreeBandRender(currentY)
+            if (atEdge) {
+                // Same snappy handoff as the editor: the fling speed becomes
+                // the spring impulse instead of a long platform overfling.
+                treeFlinging = false
+                val edgeVelocity = treeScroller.currVelocity
+                treeScroller.abortAnimation()
+                val bounceDirection = if (rawY < 0f) 1f else -1f
+                postRenderTask { CoreBridge.nativeTreeSetScroll(surfaceId, currentY) }
+                startTreeSettle(bounceDirection * edgeVelocity * OVERSCROLL_FLING_BOUNCE)
+                mainHandler.postDelayed({ helper.invalidateRoot() }, 100L)
+                return
+            }
+            if (more && !treeScroller.isFinished) {
                 postFrame(this)
             } else {
                 treeFlinging = false
+                postRenderTask { CoreBridge.nativeTreeSetScroll(surfaceId, currentY) }
+                checkTreeBandRender(currentY)
+                if (treeOverscroll != 0f) startTreeSettle(0f)
                 mainHandler.postDelayed({ helper.invalidateRoot() }, 100L)
             }
         }
@@ -491,8 +953,91 @@ class NativeTreeView(
     @Volatile
     private var renaming = false
 
+    private var scrollbarThumbColor = 0x55ffffff.toInt()
+    private var scrollbarTrackColor = 0
+
+    /**
+     * The native tree paints its scrollbar into the same texture as the rows,
+     * so an edge stretch would drag the bar with the content. This overlay
+     * covers that strip with the drawer surface and draws a stationary bar on
+     * top: the rows stay rubbery, the scrollbar does not.
+     */
+    private inner class TreeScrollbarOverlay(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var curScroll = 0f
+        private var curMax = 0f
+
+        fun update(scroll: Float, max: Float) {
+            if (scroll == curScroll && max == curMax) return
+            curScroll = scroll
+            curMax = max
+            postInvalidateOnAnimation()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (curMax <= 0.5f) return
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val density = resources.displayMetrics.density
+            val barW = 3f * density
+            val right = w - 2f * density
+            val left = right - barW
+            paint.color = scrollbarTrackColor
+            canvas.drawRect(w - 6f * density, 0f, w, h, paint)
+            // While the sidebar widens, the frozen tree texture still paints
+            // its old scrollbar at the previous right edge; cover that strip
+            // until the single resize after release.
+            val frozenWidth = frozenViewportWidth
+            if (frozenWidth > 0 && frozenWidth != width) {
+                val oldRight = frozenWidth.toFloat()
+                canvas.drawRect(oldRight - 6f * density, 0f, oldRight, h, paint)
+            }
+            val trackTop = 6f * density
+            val trackH = (h - 12f * density).coerceAtLeast(1f)
+            val ratio = (h / (curMax + h)).coerceIn(0f, 1f)
+            val minThumb = minOf(28f * density, trackH)
+            val thumbH = (trackH * ratio).coerceIn(minThumb, trackH)
+            val progress = (curScroll / curMax).coerceIn(0f, 1f)
+            val thumbTop = trackTop + (trackH - thumbH) * progress
+            paint.color = scrollbarThumbColor
+            canvas.drawRoundRect(left, thumbTop, right, thumbTop + thumbH, barW / 2f, barW / 2f, paint)
+        }
+    }
+
+    private val scrollbarOverlay = TreeScrollbarOverlay(context).apply {
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    /** Match the palette scrollbar the native renderer used for the tree. */
+    fun setScrollbarColors(thumb: Int, track: Int) {
+        if (thumb == scrollbarThumbColor && track == scrollbarTrackColor) return
+        scrollbarThumbColor = thumb
+        scrollbarTrackColor = track
+        scrollbarOverlay.invalidate()
+    }
+
+    private fun updateTreeScrollbar(scrollOverride: Float? = null) {
+        val max = treeMaxScrollForGesture()
+        val scroll = scrollOverride?.coerceIn(0f, max)
+            ?: CoreBridge.nativeTreeScroll(surfaceId)
+        scrollbarOverlay.update(scroll, max)
+    }
+
+    /** Predicts the native tree's clamped drag position without a JNI read. */
+    private fun treeScrollForTouch(y: Float): Float? {
+        if (!treeVerticalDragStarted || horizontalDrag) return null
+        val effectiveDy = y - treeDragAnchorY
+        return (gestureStartScroll - effectiveDy).coerceIn(0f, gestureMaxScroll).also {
+            gestureCurrentScroll = it
+        }
+    }
+
     fun setRenaming(value: Boolean) {
         renaming = value
+        cancelTreeOverscroll()
         // The inline editor is positioned without a horizontal offset; bring
         // the row back to its left edge when renaming starts.
         if (value) {
@@ -522,9 +1067,295 @@ class NativeTreeView(
     }
 
     init {
-        textureView.isOpaque = false
+        textureView.isOpaque = true
+        addView(scrollbarOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         ViewCompat.setAccessibilityDelegate(this, helper)
     }
+
+    private fun safeTreeViewportHeight(): Int {
+        if (frozenViewportHeight > 0) return frozenViewportHeight
+        if (height > 0) return height
+        if (measuredHeight > 0) return measuredHeight
+        return resources.displayMetrics.heightPixels
+    }
+
+    private fun applyTreeScrollTranslation() {
+        val h = safeTreeViewportHeight()
+        val m = computeBandMargin(h)
+        val scroll = treeRebaseDisplayScroll ?: knownTreeScroll
+        val translation = ((treeBandOrigin + m) - scroll + treeOverscroll).roundToInt().toFloat()
+        textureView.translationY = translation
+        val textureH = textureView.height
+        val textureW = textureView.width
+        if (textureH > 0 && textureW > 0) {
+            val visibleH = if (height > 0) height else h
+            val top = (m - translation).roundToInt().coerceIn(0, textureH)
+            val bottom = (top + visibleH).coerceIn(top, textureH)
+            val clip = Rect(0, top, textureW, bottom)
+            if (textureView.clipBounds != clip) textureView.clipBounds = clip
+        }
+    }
+
+    override fun visibleTextureOffset(): Int {
+        val h = safeTreeViewportHeight()
+        val m = computeBandMargin(h)
+        val scroll = treeRebaseDisplayScroll ?: knownTreeScroll
+        val translation = ((treeBandOrigin + m) - scroll + treeOverscroll).roundToInt()
+        return (m - translation).coerceIn(0, textureView.height.coerceAtLeast(0))
+    }
+
+    private fun invalidateTreeBandGeneration() {
+        treeBandGeneration.incrementAndGet()
+        pendingTreeRenderedOrigin.getAndSet(null)?.let { old ->
+            old.timeout?.let { mainHandler.removeCallbacks(it) }
+            if (old.renderDone && !old.finished) {
+                old.finished = true
+                isRenderingTreeBand.set(false)
+            }
+        }
+        pendingTreeBandOrigin = null
+        treeRebaseOrigin = null
+        treeRebaseDisplayScroll = null
+    }
+
+    private fun noteTreeBandDirection(scroll: Float) {
+        val delta = scroll - treeBandLastScroll
+        if (kotlin.math.abs(delta) > 1f) {
+            treeBandScrollDirection = if (delta > 0f) 1 else -1
+            treeBandLastScroll = scroll
+        }
+    }
+
+    private fun treeBandAboveFactor(): Float = when (treeBandScrollDirection) {
+        1 -> 1f - BAND_DIRECTION_BIAS
+        -1 -> 1f + BAND_DIRECTION_BIAS
+        else -> 1f
+    }
+
+    private fun treeBandTargetOrigin(scroll: Float, maxOrigin: Float): Float {
+        val m = computeBandMargin(safeTreeViewportHeight()).toFloat()
+        return (scroll - m * treeBandAboveFactor())
+            .coerceIn(0f, maxOrigin)
+            .roundToInt()
+            .toFloat()
+    }
+
+    private fun treeBandCoversScroll(origin: Float, scroll: Float): Boolean {
+        val h = safeTreeViewportHeight()
+        if (h <= 0) return true
+        val m = computeBandMargin(h).toFloat()
+        return scroll >= origin - 0.5f && scroll + h <= origin + h + 2f * m + 0.5f
+    }
+
+    private fun ensureTreeBandCoversScroll(previousScroll: Float) {
+        cancelTreeOverscroll()
+        noteTreeBandDirection(knownTreeScroll)
+        if (treeBandCoversScroll(treeBandOrigin, knownTreeScroll)) {
+            applyTreeScrollTranslation()
+            return
+        }
+        val maxOrigin = maxOf(treeMaxScrollForGesture(), knownTreeScroll)
+        val target = treeBandTargetOrigin(knownTreeScroll, maxOrigin)
+        val queued = treeRebaseOrigin
+        if (queued != null && kotlin.math.abs(queued - target) < 1f) {
+            return
+        }
+        invalidateTreeBandGeneration()
+        treeRebaseDisplayScroll = previousScroll
+        treeRebaseOrigin = target
+        scheduleTreeBandRender(target, force = true)
+    }
+
+    private fun applyTreeRenderedBand(origin: Float) {
+        val rounded = origin.roundToInt().toFloat()
+        val maxOrigin = maxOf(treeMaxScrollForGesture(), knownTreeScroll)
+        if (rounded > knownTreeScroll + 0.5f && knownTreeScroll >= 0f) {
+            val target = treeBandTargetOrigin(knownTreeScroll, maxOrigin)
+            treeRebaseOrigin = target
+            treeRebaseDisplayScroll = knownTreeScroll
+            scheduleTreeBandRender(target, force = true)
+            return
+        }
+        treeBandOrigin = rounded
+        treeRebaseOrigin = null
+        treeRebaseDisplayScroll = null
+        applyTreeScrollTranslation()
+    }
+
+    override fun onRenderFinished(rendered: Float) {
+        val gen = treeBandGeneration.get()
+        val flight = TreeRenderedBand(rendered, gen).apply { renderDone = true }
+        pendingTreeRenderedOrigin.set(flight)
+        mainHandler.post {
+            textureView.postInvalidateOnAnimation()
+        }
+    }
+
+    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
+        super.onSurfaceTextureUpdated(surfaceTexture)
+        val pending = pendingTreeRenderedOrigin.getAndSet(null)
+        if (pending != null) {
+            pending.timeout?.let { mainHandler.removeCallbacks(it) }
+            pending.texDone = true
+            if (pending.generation == treeBandGeneration.get()) {
+                applyTreeRenderedBand(pending.finalOrigin)
+            }
+            if (pending.renderDone) {
+                finishTreeBandFlight(pending)
+            }
+        }
+    }
+
+    private fun finishTreeBandFlight(flight: TreeRenderedBand?) {
+        if (flight != null) {
+            flight.timeout?.let { mainHandler.removeCallbacks(it) }
+            if (flight.finished) return
+            flight.finished = true
+        }
+        isRenderingTreeBand.set(false)
+        val pending = pendingTreeBandOrigin
+        val m = computeBandMargin(safeTreeViewportHeight()).toFloat()
+        val force = forcePendingTreeBandRender
+        forcePendingTreeBandRender = false
+        val lastOrigin = flight?.finalOrigin ?: treeBandOrigin
+        val shouldRender = pending != null &&
+            pending.generation == treeBandGeneration.get() &&
+            (force || kotlin.math.abs(pending.origin - lastOrigin) > m * BAND_MIN_MOVE_RATIO)
+        if (shouldRender && pending != null) {
+            scheduleTreeBandRender(pending.origin, force = force)
+        } else {
+            pendingTreeBandOrigin = null
+        }
+    }
+
+    private fun checkTreeBandRender(scroll: Float) {
+        val h = safeTreeViewportHeight()
+        if (h <= 0) return
+        val m = computeBandMargin(h).toFloat()
+        if (m <= 0f) return
+        noteTreeBandDirection(scroll)
+        val above = m * treeBandAboveFactor()
+        val below = 2f * m - above
+        val topTrigger = above * BAND_TRIGGER_RATIO
+        val bottomTrigger = below * BAND_TRIGGER_RATIO
+        val minMove = m * BAND_MIN_MOVE_RATIO
+        val maxOrigin = maxOf(treeMaxScrollForGesture(), knownTreeScroll)
+        val reference = pendingTreeBandOrigin?.origin ?: treeBandOrigin
+        if (reference > scroll + 0.5f) {
+            scheduleTreeBandRender(treeBandTargetOrigin(scroll, maxOrigin), force = true)
+            return
+        }
+        val topHeadroom = scroll - reference
+        val bottomHeadroom = (reference + 2f * m) - scroll
+        val needTop = topHeadroom < topTrigger && treeBandScrollDirection <= 0
+        val needBottom = bottomHeadroom < bottomTrigger && treeBandScrollDirection >= 0
+        if ((needTop && reference > 0.5f) ||
+            (needBottom && reference < maxOrigin - 0.5f)
+        ) {
+            val targetOrigin = treeBandTargetOrigin(scroll, maxOrigin)
+            if (kotlin.math.abs(targetOrigin - reference) >= minMove) {
+                scheduleTreeBandRender(targetOrigin)
+            }
+        }
+    }
+
+    private fun scheduleTreeBandRender(targetOrigin: Float, force: Boolean = false) {
+        val maxOrigin = maxOf(treeMaxScrollForGesture(), knownTreeScroll)
+        val origin = targetOrigin.coerceIn(0f, maxOrigin).roundToInt().toFloat()
+        if (force) {
+            forcePendingTreeBandRender = true
+        } else if (kotlin.math.abs(origin - treeBandOrigin) < 1f && !isRenderingTreeBand.get()) {
+            return
+        }
+        val generation = treeBandGeneration.get()
+        pendingTreeBandOrigin = TreePendingBand(origin, generation)
+        if (isRenderingTreeBand.compareAndSet(false, true)) {
+            forcePendingTreeBandRender = false
+            dispatchTreeBandRender(origin, generation)
+        }
+    }
+
+    override fun requestRender() {
+        scheduleTreeBandRender(treeRebaseOrigin ?: treeBandOrigin, force = true)
+    }
+
+    override fun requestFullRender() {
+        scheduleTreeBandRender(treeRebaseOrigin ?: treeBandOrigin, force = true)
+    }
+
+    private fun dispatchTreeBandRender(origin: Float, generation: Int = treeBandGeneration.get()) {
+        val roundedOrigin = origin.roundToInt().toFloat()
+        renderer.execute {
+            var flight: TreeRenderedBand? = null
+            var posted = false
+            try {
+                if (!isSurfaceAttached() || generation != treeBandGeneration.get()) {
+                    return@execute
+                }
+                CoreBridge.nativeTreeSetBand(surfaceId, roundedOrigin)
+                if (generation != treeBandGeneration.get()) {
+                    return@execute
+                }
+                val created = TreeRenderedBand(roundedOrigin, generation)
+                flight = created
+                pendingTreeRenderedOrigin.set(created)
+                val rendered = CoreBridge.nativeSurfaceRender(surfaceId)
+                created.finalOrigin = rendered
+                posted = true
+            } finally {
+                val f = flight
+                mainHandler.post {
+                    if (f != null && posted) {
+                        textureView.postInvalidateOnAnimation()
+                        f.renderDone = true
+                        if (f.texDone || f.generation != treeBandGeneration.get() || f.finished) {
+                            finishTreeBandFlight(f)
+                        } else {
+                            val timeout = Runnable {
+                                pendingTreeRenderedOrigin.compareAndSet(f, null)
+                                f.texDone = true
+                                finishTreeBandFlight(f)
+                            }
+                            f.timeout = timeout
+                            mainHandler.postDelayed(timeout, BAND_TEX_UPDATE_TIMEOUT_MS)
+                        }
+                    } else {
+                        finishTreeBandFlight(f)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateTreeScrollbar()
+    }
+
+    override fun onViewportSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onViewportSizeChanged(w, h, oldw, oldh)
+        // When the preview is toggled, Compose changes the tree height in one
+        // layout pass. TextureView otherwise scales its previous buffer to the
+        // new bounds until the resized native surface has rendered a frame.
+        // Cover only large jumps with an unscaled copy of the old frame; small
+        // divider-drag updates stay live and do not allocate a bitmap.
+        val resizeThreshold = (24f * resources.displayMetrics.density).roundToInt()
+        if (kotlin.math.abs(h - oldh) >= resizeThreshold) {
+            beginResizeSnapshot()
+            scrollbarOverlay.bringToFront()
+        }
+    }
+
+    override fun computeBandMargin(viewportHeight: Int): Int {
+        val h = if (viewportHeight > 0) viewportHeight else height.coerceAtLeast(1)
+        return h
+    }
+
+    override fun onBandLayoutChanged() {
+        applyTreeOverscroll()
+    }
+
+    override fun needsResizeSnapshot(): Boolean = true
 
     /**
      * The drawer stays in the hierarchy while closed (to keep this surface
@@ -537,10 +1368,17 @@ class NativeTreeView(
         if (value == interactive) return
         interactive = value
         if (!value) {
+            treeFlingMomentum.reset()
             stopTreeFling()
+            cancelTreeOverscroll()
             recycleTreeVelocity()
             clearPressFeedback()
         }
+    }
+
+    /** Taps preview notes instead of opening them; see [previewMode]. */
+    fun setPreviewMode(value: Boolean) {
+        previewMode = value
     }
 
     private fun clearPressFeedback() {
@@ -561,13 +1399,19 @@ class NativeTreeView(
         post {
             requestLayout()
             invalidate()
+            updateTreeScrollbar()
             requestFullRender()
             postDelayed({ requestFullRender() }, 80L)
         }
     }
 
     override fun onSurfaceReady() {
+        val maxScroll = treeMaxScrollForGesture()
+        val scroll = knownTreeScroll.coerceIn(0f, maxScroll).roundToInt().toFloat()
+        val origin = treeBandTargetOrigin(scroll, maxScroll)
         lastJson?.let { CoreBridge.nativeSurfaceSetTree(surfaceId, it) }
+        CoreBridge.nativeTreeSetScroll(surfaceId, scroll)
+        CoreBridge.nativeTreeSetBand(surfaceId, origin)
     }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean {
@@ -592,11 +1436,31 @@ class NativeTreeView(
         }
         if (action == 0) {
             onTouchStart()
+            treeFlingMomentum.capture(
+                activeFling = treeFlinging,
+                signedVelocity = if (treeFlinging) treeFlingDirection * treeScroller.currVelocity else 0f,
+                nowMs = event.eventTime,
+            )
             stopTreeFling()
+            // Catch a spring-back mid-flight, then let the drag continue from
+            // the same stretch instead of snapping to the edge.
+            if (treeOverscroll != 0f) {
+                edgeOverscroll.restore(rubberBandPull(-treeOverscroll, height))
+            }
+            stopTreeSettle()
+            treeOverscrollVelocity = 0f
+            gestureMaxScroll = treeMaxScrollForGesture()
+            knownTreeScroll = knownTreeScroll.coerceIn(0f, gestureMaxScroll)
+            CoreBridge.nativeTreeSetScroll(surfaceId, knownTreeScroll)
+            gestureStartScroll = knownTreeScroll
+            gestureCurrentScroll = gestureStartScroll
+            treeVerticalDragStarted = false
             velocityTracker?.recycle()
             velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
             downX = event.x
             downY = event.y
+            treeDragAnchorY = event.y
+            lastTreeHorizontalX = event.x
             horizontalDrag = false
             beginLongPress(event.x, event.y)
         } else if (action == 1 || action == 2) {
@@ -605,8 +1469,19 @@ class NativeTreeView(
         if (action == 1) {
             val dx = event.x - downX
             val dy = event.y - downY
-            if (kotlin.math.abs(dx) > touchSlopPx && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                horizontalDrag = true
+            val threshold = 8f * resources.displayMetrics.density
+            // Lock the gesture axis once on crossing the slop threshold so
+            // dragging back and forth near downY with slight sideways drift
+            // never flips a vertical scroll into a horizontal pan mid-gesture.
+            if (!treeVerticalDragStarted && !horizontalDrag &&
+                (kotlin.math.abs(dx) > threshold || kotlin.math.abs(dy) > threshold)
+            ) {
+                if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                    horizontalDrag = true
+                } else {
+                    treeVerticalDragStarted = true
+                    treeDragAnchorY = downY + kotlin.math.sign(dy) * threshold
+                }
             }
             val moved = movedPastLongPressSlop(event)
             if (longPressRow != null && moved) {
@@ -616,6 +1491,15 @@ class NativeTreeView(
                 // The row was highlighted; dragging it turns into a scroll.
                 longPressFired = false
                 clearPressFeedback()
+            }
+            if (horizontalDrag) {
+                edgeOverscroll.reset()
+                if (treeOverscroll != 0f) {
+                    treeOverscroll = 0f
+                    applyTreeOverscroll()
+                }
+            } else {
+                updateTreeOverscroll(event.y)
             }
         }
         if (action == 2 || action == -1) {
@@ -639,28 +1523,96 @@ class NativeTreeView(
         } else {
             ""
         }
+        val scrollForTouch = if (action == 1 || action == 2) {
+            treeScrollForTouch(event.y)
+        } else {
+            null
+        }
         if (action == 2) {
             if (result.isNotEmpty()) {
-                post { onAction(if (renaming) COMMIT_RENAME_ACTION else result) }
+                treeFlingMomentum.reset()
+                val actionJson = if (renaming) {
+                    COMMIT_RENAME_ACTION
+                } else {
+                    previewTapAction(result)
+                }
+                post { onAction(actionJson) }
             } else {
                 val tracker = velocityTracker
                 tracker?.computeCurrentVelocity(1000)
                 val vy = tracker?.yVelocity ?: 0f
                 recycleTreeVelocity()
                 val minimum = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
-                if (!horizontalDrag && kotlin.math.abs(vy) > minimum) startTreeFling(vy)
+                if (edgeOverscroll.pull != 0f || treeOverscroll != 0f) {
+                    // Released while the first/last row was stretched: spring
+                    // back with the finger speed instead of flinging.
+                    treeFlingMomentum.reset()
+                    edgeOverscroll.reset()
+                    startTreeSettle(vy * OVERSCROLL_RELEASE_VELOCITY)
+                    val scrollForRust = knownTreeScroll
+                    postRenderTask { CoreBridge.nativeTreeSetScroll(surfaceId, scrollForRust) }
+                    checkTreeBandRender(knownTreeScroll)
+                } else if (!horizontalDrag && kotlin.math.abs(vy) > minimum) {
+                    startTreeFling(treeFlingMomentum.combine(vy, event.eventTime, minimum))
+                } else if (!horizontalDrag && treeVerticalDragStarted) {
+                    treeFlingMomentum.reset()
+                    val scrollForRust = knownTreeScroll
+                    postRenderTask { CoreBridge.nativeTreeSetScroll(surfaceId, scrollForRust) }
+                    checkTreeBandRender(knownTreeScroll)
+                } else {
+                    treeFlingMomentum.reset()
+                }
             }
         } else if (action == -1) {
+            treeFlingMomentum.reset()
             recycleTreeVelocity()
+            if (edgeOverscroll.pull != 0f || treeOverscroll != 0f) {
+                edgeOverscroll.reset()
+                startTreeSettle(0f)
+            }
         }
         if (action == 2) helper.invalidateRoot()
-        requestRender()
+        if (scrollForTouch != null) {
+            val rounded = scrollForTouch.roundToInt().toFloat()
+            if (rounded != knownTreeScroll) {
+                if (treeRebaseOrigin != null) invalidateTreeBandGeneration()
+                treeRebaseDisplayScroll = null
+                knownTreeScroll = rounded
+                applyTreeScrollTranslation()
+                submitScroll(rounded)
+                scrollbarOverlay.update(rounded, gestureMaxScroll)
+                checkTreeBandRender(rounded)
+            }
+        }
+        if (horizontalDrag && (action == 1 || action == 2)) {
+            if (action == 2 || event.x != lastTreeHorizontalX) {
+                lastTreeHorizontalX = event.x
+                requestRender()
+            }
+        }
         return true
     }
 
     private fun recycleTreeVelocity() {
         velocityTracker?.recycle()
         velocityTracker = null
+    }
+
+    /**
+     * In preview mode a tap on a note shows it in the card. Folder toggles and
+     * attachment taps keep their one-tap behavior; opening a note is the card
+     * header's button (or the row's long-press menu).
+     */
+    private fun previewTapAction(json: String): String {
+        if (!previewMode) return json
+        val value = runCatching { JSONObject(json) }.getOrNull() ?: return json
+        val kind = value.optString("kind")
+        return when {
+            kind == "open_note" -> value.put("kind", "preview_note").toString()
+            kind == "open_file" && isImagePath(value.optString("path")) ->
+                value.put("kind", "preview_file").toString()
+            else -> json
+        }
     }
 
     private fun treeRowHeightPx(): Float =
@@ -670,7 +1622,7 @@ class NativeTreeView(
         cancelRenameLongPress()
         longPressFired = false
         if (!interactive) return
-        val scroll = CoreBridge.nativeTreeScroll(surfaceId)
+        val scroll = knownTreeScroll
         val index = ((y + scroll) / treeRowHeightPx()).toInt()
         val row = rows.getOrNull(index) ?: return
         longPressRow = row
@@ -698,6 +1650,7 @@ class NativeTreeView(
      * see the new viewport instead of clamping to the old, taller one.
      */
     fun revealRow(index: Int) {
+        cancelTreeOverscroll()
         val rowCount = rows.size
         if (index !in 0 until rowCount) return
         val rowHeight = treeRowHeightPx()
@@ -716,10 +1669,16 @@ class NativeTreeView(
             // Own the content height so a resize still queued behind this task
             // cannot leave the row just below the keyboard.
             val maxScroll = (contentHeight - viewportHeight).coerceAtLeast(0f)
-            val clamped = target.coerceIn(0f, maxScroll)
+            val clamped = target.coerceIn(0f, maxScroll).roundToInt().toFloat()
             if (clamped != scroll) {
                 CoreBridge.nativeTreeSetScroll(surfaceId, clamped)
-                requestRender()
+                mainHandler.post {
+                    val previous = knownTreeScroll
+                    knownTreeScroll = clamped
+                    submitScroll(clamped)
+                    ensureTreeBandCoversScroll(previous)
+                    updateTreeScrollbar(clamped)
+                }
             }
         }
     }
@@ -730,28 +1689,87 @@ class NativeTreeView(
         cancelFrame(treeFling)
     }
 
-    private fun startTreeFling(vy: Float) {
-        val viewport = runCatching { JSONObject(CoreBridge.nativeTreeViewport(surfaceId)) }.getOrNull() ?: return
+    /** Applies the current edge stretch to the tree texture. */
+    private fun applyTreeOverscroll() {
+        applyTreeScrollTranslation()
+    }
 
-        val scroll = viewport.optDouble("scroll", 0.0).toFloat()
-        val maxY = viewport.optDouble("max_y", 0.0).toFloat()
+    private fun stopTreeSettle() {
+        if (!treeSettling && treeSettleLastNanos == 0L) return
+        treeSettling = false
+        treeSettleLastNanos = 0L
+        cancelFrame(treeSettleFrame)
+    }
+
+    private fun startTreeSettle(initialVelocity: Float) {
+        stopTreeSettle()
+        if (treeOverscroll == 0f && kotlin.math.abs(initialVelocity) < 1f) {
+            treeOverscroll = 0f
+            applyTreeOverscroll()
+            return
+        }
+        treeOverscrollVelocity = initialVelocity.coerceIn(-4000f, 4000f)
+        treeSettling = true
+        treeSettleLastNanos = 0L
+        postFrame(treeSettleFrame)
+    }
+
+    /** Drops an in-flight edge stretch, e.g. when a native scroll takes over. */
+    private fun cancelTreeOverscroll() {
+        if (!treeSettling && edgeOverscroll.pull == 0f && treeOverscroll == 0f) return
+        stopTreeSettle()
+        edgeOverscroll.reset()
+        treeOverscroll = 0f
+        treeOverscrollVelocity = 0f
+        applyTreeOverscroll()
+    }
+
+    /** Scroll range of the tree as Rust will clamp to it for this gesture. */
+    private fun treeMaxScrollForGesture(): Float {
+        val contentHeight = rows.size * treeRowHeightPx()
+        return (contentHeight - height).coerceAtLeast(0f)
+    }
+
+    /**
+     * Mirrors a vertical drag into the rubber-band state. Rust keeps the tree
+     * scroll clamped; this only decides how far the texture is stretched past
+     * the first or last row.
+     */
+    private fun updateTreeOverscroll(y: Float) {
+        if (!treeVerticalDragStarted || horizontalDrag) return
+        val effective = y - treeDragAnchorY
+        val rawScroll = gestureStartScroll - effective
+        val clamped = rawScroll.coerceIn(0f, gestureMaxScroll)
+        edgeOverscroll.restore(rawScroll - clamped)
+        val next = -rubberBandOffset(rawScroll - clamped, safeTreeViewportHeight())
+        if (next != treeOverscroll) {
+            treeOverscroll = next
+            applyTreeOverscroll()
+        }
+    }
+
+    private fun startTreeFling(vy: Float) {
+        val scroll = gestureCurrentScroll
+        val maxY = treeMaxScrollForGesture()
         if (maxY <= 0f) return
+        cancelTreeOverscroll()
         treeMaxScroll = maxY
         treeScroller.abortAnimation()
-        treeScroller.fling(
-            0,
-            scroll.roundToInt(),
-            0,
-            (-vy).roundToInt(),
-            0, 0,
-            0, maxY.roundToInt(),
-        )
+        // Like the editor, the fling may overhang the edge; the overhang is
+        // folded into the rubber band and then springs back.
+        treeFlingDirection = if (vy >= 0f) 1f else -1f
+        treeScroller.fling(scroll, -vy)
         treeFlinging = true
         postFrame(treeFling)
     }
 
     override fun onDetachedFromWindow() {
+        treeFlingMomentum.reset()
         stopTreeFling()
+        stopTreeSettle()
+        edgeOverscroll.reset()
+        treeOverscroll = 0f
+        treeOverscrollVelocity = 0f
         recycleTreeVelocity()
         super.onDetachedFromWindow()
     }
@@ -777,8 +1795,21 @@ class NativeTreeView(
         }.getOrDefault(emptyList())
         rows = parsed
         contentDescription = "File tree, ${parsed.size} rows"
+        val maxScroll = treeMaxScrollForGesture()
+        val scrollSnapshot = knownTreeScroll.coerceIn(0f, maxScroll).roundToInt().toFloat()
+        if (scrollSnapshot != knownTreeScroll) {
+            knownTreeScroll = scrollSnapshot
+            applyTreeScrollTranslation()
+        }
+        val targetOrigin = treeBandTargetOrigin(scrollSnapshot, maxScroll)
+        invalidateTreeBandGeneration()
         helper.invalidateRoot()
-        postState { CoreBridge.nativeSurfaceSetTree(surfaceId, json) }
+        updateTreeScrollbar(scrollSnapshot)
+        postState {
+            CoreBridge.nativeSurfaceSetTree(surfaceId, json)
+            CoreBridge.nativeTreeSetScroll(surfaceId, scrollSnapshot)
+            CoreBridge.nativeTreeSetBand(surfaceId, targetOrigin)
+        }
     }
 }
 
@@ -790,13 +1821,33 @@ class NativeEditorView(
     context: Context,
     private val onTextChanged: (String, Int) -> Unit,
     private val idleBottomInsetPx: Float = 64f * context.resources.displayMetrics.density,
+    private val readOnly: Boolean = false,
+    /** Opens the inline Compose field over one property row. */
+    private val onPropertyInline: ((PropertyInlineUi) -> Unit)? = null,
+    /** Opens the property type menu anchored at the left glyph. */
+    private val onPropertyTypeMenu: ((PropertyTypeMenuUi) -> Unit)? = null,
+    /** Reports a collapse toggle so the host can persist it per note. */
+    private val onPropertiesCollapsedChanged: ((Boolean) -> Unit)? = null,
+    /** Opens the long-press context menu for a property row. */
+    private val onPropertyContext: ((PropertyContextUi) -> Unit)? = null,
+    /** Opens a wikilink value painted inside a property row. */
+    private val onOpenLink: ((String) -> Unit)? = null,
 ) : NativeSurfaceView(context) {
+    init {
+        // The renderer needs the read-only flag to know whether the properties
+        // panel may offer add/delete controls.
+        postRenderTask {
+            CoreBridge.nativeEditorSetReadOnly(surfaceId, readOnly)
+        }
+    }
+
     override fun computeBandMargin(viewportHeight: Int): Int {
         val h = if (viewportHeight > 0) viewportHeight else safeViewportHeight()
         return (h * BAND_MARGIN_RATIO).roundToInt()
     }
 
     private fun safeViewportHeight(): Int {
+        if (frozenViewportHeight > 0) return frozenViewportHeight
         if (height > 0) return height
         if (measuredHeight > 0) return measuredHeight
         return resources.displayMetrics.heightPixels
@@ -819,14 +1870,47 @@ class NativeEditorView(
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                 android.util.Log.d("VibecodiumTap", "copied code block: ${text.length} chars")
             }
-            "code_toggle", "table_source" -> requestRender()
-            "task_toggle" -> {
+            "code_toggle" -> requestRender()
+            // The reading view's properties panel toggled its collapse; the
+            // content height changed, so refresh the viewport metrics too.
+            "properties_toggle" -> {
+                syncScrollFromNative()
+                refreshLayoutInfo()
+                syncHandles()
+                requestRender()
+                onPropertiesCollapsedChanged?.invoke(
+                    CoreBridge.nativeEditorPropertiesCollapsed(surfaceId),
+                )
+            }
+            // Taps inside the properties rows are consumed so they never move
+            // the caret into the hidden YAML.
+            "properties_noop" -> Unit
+            // A wikilink value in a property row opens its note.
+            "properties_link" -> onOpenLink?.invoke(action.optString("target"))
+            // A property row opens a Compose field exactly over that row,
+            // instead of exposing the raw YAML frontmatter.
+            "properties_inline" -> if (!readOnly) {
+                parsePropertyInline(action)?.let { onPropertyInline?.invoke(it) }
+            }
+            "properties_type_menu" -> if (!readOnly) {
+                parsePropertyTypeMenu(action)?.let { onPropertyTypeMenu?.invoke(it) }
+            }
+            // Add/delete or a live preview checkbox rewrote the text.
+            "properties_edit_text" -> {
+                syncFromNative(notify = true)
+                syncSelectionFromNative()
+                refreshLayoutInfo()
+                syncHandles()
+                requestRender()
+            }
+            "table_source" -> if (!readOnly) requestRender()
+            "task_toggle" -> if (!readOnly) {
                 syncFromNative(notify = true)
                 syncSelectionFromNative()
                 applyInsertionHandleVisible(true)
                 requestRender()
             }
-            "table_cell" -> {
+            "table_cell" -> if (!readOnly) {
                 syncSelectionFromNative()
                 composingStart = -1
                 composingEnd = -1
@@ -869,7 +1953,13 @@ class NativeEditorView(
     private var rebaseDisplayScroll: Float? = null
     /** Version of the viewport the queued band requests belong to. */
     private val bandGeneration = AtomicInteger(0)
-    private data class RenderedBand(val origin: Float, val generation: Int)
+    private class RenderedBand(val origin: Float, val generation: Int) {
+        @Volatile var finalOrigin: Float = origin
+        @Volatile var renderDone: Boolean = false
+        @Volatile var texDone: Boolean = false
+        @Volatile var finished: Boolean = false
+        @Volatile var timeout: Runnable? = null
+    }
     private data class PendingBand(val origin: Float, val generation: Int)
     private val pendingRenderedOrigin = AtomicReference<RenderedBand?>(null)
     private val isRenderingBand = AtomicBoolean(false)
@@ -924,9 +2014,11 @@ class NativeEditorView(
         val h = safeViewportHeight()
         val m = computeBandMargin(h)
         // While a rebased band is still rendering, keep the old texture's
-        // translation so the screen does not flash empty.
+        // translation so the screen does not flash empty. The edge stretch is
+        // a pure translation on top of the scroll: no band repaint is needed
+        // while the user drags past the first or last line.
         val scroll = rebaseDisplayScroll ?: knownScroll
-        val translation = ((bandOrigin + m) - scroll).roundToInt().toFloat()
+        val translation = ((bandOrigin + m) - scroll + overscroll).roundToInt().toFloat()
         textureView.translationY = translation
         // The band texture is taller than the view and may be translated
         // outside it. Clip the TextureView itself so the margin cannot paint
@@ -934,17 +2026,34 @@ class NativeEditorView(
         val textureH = textureView.height
         val textureW = textureView.width
         if (textureH > 0 && textureW > 0) {
+            val visibleH = if (height > 0) height else h
             val top = (m - translation).roundToInt().coerceIn(0, textureH)
-            val bottom = (top + h).coerceIn(top, textureH)
+            val bottom = (top + visibleH).coerceIn(top, textureH)
             val clip = Rect(0, top, textureW, bottom)
             if (textureView.clipBounds != clip) textureView.clipBounds = clip
         }
     }
 
+    override fun needsResizeSnapshot(): Boolean = true
+
+    override fun visibleTextureOffset(): Int {
+        val h = safeViewportHeight()
+        val m = computeBandMargin(h)
+        val scroll = rebaseDisplayScroll ?: knownScroll
+        val translation = ((bandOrigin + m) - scroll + overscroll).roundToInt()
+        return (m - translation).coerceIn(0, textureView.height.coerceAtLeast(0))
+    }
+
     /** Drops band frames queued for a previous viewport position. */
     private fun invalidateBandGeneration() {
         bandGeneration.incrementAndGet()
-        pendingRenderedOrigin.set(null)
+        pendingRenderedOrigin.getAndSet(null)?.let { old ->
+            old.timeout?.let { mainHandler.removeCallbacks(it) }
+            if (old.renderDone && !old.finished) {
+                old.finished = true
+                isRenderingBand.set(false)
+            }
+        }
         pendingBandOrigin = null
         rebaseOrigin = null
         rebaseDisplayScroll = null
@@ -964,10 +2073,28 @@ class NativeEditorView(
         }
     }
 
+    /** Dynamic direction bias (0.35 normally, ramping up to 0.90 on fast streaks). */
+    private fun bandDirectionBias(): Float {
+        if (!flinging) return BAND_DIRECTION_BIAS
+        val v = scroller.currVelocity
+        if (v <= 25_000f) return BAND_DIRECTION_BIAS
+        val t = ((v - 25_000f) / 65_000f).coerceIn(0f, 1f)
+        return BAND_DIRECTION_BIAS + t * (0.90f - BAND_DIRECTION_BIAS)
+    }
+
+    /** Dynamic trigger ratio (0.55 normally, ramping up to 0.88 on fast streaks). */
+    private fun bandTriggerRatio(): Float {
+        if (!flinging) return BAND_TRIGGER_RATIO
+        val v = scroller.currVelocity
+        if (v <= 25_000f) return BAND_TRIGGER_RATIO
+        val t = ((v - 25_000f) / 65_000f).coerceIn(0f, 1f)
+        return BAND_TRIGGER_RATIO + t * (0.88f - BAND_TRIGGER_RATIO)
+    }
+
     /** Fraction of the symmetric margin kept above the viewport. */
     private fun bandAboveFactor(): Float = when (bandScrollDirection) {
-        1 -> 1f - BAND_DIRECTION_BIAS
-        -1 -> 1f + BAND_DIRECTION_BIAS
+        1 -> 1f - bandDirectionBias()
+        -1 -> 1f + bandDirectionBias()
         else -> 1f
     }
 
@@ -998,6 +2125,7 @@ class NativeEditorView(
      * until it arrives.
      */
     private fun ensureBandCoversScroll(previousScroll: Float) {
+        cancelOverscroll()
         noteBandDirection(knownScroll)
         if (bandCoversScroll(bandOrigin, knownScroll)) {
             applyScrollTranslation()
@@ -1045,10 +2173,39 @@ class NativeEditorView(
     }
 
     override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
+        super.onSurfaceTextureUpdated(surfaceTexture)
         val pending = pendingRenderedOrigin.getAndSet(null)
-        if (pending != null && pending.generation == bandGeneration.get()) {
-            applyRenderedBand(pending.origin)
-            android.util.Log.d("VibecodiumRender", "onSurfaceTextureUpdated bandOrigin=$bandOrigin transY=${textureView.translationY}")
+        if (pending != null) {
+            pending.timeout?.let { mainHandler.removeCallbacks(it) }
+            pending.texDone = true
+            if (pending.generation == bandGeneration.get()) {
+                applyRenderedBand(pending.finalOrigin)
+            }
+            if (pending.renderDone) {
+                finishBandFlight(pending)
+            }
+        }
+    }
+
+    private fun finishBandFlight(flight: RenderedBand?) {
+        if (flight != null) {
+            flight.timeout?.let { mainHandler.removeCallbacks(it) }
+            if (flight.finished) return
+            flight.finished = true
+        }
+        isRenderingBand.set(false)
+        val pending = pendingBandOrigin
+        val m = computeBandMargin(safeViewportHeight()).toFloat()
+        val force = forcePendingBandRender
+        forcePendingBandRender = false
+        val lastOrigin = flight?.finalOrigin ?: bandOrigin
+        val shouldRender = pending != null &&
+            pending.generation == bandGeneration.get() &&
+            (force || kotlin.math.abs(pending.origin - lastOrigin) > m * BAND_MIN_MOVE_RATIO)
+        if (shouldRender && pending != null) {
+            scheduleBandRender(pending.origin, force = force)
+        } else {
+            pendingBandOrigin = null
         }
     }
 
@@ -1062,8 +2219,9 @@ class NativeEditorView(
         // a fast fling has content ahead of it.
         val above = m * bandAboveFactor()
         val below = 2f * m - above
-        val topTrigger = above * BAND_TRIGGER_RATIO
-        val bottomTrigger = below * BAND_TRIGGER_RATIO
+        val triggerRatio = bandTriggerRatio()
+        val topTrigger = above * triggerRatio
+        val bottomTrigger = below * triggerRatio
         val minMove = m * BAND_MIN_MOVE_RATIO
         val maxOrigin = maxOf(scrollMaxY, knownScroll)
         // Compare against the newest requested band, not only the last applied
@@ -1122,7 +2280,8 @@ class NativeEditorView(
     private fun dispatchBandRender(origin: Float, generation: Int = bandGeneration.get()) {
         val roundedOrigin = origin.roundToInt().toFloat()
         renderer.execute {
-            var renderedOrigin: Float? = null
+            var flight: RenderedBand? = null
+            var posted = false
             try {
                 if (!isSurfaceAttached()) {
                     return@execute
@@ -1131,32 +2290,34 @@ class NativeEditorView(
                     return@execute
                 }
                 CoreBridge.nativeEditorSetBand(surfaceId, roundedOrigin)
+                if (generation != bandGeneration.get()) {
+                    return@execute
+                }
+                val created = RenderedBand(roundedOrigin, generation)
+                flight = created
+                pendingRenderedOrigin.set(created)
                 val rendered = CoreBridge.nativeSurfaceRender(surfaceId)
-                renderedOrigin = rendered
-                pendingRenderedOrigin.set(RenderedBand(rendered, generation))
-                android.util.Log.d("VibecodiumRender", "nativeSurfaceRender done rendered=$rendered")
+                created.finalOrigin = rendered
+                posted = true
             } finally {
-                val finalRendered = renderedOrigin
-                isRenderingBand.set(false)
+                val f = flight
                 mainHandler.post {
-                    val pendingRendered = pendingRenderedOrigin.getAndSet(null)
-                    if (pendingRendered != null && pendingRendered.generation == bandGeneration.get()) {
-                        applyRenderedBand(pendingRendered.origin)
+                    if (f != null && posted) {
                         textureView.postInvalidateOnAnimation()
-                        android.util.Log.d("VibecodiumRender", "mainHandler applied bandOrigin=$bandOrigin transY=${textureView.translationY}")
-                    }
-                    val pending = pendingBandOrigin
-                    val m = computeBandMargin(safeViewportHeight()).toFloat()
-                    val force = forcePendingBandRender
-                    forcePendingBandRender = false
-                    val lastOrigin = finalRendered ?: bandOrigin
-                    val shouldRender = pending != null &&
-                        pending.generation == bandGeneration.get() &&
-                        (force || kotlin.math.abs(pending.origin - lastOrigin) > m * BAND_MIN_MOVE_RATIO)
-                    if (shouldRender && pending != null) {
-                        scheduleBandRender(pending.origin, force = force)
+                        f.renderDone = true
+                        if (f.texDone || f.generation != bandGeneration.get() || f.finished) {
+                            finishBandFlight(f)
+                        } else {
+                            val timeout = Runnable {
+                                pendingRenderedOrigin.compareAndSet(f, null)
+                                f.texDone = true
+                                finishBandFlight(f)
+                            }
+                            f.timeout = timeout
+                            mainHandler.postDelayed(timeout, BAND_TEX_UPDATE_TIMEOUT_MS)
+                        }
                     } else {
-                        pendingBandOrigin = null
+                        finishBandFlight(f)
                     }
                 }
             }
@@ -1166,6 +2327,8 @@ class NativeEditorView(
     private var mirrorText = ""
     private var mirrorSelection = 0
     private var mirrorAnchor = 0
+    /** Texts recently reported to the host; used to drop stale Compose echoes. */
+    private val emittedTexts = ArrayDeque<WeakReference<String>>()
     private var dictationPreview = ""
     private var lastLanguage = ""
     @Volatile
@@ -1180,6 +2343,8 @@ class NativeEditorView(
     private var selectingDrag = false
     private var longPressWordStart = -1
     private var longPressWordEnd = -1
+    /** Property row whose menu opens when the long-press finger lifts. */
+    private var pendingPropertyMenu = -1
     private var lastTapTime = 0L
     private var lastTapX = 0f
     private var lastTapY = 0f
@@ -1191,11 +2356,17 @@ class NativeEditorView(
     private var startHandle: PointF? = null
     private var endHandle: PointF? = null
     private var insertionHandle: PointF? = null
+    /** Native scroll value that [startHandle]/[endHandle]/[insertionHandle] were computed for. */
+    private var handlesScrollY = 0f
     private var handleSize = 24f * resources.displayMetrics.density
     private var handleRowHeight = (22f * resources.displayMetrics.density).roundToInt().toFloat()
     private var draggingHandle = -1
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
+    private var dragRowHeight = 0f
+    private var dragLockedRowTop = 0f
+    private var dragLockedRowBottom = 0f
+    private var dragHasLockedRow = false
     private var selectionToolbarVisible = false
     private var onSelectionToolbarChange: ((SelectionToolbarState?) -> Unit)? = null
     private var magnifier: Magnifier? = null
@@ -1204,10 +2375,10 @@ class NativeEditorView(
     private var topInset = -1f
     private var inPreview = false
     /** Type size the core holds; `MIN_VALUE` forces the first send. */
-    private var editorFontDp = Int.MIN_VALUE
+    private var editorFontDp = Float.MIN_VALUE
     private var editorLineDp = Float.MIN_VALUE
     /** Fenced-code size the core holds; `MIN_VALUE` forces the first send. */
-    private var codeFontDp = Int.MIN_VALUE
+    private var codeFontDp = Float.MIN_VALUE
     private var fontRequestInFlight = false
     /** Faces the core holds; `null` forces the first send. */
     private var textFace: EditorFontFace? = null
@@ -1219,6 +2390,8 @@ class NativeEditorView(
     private var highlightCurrentLine = true
     /** Whether the gutter wash follows every wrapped row; off by default. */
     private var gutterWrappedLineHighlight = false
+    /** Whether line numbers are painted on the left; false for compact previews. */
+    private var showGutter = true
     private var onHistoryChanged: ((Boolean, Boolean) -> Unit)? = null
     private var reportedCanUndo = false
     private var reportedCanRedo = false
@@ -1233,20 +2406,60 @@ class NativeEditorView(
             postDelayed(this, 500L)
         }
     }
-    private val scroller = OverScroller(context).apply { setFriction(SCROLL_FRICTION) }
+    private val scroller = FlingScroller()
+    private val flingMomentum = FlingMomentum()
+    private var flingDirection = 0f
     private val saveAfterFling = Runnable { postRenderTask { saveViewport() } }
     @Volatile private var flinging = false
+    private val edgeOverscroll = EdgeOverscroll()
+    /** Visual edge stretch in pixels: positive pushes the text down at the top. */
+    private var overscroll = 0f
+    private var overscrollVelocity = 0f
+    private var settling = false
+    private var settleLastNanos = 0L
+    private val settleFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!settling) return
+            if (settleLastNanos == 0L) {
+                settleLastNanos = frameTimeNanos
+                postFrame(this)
+                return
+            }
+            val dt = ((frameTimeNanos - settleLastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            settleLastNanos = frameTimeNanos
+            val damping = 2f * OVERSCROLL_DAMPING_RATIO * kotlin.math.sqrt(OVERSCROLL_STIFFNESS)
+            overscrollVelocity +=
+                (-OVERSCROLL_STIFFNESS * overscroll - damping * overscrollVelocity) * dt
+            overscroll += overscrollVelocity * dt
+            if (kotlin.math.abs(overscroll) < 0.5f && kotlin.math.abs(overscrollVelocity) < 24f) {
+                overscroll = 0f
+                overscrollVelocity = 0f
+                settling = false
+                applyScrollTranslation()
+                saveViewport()
+                helper.invalidateRoot()
+                return
+            }
+            applyScrollTranslation()
+            postFrame(this)
+        }
+    }
     private var velocityTracker: VelocityTracker? = null
     @Volatile private var scrollMaxY = 0f
     private var dragStartScroll = 0f
     private var onScrollChanged: ((Float, Float, Boolean) -> Unit)? = null
     private var onCaretPlaced: (() -> Unit)? = null
+    private var onEditorTap: (() -> Unit)? = null
+    /** A Compose property cell owns the text input; keep the note anchored. */
+    @Volatile private var propertyEditingActive = false
     /**
      * Runs once a newly switched tab's first frame is on screen. Callers keep
      * their drawer or popup over the editor until then; otherwise the previous
      * note shows for the frames between the switch and the new render.
      */
     private var onTabFrameShown: ((String) -> Unit)? = null
+    /** Path whose first painted frame should notify [onTabFrameShown]. */
+    @Volatile private var pendingShownPath: String? = null
     @Volatile private var knownScroll = 0f
     /** Horizontal pan of a table wider than the viewport. */
     private var knownScrollX = 0f
@@ -1257,14 +2470,40 @@ class NativeEditorView(
     private val flingRunnable = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!flinging) return
-            val more = scroller.computeScrollOffset()
-            val currentY = scroller.currY.toFloat().coerceIn(0f, scrollMaxY).roundToInt().toFloat()
+            val more = scroller.computeScrollOffset(frameTimeNanos)
+            val rawY = scroller.currY
+            val clampedY = rawY.coerceIn(0f, scrollMaxY)
+            val currentY = clampedY.roundToInt().toFloat()
+            val overhang = rawY - clampedY
+            val atEdge = overhang != 0f
+            overscroll = if (atEdge) -rubberBandOffset(overhang, safeViewportHeight()) else 0f
             knownScroll = currentY
             applyScrollTranslation()
             onScrollChanged?.invoke(currentY, scrollMaxY, true)
             scrollbarOverlay.update(currentY, scrollMaxY)
             checkBandRender(currentY)
-            if (more && !scroller.isFinished && currentY > 0f && currentY < scrollMaxY) {
+            if (atEdge) {
+                // Hand the overhang to the spring right away. The platform's
+                // overfling spline would keep the content drifting along the
+                // edge for hundreds of milliseconds, which reads as a slow,
+                // mushy bounce. The fling speed becomes the spring impulse.
+                flinging = false
+                val edgeVelocity = scroller.currVelocity
+                scroller.abortAnimation()
+                val bounceDirection = if (rawY < 0f) 1f else -1f
+                postRenderTask {
+                    CoreBridge.nativeEditorSetScroll(surfaceId, currentY, knownScrollX)
+                }
+                startSettle(bounceDirection * edgeVelocity * OVERSCROLL_FLING_BOUNCE)
+                mainHandler.post {
+                    resumeCaretBlink()
+                    removeCallbacks(saveAfterFling)
+                    postDelayed(saveAfterFling, 400L)
+                    postDelayed({ helper.invalidateRoot() }, 100L)
+                }
+                return
+            }
+            if (more && !scroller.isFinished) {
                 postFrame(this)
             } else {
                 flinging = false
@@ -1273,6 +2512,7 @@ class NativeEditorView(
                     CoreBridge.nativeEditorSetScroll(surfaceId, settledScroll, knownScrollX)
                 }
                 checkBandRender(knownScroll)
+                if (overscroll != 0f) startSettle(0f)
                 mainHandler.post {
                     resumeCaretBlink()
                     removeCallbacks(saveAfterFling)
@@ -1287,6 +2527,17 @@ class NativeEditorView(
     private var lineStarts = intArrayOf(0)
     private val longPress = Runnable {
         if (!dragged) {
+            val contextRaw =
+                CoreBridge.nativeEditorPropertyContext(surfaceId, downX, downY) ?: ""
+            if (contextRaw.isNotEmpty()) {
+                val index = runCatching {
+                    JSONObject(contextRaw).optInt("index", -1)
+                }.getOrDefault(-1)
+                if (index >= 0) {
+                    pendingPropertyMenu = index
+                    return@Runnable
+                }
+            }
             draggingHandle = -1
             dismissMagnifier()
             selecting = true
@@ -1335,10 +2586,61 @@ class NativeEditorView(
         }
     }
 
+    private data class A11yPropertyRow(
+        val index: Int,
+        val lineStart: Int,
+        val lineEnd: Int,
+        val label: String,
+        val key: String,
+        val type: String,
+        val checked: Boolean,
+    )
+
+    private var a11yRows: List<A11yPropertyRow> = emptyList()
+    private var a11yHeading = false
+    private var a11yLoaded = false
+
+    /** Property fields for accessibility; raw YAML never reaches TalkBack. */
+    private fun loadA11yProperties() {
+        if (a11yLoaded) return
+        a11yLoaded = true
+        val raw = runCatching {
+            CoreBridge.nativeEditorPropertyAccessibility(surfaceId)
+        }.getOrNull() ?: return
+        if (raw.isEmpty()) {
+            a11yRows = emptyList()
+            a11yHeading = false
+            return
+        }
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        a11yHeading = root.optBoolean("heading", false)
+        val array = root.optJSONArray("properties") ?: JSONArray()
+        a11yRows = List(array.length()) { index ->
+            val value = array.getJSONObject(index)
+            A11yPropertyRow(
+                index = value.optInt("index", index),
+                lineStart = value.optInt("lineStart", 0),
+                lineEnd = value.optInt("lineEnd", 0),
+                label = value.optString("label"),
+                key = value.optString("key"),
+                type = value.optString("type", "text"),
+                checked = value.optBoolean("checked", false),
+            )
+        }
+    }
+
+    private fun a11yPropertyAt(line: Int): A11yPropertyRow? =
+        a11yRows.firstOrNull { line in it.lineStart..it.lineEnd }
+
     private val helper: ExploreByTouchHelper by lazy {
         object : ExploreByTouchHelper(this) {
             private fun lineText(index: Int): String {
                 if (index !in lineStarts.indices) return ""
+                loadA11yProperties()
+                a11yPropertyAt(index)?.let { property ->
+                    return if (index == property.lineStart) property.label else ""
+                }
+                if (index == 0 && a11yHeading) return "Properties"
                 val start = lineStarts[index].coerceIn(0, mirrorText.length)
                 val end = if (index + 1 < lineStarts.size) {
                     (lineStarts[index + 1] - 1).coerceIn(start, mirrorText.length)
@@ -1352,12 +2654,17 @@ class NativeEditorView(
                 refreshLayoutInfo()
                 val scroll = CoreBridge.nativeEditorScroll(surfaceId)
                 val line = lineAtY(y + scroll - layoutTop)
-                return line.takeIf { it >= 0 } ?: View.NO_ID
+                if (line < 0) return View.NO_ID
+                a11yLoaded = false
+                loadA11yProperties()
+                return a11yPropertyAt(line)?.lineStart ?: line
             }
 
             override fun getVisibleVirtualViews(virtualViewIds: MutableList<Int>) {
                 if (mirrorText.isEmpty()) return
                 refreshLayoutInfo()
+                a11yLoaded = false
+                loadA11yProperties()
                 val scroll = CoreBridge.nativeEditorScroll(surfaceId)
                 val top = scroll - layoutTop
                 val bottom = top + height
@@ -1365,6 +2672,8 @@ class NativeEditorView(
                 for (index in firstLine until lineStarts.size) {
                     val lineTop = layoutTops.getOrElse(index) { bottom + 1f }
                     if (lineTop > bottom) break
+                    val property = a11yPropertyAt(index)
+                    if (property != null && index != property.lineStart) continue
                     virtualViewIds.add(index)
                 }
             }
@@ -1379,9 +2688,23 @@ class NativeEditorView(
                     return
                 }
                 refreshLayoutInfo()
-                val text = lineText(virtualViewId)
+                a11yLoaded = false
+                loadA11yProperties()
+                val property = a11yPropertyAt(virtualViewId)
+                val heading = virtualViewId == 0 && a11yHeading && property == null
+                val text = if (property != null) {
+                    property.label
+                } else if (heading) {
+                    "Properties"
+                } else {
+                    lineText(virtualViewId)
+                }
                 node.text = text
-                node.contentDescription = "Line ${virtualViewId + 1}: $text"
+                node.contentDescription = when {
+                    property != null -> "Property ${property.label}"
+                    heading -> "Properties, ${if (CoreBridge.nativeEditorPropertiesCollapsed(surfaceId)) "collapsed" else "expanded"}"
+                    else -> "Line ${virtualViewId + 1}: $text"
+                }
                 node.isFocusable = true
                 node.isClickable = true
                 node.isEnabled = true
@@ -1400,6 +2723,38 @@ class NativeEditorView(
                 if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
                 if (virtualViewId !in lineStarts.indices) return false
                 refreshLayoutInfo()
+                a11yLoaded = false
+                loadA11yProperties()
+                val property = a11yPropertyAt(virtualViewId)
+                if (property != null) {
+                    if (readOnly) return false
+                    if (property.type == "checkbox") {
+                        CoreBridge.nativeEditorApplyProperty(
+                            surfaceId,
+                            property.index,
+                            property.key,
+                            (!property.checked).toString(),
+                        )
+                        afterPropertyMutation()
+                    } else {
+                        propertyInline(property.index, "value")?.let { payload ->
+                            onPropertyInline?.invoke(payload)
+                        }
+                    }
+                    invalidateRoot()
+                    return true
+                }
+                if (virtualViewId == 0 && a11yHeading) {
+                    val collapsed =
+                        !CoreBridge.nativeEditorPropertiesCollapsed(surfaceId)
+                    CoreBridge.nativeEditorSetPropertiesCollapsed(surfaceId, collapsed)
+                    onPropertiesCollapsedChanged?.invoke(collapsed)
+                    refreshLayoutInfo()
+                    syncScrollFromNative()
+                    requestRender()
+                    invalidateRoot()
+                    return true
+                }
                 val scroll = CoreBridge.nativeEditorScroll(surfaceId)
                 val y = lineTop(virtualViewId) - scroll + linePixelHeight(virtualViewId) / 2f
                 CoreBridge.nativeEditorSelectAt(surfaceId, 0f, y, false)
@@ -1418,6 +2773,10 @@ class NativeEditorView(
         textureView.isOpaque = true
         ViewCompat.setAccessibilityDelegate(this, helper)
         bottomInset = idleBottomInsetPx
+        if (readOnly) {
+            isFocusable = false
+            isFocusableInTouchMode = false
+        }
     }
 
     fun setOnScrollChanged(listener: ((Float, Float, Boolean) -> Unit)?) {
@@ -1446,14 +2805,17 @@ class NativeEditorView(
         bottomInset = next
         postRenderTask {
             if (!isSurfaceAttached()) return@postRenderTask
+            // While a property cell owns the input, the native caret must not
+            // pull the note to its old position when the IME opens.
+            val keepScroll = propertyEditingActive
             CoreBridge.nativeEditorSetBottomInset(surfaceId, next)
-            if (idleTransition) {
+            if (idleTransition || keepScroll) {
                 CoreBridge.nativeEditorSetScroll(surfaceId, knownScroll, knownScrollX)
             }
             val info = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }.getOrNull()
             val newMaxY = info?.optDouble("max_y", 0.0)?.toFloat()?.coerceAtLeast(0f) ?: scrollMaxY
             val rustScroll = info?.optDouble("scroll", knownScroll.toDouble())?.toFloat() ?: knownScroll
-            val nextScroll = if (wasIncreased && !idleTransition) {
+            val nextScroll = if (wasIncreased && !idleTransition && !keepScroll) {
                 rustScroll
             } else {
                 knownScroll.coerceIn(0f, newMaxY)
@@ -1500,6 +2862,7 @@ class NativeEditorView(
             if (preview) CoreBridge.nativeEditorSetDictationPreview(surfaceId, "")
         }
         stopFling()
+        cancelOverscroll()
         recycleVelocity()
         hideSelectionToolbar()
         hideSelectionToolbar()
@@ -1518,8 +2881,10 @@ class NativeEditorView(
      * once on the render thread; the visible band is re-rendered a single time
      * afterwards, so an ongoing scroll keeps its pre-rendered texture path.
      */
-    fun setEditorFont(fontDp: Int, lineDp: Float) {
-        if (fontDp == editorFontDp && kotlin.math.abs(lineDp - editorLineDp) < 0.01f) return
+    fun setEditorFont(fontDp: Int, lineDp: Float) = setEditorFont(fontDp.toFloat(), lineDp)
+
+    fun setEditorFont(fontDp: Float, lineDp: Float) {
+        if (kotlin.math.abs(fontDp - editorFontDp) < 0.01f && kotlin.math.abs(lineDp - editorLineDp) < 0.01f) return
         if (fontRequestInFlight) return
         fontRequestInFlight = true
         editorFontDp = fontDp
@@ -1531,7 +2896,7 @@ class NativeEditorView(
                 mainHandler.post { fontRequestInFlight = false }
                 return@postRenderTask
             }
-            CoreBridge.nativeEditorSetFontSize(surfaceId, fontDp.toFloat(), lineDp)
+            CoreBridge.nativeEditorSetFontSize(surfaceId, fontDp, lineDp)
             val info = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }.getOrNull()
             val newMaxY = info?.optDouble("max_y", 0.0)?.toFloat()?.coerceAtLeast(0f) ?: 0f
             mainHandler.post {
@@ -1556,15 +2921,17 @@ class NativeEditorView(
      * Fenced-code size, independent from the body text. Code rows re-wrap, so
      * the scroll extent is refreshed like a body font change.
      */
-    fun setEditorCodeFont(fontDp: Int) {
-        if (fontDp == codeFontDp) return
+    fun setEditorCodeFont(fontDp: Int) = setEditorCodeFont(fontDp.toFloat())
+
+    fun setEditorCodeFont(fontDp: Float) {
+        if (kotlin.math.abs(fontDp - codeFontDp) < 0.01f) return
         codeFontDp = fontDp
         postRenderTask {
             if (!isSurfaceAttached()) {
                 // Applied from onSurfaceReady before the first frame.
                 return@postRenderTask
             }
-            CoreBridge.nativeEditorSetCodeFontSize(surfaceId, fontDp.toFloat())
+            CoreBridge.nativeEditorSetCodeFontSize(surfaceId, fontDp)
             val info = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }.getOrNull()
             val newMaxY = info?.optDouble("max_y", 0.0)?.toFloat()?.coerceAtLeast(0f) ?: 0f
             mainHandler.post {
@@ -1677,20 +3044,49 @@ class NativeEditorView(
         requestFullRender()
     }
 
+    /** Shows or hides the line-number gutter (hidden in compact previews). */
+    fun setShowGutter(show: Boolean) {
+        if (show == showGutter) return
+        showGutter = show
+        postRenderTask {
+            if (!isSurfaceAttached()) return@postRenderTask
+            CoreBridge.nativeEditorSetShowGutter(surfaceId, show)
+            val info = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }.getOrNull()
+            val newMaxY = info?.optDouble("max_y", 0.0)?.toFloat()?.coerceAtLeast(0f) ?: 0f
+            mainHandler.post {
+                scrollMaxY = maxOf(newMaxY, 0f)
+                val target = bandTargetOrigin(knownScroll, maxOf(scrollMaxY, knownScroll))
+                invalidateBandGeneration()
+                rebaseDisplayScroll = knownScroll
+                rebaseOrigin = target
+                scheduleBandRender(target, force = true)
+                scrollbarOverlay.update(knownScroll, scrollMaxY)
+                onScrollChanged?.invoke(knownScroll, scrollMaxY, false)
+                refreshLayoutInfo()
+                syncHandles()
+            }
+        }
+    }
+
     /**
      * Pushes a caret visibility change only when it actually flips. The
      * repaint is queued on the render thread, so the blink no longer paints a
      * whole frame on the UI thread (which used to stall an ongoing scroll).
      */
     private fun applyCaretVisible(visible: Boolean) {
-        if (caretVisible == visible) return
-        caretVisible = visible
-        CoreBridge.nativeEditorSetCaretVisible(surfaceId, visible)
+        val next = if (readOnly) false else visible
+        if (caretVisible == next) return
+        caretVisible = next
+        CoreBridge.nativeEditorSetCaretVisible(surfaceId, next)
         requestFullRender()
     }
 
     private fun startCaretBlink() {
         removeCallbacks(caretBlink)
+        if (readOnly) {
+            applyCaretVisible(false)
+            return
+        }
         applyCaretVisible(true)
         if ((isFocused || inPreview) && !selectionNonEmpty()) {
             postDelayed(caretBlink, 500L)
@@ -1699,17 +3095,17 @@ class NativeEditorView(
 
     private fun stopCaretBlink() {
         removeCallbacks(caretBlink)
-        applyCaretVisible(true)
+        applyCaretVisible(!readOnly)
     }
 
     private fun suspendCaretBlink() {
         removeCallbacks(caretBlink)
-        applyCaretVisible(true)
+        applyCaretVisible(!readOnly)
     }
 
     private fun resumeCaretBlink() {
         removeCallbacks(caretBlink)
-        if ((!isFocused && !inPreview) || selectionNonEmpty()) return
+        if (readOnly || (!isFocused && !inPreview) || selectionNonEmpty()) return
         applyCaretVisible(true)
         postDelayed(caretBlink, 500L)
     }
@@ -1724,11 +3120,11 @@ class NativeEditorView(
             startCaretBlink()
         } else {
             hideSelectionToolbar()
-            hideSelectionToolbar()
-            if (inPreview) {
-                stopCaretBlink()
-                applyInsertionHandleVisible(false)
-            }
+            // Only the focused field shows a caret: hide the native one while
+            // a Compose property cell owns the focus.
+            removeCallbacks(caretBlink)
+            applyCaretVisible(false)
+            applyInsertionHandleVisible(false)
         }
     }
 
@@ -1774,12 +3170,74 @@ class NativeEditorView(
     }
 
     private fun refreshLines() {
-        val starts = ArrayList<Int>()
-        starts.add(0)
-        mirrorText.forEachIndexed { index, character ->
-            if (character == '\n') starts.add(index + 1)
+        val text = mirrorText
+        var starts = IntArray(16)
+        starts[0] = 0
+        var count = 1
+        var index = text.indexOf('\n')
+        while (index >= 0) {
+            if (count == starts.size) starts = starts.copyOf(count * 2)
+            starts[count++] = index + 1
+            index = text.indexOf('\n', index + 1)
         }
-        lineStarts = starts.toIntArray()
+        lineStarts = if (count == starts.size) starts else starts.copyOf(count)
+        helper.invalidateRoot()
+    }
+
+    /**
+     * Applies a compact edit delta from the core to the mirrored text.
+     * Offsets and lengths are UTF-16 code units, matching Android's text model.
+     */
+    private fun codePointOffsetToUtf16(text: String, codePointOffset: Int): Int {
+        val codePoints = text.codePointCount(0, text.length)
+        return Character.offsetByCodePoints(text, 0, codePointOffset.coerceIn(0, codePoints))
+    }
+
+    private fun applyEditorDelta(rawState: String): Boolean {
+        val state = runCatching { JSONObject(rawState) }.getOrNull() ?: return false
+        if (!state.has("start")) return false
+        val old = mirrorText
+        val start = state.optInt("start", 0).coerceIn(0, old.length)
+        val removed = state.optInt("removed", 0).coerceIn(0, old.length - start)
+        val inserted = state.optString("inserted")
+        val end = start + removed
+        mirrorText = buildString(old.length - removed + inserted.length) {
+            append(old, 0, start)
+            append(inserted)
+            append(old, end, old.length)
+        }
+        mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
+        mirrorAnchor = state.optInt("anchor", mirrorSelection).coerceIn(0, mirrorText.length)
+        updateLineStartsAfterEdit(start, removed, inserted)
+        return true
+    }
+
+    /** Shifts cached line starts by an edit delta without rescanning the note. */
+    private fun updateLineStartsAfterEdit(start: Int, removed: Int, inserted: String) {
+        val old = lineStarts
+        val delta = inserted.length - removed
+        val extra = inserted.count { it == '\n' }
+        val out = IntArray(old.size + extra + 1)
+        var count = 0
+        var index = 0
+        while (index < old.size && old[index] <= start) {
+            out[count++] = old[index]
+            index++
+        }
+        var newline = inserted.indexOf('\n')
+        while (newline >= 0) {
+            val lineStart = start + newline + 1
+            if (count == 0 || out[count - 1] != lineStart) out[count++] = lineStart
+            newline = inserted.indexOf('\n', newline + 1)
+        }
+        val removedEnd = start + removed
+        while (index < old.size && old[index] <= removedEnd) index++
+        while (index < old.size) {
+            val lineStart = old[index] + delta
+            if (count == 0 || out[count - 1] != lineStart) out[count++] = lineStart
+            index++
+        }
+        lineStarts = out.copyOf(count)
         helper.invalidateRoot()
     }
 
@@ -1844,15 +3302,21 @@ class NativeEditorView(
     private fun linePixelHeight(index: Int): Float =
         layoutHeights.getOrElse(index) { layoutRowHeight }
 
+    override fun onSurfaceFrameUpdated() {
+        val path = pendingShownPath ?: return
+        pendingShownPath = null
+        onTabFrameShown?.invoke(path)
+    }
+
     override fun onSurfaceReady() {
         invalidateBandGeneration()
         // Apply the cached type settings before the first frame: otherwise the
         // editor paints with the default size and visibly reflows afterwards.
-        if (editorFontDp != Int.MIN_VALUE) {
-            CoreBridge.nativeEditorSetFontSize(surfaceId, editorFontDp.toFloat(), editorLineDp)
+        if (editorFontDp != Float.MIN_VALUE) {
+            CoreBridge.nativeEditorSetFontSize(surfaceId, editorFontDp, editorLineDp)
         }
-        if (codeFontDp != Int.MIN_VALUE) {
-            CoreBridge.nativeEditorSetCodeFontSize(surfaceId, codeFontDp.toFloat())
+        if (codeFontDp != Float.MIN_VALUE) {
+            CoreBridge.nativeEditorSetCodeFontSize(surfaceId, codeFontDp)
         }
         val cachedTextFace = textFace
         val cachedCodeFace = codeFace
@@ -1887,12 +3351,15 @@ class NativeEditorView(
             surfaceId,
             gutterWrappedLineHighlight,
         )
-        caretVisible = true
-        CoreBridge.nativeEditorSetCaretVisible(surfaceId, true)
-        CoreBridge.nativeEditorSetInsertionHandleVisible(surfaceId, !inPreview)
-        lastPath?.let { path ->
-            loadViewport(path)?.let { (scroll, scrollX) ->
-                CoreBridge.nativeEditorSetScroll(surfaceId, scroll, scrollX)
+        CoreBridge.nativeEditorSetShowGutter(surfaceId, showGutter)
+        caretVisible = !readOnly
+        CoreBridge.nativeEditorSetCaretVisible(surfaceId, !readOnly)
+        CoreBridge.nativeEditorSetInsertionHandleVisible(surfaceId, !inPreview && !readOnly)
+        if (!readOnly) {
+            lastPath?.let { path ->
+                loadViewport(path)?.let { (scroll, scrollX) ->
+                    CoreBridge.nativeEditorSetScroll(surfaceId, scroll, scrollX)
+                }
             }
         }
         val info = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }.getOrNull()
@@ -1915,12 +3382,53 @@ class NativeEditorView(
         }
     }
 
-    fun setEditor(text: String, selection: Int, language: String?, path: String) {
+    private fun rememberEmittedText(text: String) {
+        if (emittedTexts.lastOrNull()?.get() === text) return
+        val iterator = emittedTexts.iterator()
+        while (iterator.hasNext()) {
+            val value = iterator.next().get()
+            if (value == null) iterator.remove() else if (value === text) return
+        }
+        emittedTexts.addLast(WeakReference(text))
+        while (emittedTexts.size > 8) emittedTexts.removeFirst()
+    }
+
+    private fun isRecentEmittedText(text: String): Boolean {
+        for (ref in emittedTexts) {
+            if (ref.get() === text) return true
+        }
+        return false
+    }
+
+    private fun reportTextChanged() {
+        rememberEmittedText(mirrorText)
+        onTextChanged(mirrorText, mirrorSelection)
+    }
+
+    fun setEditor(
+        text: String,
+        selection: Int,
+        language: String?,
+        path: String,
+        propertiesCollapsed: Boolean? = null,
+    ) {
         val nextLanguage = language.orEmpty()
         val pathChanged = lastPath != path
         if (!pathChanged && mirrorText == text && lastLanguage == nextLanguage) return
+        // Compose's AndroidView update can run with a tab snapshot from an
+        // earlier frame, after a newer keystroke already reached the core.
+        // Replacing the document with such an echo resets the caret and the
+        // composing range mid-typing, so the next letters land in the wrong
+        // place; drop it instead.
+        if (!pathChanged && text != mirrorText && isRecentEmittedText(text)) return
         if (pathChanged) {
-            saveViewport()
+            pendingShownPath = path
+            emittedTexts.clear()
+            if (!readOnly) saveViewport()
+            hideSelectionToolbar()
+            selecting = false
+            draggingHandle = -1
+            cancelOverscroll()
             invalidateBandGeneration()
             lastPath = path
             knownScrollX = 0f
@@ -1930,6 +3438,7 @@ class NativeEditorView(
         val previous = mirrorSelection
         val previousText = mirrorText
         mirrorText = text
+        rememberEmittedText(text)
         mirrorSelection = selection.coerceIn(0, text.length)
         if (mirrorSelection != previous || previousText != text) {
             mirrorAnchor = mirrorSelection
@@ -1939,7 +3448,7 @@ class NativeEditorView(
         lastLanguage = nextLanguage
         dictationPreview = ""
         refreshLines()
-        val viewport = if (pathChanged) loadViewport(path) else null
+        val viewport = if (pathChanged && !readOnly) loadViewport(path) else null
         if (pathChanged) {
             knownScroll = viewport?.first ?: 0f
             knownScrollX = viewport?.second ?: 0f
@@ -1947,9 +3456,9 @@ class NativeEditorView(
             applyScrollTranslation()
         }
         contentDescription = if (nextLanguage.isEmpty()) {
-            "Markdown source editor, ${text.count { it == '\n' } + 1} lines"
+            "Markdown source editor, ${lineStarts.size} lines"
         } else {
-            "Code source editor ($nextLanguage), ${text.count { it == '\n' } + 1} lines"
+            "Code source editor ($nextLanguage), ${lineStarts.size} lines"
         }
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         if (pathChanged) {
@@ -1963,7 +3472,14 @@ class NativeEditorView(
                 mirrorSelection,
                 nextLanguage,
             )
-            CoreBridge.nativeEditorSelection(surfaceId, mirrorSelection, mirrorSelection)
+            if (pathChanged) {
+                CoreBridge.nativeEditorResetPropertiesCollapsed(surfaceId)
+                propertiesCollapsed?.let {
+                    CoreBridge.nativeEditorSetPropertiesCollapsed(surfaceId, it)
+                }
+            } else {
+                CoreBridge.nativeEditorSelection(surfaceId, mirrorSelection, mirrorSelection)
+            }
             if (pathChanged) {
                 CoreBridge.nativeEditorSetScroll(
                     surfaceId,
@@ -2010,6 +3526,7 @@ class NativeEditorView(
     }
 
     private fun saveViewport() {
+        if (readOnly) return
         val path = lastPath ?: return
         if (path.isEmpty()) return
         val viewport = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }
@@ -2072,7 +3589,7 @@ class NativeEditorView(
         return scroll to scrollX
     }
 
-    override fun onCheckIsTextEditor(): Boolean = true
+    override fun onCheckIsTextEditor(): Boolean = !readOnly
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
@@ -2126,14 +3643,16 @@ class NativeEditorView(
         }
         if (keyCode == KeyEvent.KEYCODE_DEL) {
             if (selectionNonEmpty()) {
+                composingStart = -1
+                composingEnd = -1
                 applyDelete(0, 0)
                 return true
             }
             if (event.isCtrlPressed || event.isAltPressed) {
-                applyDelete(previousWordLength(mirrorText, mirrorSelection), 0)
+                deleteBackward(previousWordLength(mirrorText, mirrorSelection), 0)
                 return true
             }
-            applyDelete(1, 0)
+            deleteBackward(1, 0)
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_ENTER) {
@@ -2191,11 +3710,53 @@ class NativeEditorView(
             i--
         }
 
-        val codePoints = runCatching {
-            text.codePointCount(i, clamped)
-        }.getOrDefault(clamped - i)
+        // The native delete works in UTF-16 units, so return that length.
+        return maxOf(1, clamped - i)
+    }
 
-        return maxOf(1, codePoints)
+    /**
+     * Backspace that keeps an active composition range consistent: the
+     * removed UTF-16 units shrink the range, and an empty range ends it.
+     */
+    private fun deleteBackward(before: Int, after: Int) {
+        if (composingStart < 0) {
+            applyDelete(before, after)
+            return
+        }
+        val oldStart = composingStart
+        val oldEnd = composingEnd
+        val oldSelection = mirrorSelection
+        applyDelete(before, after, notifySelection = false)
+        val deleted = (oldSelection - mirrorSelection).coerceAtLeast(0)
+        if (deleted <= 0) {
+            composingStart = -1
+            composingEnd = -1
+            notifySelectionChanged()
+            return
+        }
+        val delStart = oldSelection - deleted
+        val delEnd = oldSelection
+        val newStart: Int
+        val newEnd: Int
+        if (delEnd <= oldStart) {
+            newStart = oldStart - deleted
+            newEnd = oldEnd - deleted
+        } else if (delStart >= oldEnd) {
+            newStart = oldStart
+            newEnd = oldEnd
+        } else {
+            newStart = if (delStart > oldStart) oldStart else delStart
+            val overlap = delEnd - maxOf(delStart, oldStart)
+            newEnd = oldEnd - overlap
+        }
+        if (newEnd <= newStart) {
+            composingStart = -1
+            composingEnd = -1
+        } else {
+            composingStart = newStart.coerceIn(0, mirrorText.length)
+            composingEnd = newEnd.coerceIn(composingStart, mirrorText.length)
+        }
+        notifySelectionChanged()
     }
 
     private var extractedTextToken = 0
@@ -2219,6 +3780,11 @@ class NativeEditorView(
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             val value = text?.toString().orEmpty()
+            val start = if (composingStart >= 0) {
+                composingStart
+            } else {
+                minOf(mirrorAnchor, mirrorSelection)
+            }
             if (composingStart >= 0) {
                 applyReplace(composingStart, composingEnd, value)
                 composingStart = -1
@@ -2228,7 +3794,21 @@ class NativeEditorView(
             } else {
                 applyInsert(value)
             }
+            moveCursorAfterCommit(start, value.length, newCursorPosition)
             return true
+        }
+
+        /** Honors InputConnection's relative cursor position after commitText. */
+        private fun moveCursorAfterCommit(committedStart: Int, committedLength: Int, newCursorPosition: Int) {
+            if (newCursorPosition == 1) return
+            val end = (committedStart + committedLength).coerceIn(0, mirrorText.length)
+            val target = if (newCursorPosition > 0) {
+                end + (newCursorPosition - 1)
+            } else {
+                committedStart + newCursorPosition
+            }.coerceIn(0, mirrorText.length)
+            if (target == mirrorSelection && mirrorAnchor == target) return
+            selectNative(target, target)
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
@@ -2240,32 +3820,41 @@ class NativeEditorView(
             val value = text?.toString().orEmpty()
             if (value.isEmpty()) {
                 if (composingStart >= 0) {
-                    applyReplace(composingStart, composingEnd, "")
+                    applyReplace(composingStart, composingEnd, "", notifySelection = false)
                 } else if (selectionNonEmpty()) {
-                    applyDelete(0, 0)
+                    applyDelete(0, 0, notifySelection = false)
                 }
                 composingStart = -1
                 composingEnd = -1
+                notifySelectionChanged()
                 return true
             }
             if (composingStart >= 0) {
-                applyReplace(composingStart, composingEnd, value)
+                applyReplace(composingStart, composingEnd, value, notifySelection = false)
             } else {
-                applyInsert(value)
+                applyInsert(value, notifySelection = false)
             }
-            composingStart = start
-            composingEnd = mirrorSelection
-            // Publish the new composition range to the IME. Without this the
-            // update sent by applyInsert/applyReplace still carries the old
-            // range, and some keyboards keep their caps state in between.
+            composingStart = start.coerceIn(0, mirrorText.length)
+            composingEnd = mirrorSelection.coerceIn(composingStart, mirrorText.length)
+            // One update per composing change, carrying the new range: the
+            // edit itself stays silent so the IME never sees a stale range.
             notifySelectionChanged()
             return true
         }
 
         override fun setComposingRegion(start: Int, end: Int): Boolean {
             val len = mirrorText.length
-            composingStart = minOf(start, end).coerceIn(0, len)
-            composingEnd = maxOf(start, end).coerceIn(0, len)
+            val from = minOf(start, end).coerceIn(0, len)
+            val to = maxOf(start, end).coerceIn(0, len)
+            // An empty region means no composing text; keeping it as an active
+            // range would anchor the next setComposingText at a stale offset.
+            if (from == to) {
+                composingStart = -1
+                composingEnd = -1
+            } else {
+                composingStart = from
+                composingEnd = to
+            }
             notifySelectionChanged()
             return true
         }
@@ -2301,10 +3890,37 @@ class NativeEditorView(
                 return true
             }
             val cursor = mirrorSelection.coerceIn(0, mirrorText.length)
-            val actualBefore = minOf(beforeLength, cursor)
-            val actualAfter = minOf(afterLength, mirrorText.length - cursor)
-            if (actualBefore <= 0 && actualAfter <= 0) return true
-            applyDelete(actualBefore, actualAfter)
+            // Code points -> UTF-16 lengths by walking only the requested
+            // range: counting the whole note on every key repeat is O(n).
+            var before = 0
+            var remaining = beforeLength
+            while (remaining > 0 && cursor - before > 0) {
+                val index = cursor - before
+                before += if (index >= 2 && Character.isLowSurrogate(mirrorText[index - 1]) &&
+                    Character.isHighSurrogate(mirrorText[index - 2])
+                ) {
+                    2
+                } else {
+                    1
+                }
+                remaining--
+            }
+            val textLength = mirrorText.length
+            var after = 0
+            remaining = afterLength
+            while (remaining > 0 && cursor + after < textLength) {
+                val index = cursor + after
+                after += if (index + 1 < textLength && Character.isHighSurrogate(mirrorText[index]) &&
+                    Character.isLowSurrogate(mirrorText[index + 1])
+                ) {
+                    2
+                } else {
+                    1
+                }
+                remaining--
+            }
+            if (before <= 0 && after <= 0) return true
+            applyDelete(before, after)
             return true
         }
 
@@ -2340,11 +3956,13 @@ class NativeEditorView(
             return when (event.keyCode) {
                 KeyEvent.KEYCODE_DEL -> {
                     if (selectionNonEmpty()) {
+                        composingStart = -1
+                        composingEnd = -1
                         applyDelete(0, 0)
                         return true
                     }
                     if (event.isCtrlPressed || event.isAltPressed) {
-                        applyDelete(previousWordLength(mirrorText, mirrorSelection), 0)
+                        deleteBackward(previousWordLength(mirrorText, mirrorSelection), 0)
                         return true
                     }
                     val count = if (event.action == KeyEvent.ACTION_MULTIPLE) {
@@ -2359,7 +3977,7 @@ class NativeEditorView(
                         minOf(1, cursor)
                     }
                     if (toDelete > 0) {
-                        applyDelete(toDelete, 0)
+                        deleteBackward(toDelete, 0)
                     }
                     true
                 }
@@ -2468,7 +4086,7 @@ class NativeEditorView(
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        if (inPreview) return null
+        if (inPreview || readOnly) return null
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
@@ -2488,7 +4106,9 @@ class NativeEditorView(
     private fun selectionNonEmpty(): Boolean = mirrorAnchor != mirrorSelection
 
     private fun syncHandles() {
+        val scrollAtQuery = CoreBridge.nativeEditorScroll(surfaceId)
         val info = runCatching { JSONObject(CoreBridge.nativeEditorSelectionHandles(surfaceId)) }.getOrNull() ?: return
+        handlesScrollY = scrollAtQuery
 
         handleSize = info.optDouble("size", handleSize.toDouble()).toFloat()
         handleRowHeight = info.optDouble("row_height", handleRowHeight.toDouble()).toFloat()
@@ -2528,6 +4148,12 @@ class NativeEditorView(
         if (selectionToolbarVisible) notifySelectionToolbar()
     }
 
+    /** Projects a handle point from [handlesScrollY] to the current on-screen viewport coordinates. */
+    private fun currentHandlePoint(point: PointF): PointF {
+        val displayScroll = rebaseDisplayScroll ?: knownScroll
+        return PointF(point.x, point.y + (handlesScrollY - displayScroll) + overscroll)
+    }
+
     /** Builds the Compose selection-toolbar state from the current handles. */
     private fun selectionToolbarState(): SelectionToolbarState? {
         val location = IntArray(2)
@@ -2538,8 +4164,8 @@ class NativeEditorView(
         val anchor: RectF
         val caret: RectF
         if (hasSelection) {
-            val start = startHandle ?: return null
-            val end = endHandle ?: return null
+            val start = startHandle?.let(::currentHandlePoint) ?: return null
+            val end = endHandle?.let(::currentHandlePoint) ?: return null
             val top = minOf(start.y, end.y) - handleRowHeight + offsetY
             anchor = RectF(
                 minOf(start.x, end.x) + offsetX,
@@ -2550,7 +4176,7 @@ class NativeEditorView(
             val bottom = end.y + offsetY
             caret = RectF(end.x + offsetX, bottom - handleRowHeight, end.x + offsetX, bottom)
         } else {
-            val cursor = insertionHandle ?: return null
+            val cursor = insertionHandle?.let(::currentHandlePoint) ?: return null
             val bottom = cursor.y + offsetY
             anchor = RectF(
                 cursor.x + offsetX,
@@ -2565,9 +4191,10 @@ class NativeEditorView(
             anchor = anchor,
             caret = caret,
             canCut = hasSelection && !inPreview,
-            canCopy = hasSelection && !inPreview,
+            canCopy = hasSelection,
             canPaste = !inPreview && clipboard?.hasPrimaryClip() == true,
             hasSelection = hasSelection,
+            readOnly = inPreview || readOnly,
         )
     }
 
@@ -2589,7 +4216,7 @@ class NativeEditorView(
     }
 
     private fun showSelectionActions() {
-        if (!selectionNonEmpty() || inPreview) {
+        if (!selectionNonEmpty()) {
             hideSelectionToolbar()
             return
         }
@@ -2652,6 +4279,8 @@ class NativeEditorView(
     }
 
     private fun selectNative(start: Int, end: Int) {
+        composingStart = -1
+        composingEnd = -1
         CoreBridge.nativeEditorSelection(surfaceId, start, end)
         mirrorAnchor = start.coerceIn(0, mirrorText.length)
         mirrorSelection = end.coerceIn(0, mirrorText.length)
@@ -2730,7 +4359,20 @@ class NativeEditorView(
         when (event.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 activePointerId = event.getPointerId(0)
+                flingMomentum.capture(
+                    activeFling = flinging,
+                    signedVelocity = if (flinging) flingDirection * scroller.currVelocity else 0f,
+                    nowMs = event.eventTime,
+                )
                 stopFling()
+                // Catch a spring-back mid-flight: turn the visual stretch back
+                // into raw pull so the drag continues from the same place
+                // instead of snapping to the content bounds.
+                if (overscroll != 0f) {
+                    edgeOverscroll.restore(rubberBandPull(-overscroll, safeViewportHeight()))
+                }
+                stopSettle()
+                overscrollVelocity = 0f
                 suspendCaretBlink()
                 downX = event.x
                 downY = event.y
@@ -2740,6 +4382,7 @@ class NativeEditorView(
                 selectingDrag = false
                 longPressWordStart = -1
                 longPressWordEnd = -1
+                pendingPropertyMenu = -1
                 removeCallbacks(longPress)
                 dragStartScroll = knownScroll
                 downScrollX = runCatching {
@@ -2750,29 +4393,39 @@ class NativeEditorView(
                     CoreBridge.nativeEditorTableScrollMax(surfaceId, event.y)
                 }.getOrDefault(0f)
                 val scrollForRust = knownScroll
-                postRenderTask {
-                    CoreBridge.nativeEditorSetScroll(surfaceId, scrollForRust, knownScrollX)
-                }
                 hideSelectionToolbar()
                 val handle = handleAt(event.x, event.y)
                 if (handle >= 0) {
+                    // Sync native scroll and handle positions before grabbing so
+                    // dragging immediately after a scroll/fling matches the screen.
+                    CoreBridge.nativeEditorSetScroll(surfaceId, scrollForRust, knownScrollX)
+                    syncHandles()
                     draggingHandle = handle
                     val point = when (handle) {
                         0 -> startHandle
                         1 -> endHandle
                         else -> insertionHandle
-                    }
+                    }?.let(::currentHandlePoint)
                     if (point != null) {
                         dragOffsetX = event.x - point.x
                         dragOffsetY = event.y - point.y
+                        dragRowHeight = if (handleRowHeight > 0f) handleRowHeight else layoutRowHeight
+                        dragLockedRowBottom = point.y
+                        dragLockedRowTop = point.y - dragRowHeight
+                        dragHasLockedRow = true
                         if (handle != 2) {
-                            updateMagnifier(point.x, point.y - handleRowHeight / 2f)
+                            updateMagnifier(point.x, point.y - dragRowHeight / 2f)
                         }
+                    } else {
+                        dragHasLockedRow = false
                     }
                     hideSelectionToolbar()
                     hideSelectionToolbar()
                     recycleVelocity()
                     return true
+                }
+                postRenderTask {
+                    CoreBridge.nativeEditorSetScroll(surfaceId, scrollForRust, knownScrollX)
                 }
                 postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 velocityTracker?.recycle()
@@ -2792,21 +4445,33 @@ class NativeEditorView(
                     if (!dragged) {
                         if (totalDx > threshold || totalDy > threshold) {
                             dragged = true
+                            pendingPropertyMenu = -1
                             removeCallbacks(longPress)
                         } else {
                             return true
                         }
                     }
+                    val rawSampleY = y - dragOffsetY - dragRowHeight * 0.5f
+                    val targetX = x - dragOffsetX
+                    val targetY = computeDraggedHandleSampleY(y)
+                    val crossedRow = dragHasLockedRow && (
+                        rawSampleY < dragLockedRowTop - dragRowHeight * HANDLE_DRAG_HYSTERESIS_UP_RATIO ||
+                            rawSampleY > dragLockedRowBottom + dragRowHeight * HANDLE_DRAG_HYSTERESIS_DOWN_RATIO
+                        )
+                    // Native editor_drag_handle subtracts 1 px assuming a row
+                    // bottom tip; offset by +1 so hit-testing samples the exact
+                    // target point inside the row.
                     CoreBridge.nativeEditorDragHandle(
                         surfaceId,
                         draggingHandle,
-                        x - dragOffsetX,
-                        y - dragOffsetY,
+                        targetX,
+                        targetY + 1f,
                     )
                     refreshSelectionFromNative()
                     syncScrollFromNative()
-                    val targetX = x - dragOffsetX
-                    val targetY = y - dragOffsetY - handleRowHeight / 2f
+                    if (crossedRow) {
+                        updateDragLockedRow()
+                    }
                     updateMagnifier(targetX, targetY)
                     saveViewport()
                     return true
@@ -2843,6 +4508,7 @@ class NativeEditorView(
                     if (kotlin.math.abs(totalDy) > threshold || kotlin.math.abs(totalDx) > threshold) {
                         dragged = true
                         hideSelectionToolbar()
+                        pendingPropertyMenu = -1
                         removeCallbacks(longPress)
                         // A wide table pans sideways; a vertical gesture keeps
                         // scrolling the document.
@@ -2868,7 +4534,12 @@ class NativeEditorView(
                         }
                     } else {
                         val maxScroll = maxOf(scrollMaxY, knownScroll)
-                        val nextScroll = (knownScroll + deltaY).coerceIn(0f, maxScroll).roundToInt().toFloat()
+                        val pullLimit = safeViewportHeight() * OVERSCROLL_PULL_RANGE_VIEWPORTS
+                        val nextScroll = edgeOverscroll
+                            .drag(deltaY, knownScroll, maxScroll, pullLimit)
+                            .roundToInt()
+                            .toFloat()
+                            .coerceIn(0f, maxScroll)
                         if (nextScroll != knownScroll) {
                             // A queued caret-reveal band must not fight the user's
                             // scroll; the regular band scheduling takes over.
@@ -2879,6 +4550,12 @@ class NativeEditorView(
                             onScrollChanged?.invoke(knownScroll, scrollMaxY, true)
                             scrollbarOverlay.update(knownScroll, scrollMaxY)
                             checkBandRender(knownScroll)
+                        }
+                        if (edgeOverscroll.pull != 0f || overscroll != 0f) {
+                            // Past the first or last line: stretch the texture
+                            // with the rubber-band curve instead of scrolling.
+                            overscroll = -rubberBandOffset(edgeOverscroll.pull, safeViewportHeight())
+                            applyScrollTranslation()
                         }
                     }
                 }
@@ -2903,6 +4580,14 @@ class NativeEditorView(
             android.view.MotionEvent.ACTION_UP -> {
                 dismissMagnifier()
                 removeCallbacks(longPress)
+                if (pendingPropertyMenu >= 0) {
+                    val index = pendingPropertyMenu
+                    pendingPropertyMenu = -1
+                    propertyTypeMenu(index)?.let { menu ->
+                        onPropertyTypeMenu?.invoke(menu)
+                        return true
+                    }
+                }
                 velocityTracker?.addMovement(event)
                 activePointerId = android.view.MotionEvent.INVALID_POINTER_ID
                 if (tableDragX) {
@@ -2915,13 +4600,16 @@ class NativeEditorView(
                 if (draggingHandle >= 0) {
                     val releasedHandle = draggingHandle
                     val wasDragged = dragged
-                    CoreBridge.nativeEditorDragHandle(
-                        surfaceId,
-                        draggingHandle,
-                        event.x - dragOffsetX,
-                        event.y - dragOffsetY,
-                    )
+                    if (wasDragged) {
+                        CoreBridge.nativeEditorDragHandle(
+                            surfaceId,
+                            draggingHandle,
+                            event.x - dragOffsetX,
+                            computeDraggedHandleSampleY(event.y) + 1f,
+                        )
+                    }
                     draggingHandle = -1
+                    dragHasLockedRow = false
                     recycleVelocity()
                     syncFromNative(notify = true)
                     syncScrollFromNative()
@@ -2960,7 +4648,13 @@ class NativeEditorView(
                     return true
                 }
                 if (!dragged) {
+                    if (overscroll != 0f) {
+                        // A tap caught the spring: let it finish bouncing.
+                        edgeOverscroll.reset()
+                        startSettle(0f)
+                    }
                     CoreBridge.nativeEditorSetScroll(surfaceId, knownScroll, knownScrollX)
+                    onEditorTap?.invoke()
                     val now = SystemClock.uptimeMillis()
                     val doubleTap = now - lastTapTime < 320L &&
                         kotlin.math.abs(event.x - lastTapX) < slop &&
@@ -2983,6 +4677,8 @@ class NativeEditorView(
                             return true
                         }
                         val t0 = SystemClock.uptimeMillis()
+                        composingStart = -1
+                        composingEnd = -1
                         CoreBridge.nativeEditorSelectAt(surfaceId, event.x, event.y, false)
                         val t1 = SystemClock.uptimeMillis()
                         syncSelectionFromNative()
@@ -2993,14 +4689,14 @@ class NativeEditorView(
                         } else {
                             hideSelectionToolbar()
                             hideSelectionToolbar()
-                            if (!inPreview) {
+                            if (!inPreview && !readOnly) {
                                 requestFocus()
                                 startCaretBlink()
                                 applyInsertionHandleVisible(true)
                                 post { syncHandles() }
-                                onTextChanged(mirrorText, mirrorSelection)
+                                reportTextChanged()
                                 onCaretPlaced?.invoke()
-                            } else {
+                            } else if (!readOnly) {
                                 startCaretBlink()
                             }
                         }
@@ -3017,9 +4713,26 @@ class NativeEditorView(
                     val vy = tracker?.yVelocity ?: 0f
                     recycleVelocity()
                     val minimum = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
-                    if (kotlin.math.abs(vy) > minimum) {
-                        startFling(vy)
+                    if (edgeOverscroll.pull != 0f || overscroll != 0f) {
+                        // Released while the first/last line was stretched:
+                        // spring back with the finger speed instead of flinging.
+                        flingMomentum.reset()
+                        edgeOverscroll.reset()
+                        resumeCaretBlink()
+                        startSettle(vy * OVERSCROLL_RELEASE_VELOCITY)
+                        val scrollForRust = knownScroll
+                        postRenderTask {
+                            CoreBridge.nativeEditorSetScroll(surfaceId, scrollForRust, knownScrollX)
+                        }
+                        checkBandRender(knownScroll)
+                        saveViewport()
+                        helper.invalidateRoot()
+                    } else if (kotlin.math.abs(vy) > minimum) {
+                        val baseVy = (vy * FLING_VELOCITY_SCALE)
+                            .coerceIn(-FLING_STACK_MAX_VELOCITY, FLING_STACK_MAX_VELOCITY)
+                        startFling(flingMomentum.combine(baseVy, event.eventTime, minimum))
                     } else {
+                        flingMomentum.reset()
                         resumeCaretBlink()
                         val scrollForRust = knownScroll
                         postRenderTask {
@@ -3032,6 +4745,7 @@ class NativeEditorView(
                 }
             }
             android.view.MotionEvent.ACTION_CANCEL -> {
+                flingMomentum.reset()
                 activePointerId = android.view.MotionEvent.INVALID_POINTER_ID
                 dismissMagnifier()
                 removeCallbacks(longPress)
@@ -3040,7 +4754,12 @@ class NativeEditorView(
                 longPressWordStart = -1
                 longPressWordEnd = -1
                 draggingHandle = -1
+                dragHasLockedRow = false
                 recycleVelocity()
+                if (edgeOverscroll.pull != 0f || overscroll != 0f) {
+                    edgeOverscroll.reset()
+                    startSettle(0f)
+                }
                 if (dragged) {
                     resumeCaretBlink()
                     val scrollForRust = knownScroll
@@ -3058,6 +4777,8 @@ class NativeEditorView(
     private fun handleAt(x: Float, y: Float): Int {
         val reach = 16f * resources.displayMetrics.density
         if (selectionNonEmpty()) {
+            val currentStart = startHandle?.let(::currentHandlePoint)
+            val currentEnd = endHandle?.let(::currentHandlePoint)
             fun contains(handle: PointF?, isEnd: Boolean): Boolean {
                 if (handle == null) return false
                 val left = if (isEnd) handle.x - reach else handle.x - handleSize - reach
@@ -3065,18 +4786,18 @@ class NativeEditorView(
                 return x in left..right &&
                     y in (handle.y - reach)..(handle.y + handleSize + reach)
             }
-            val startHit = contains(startHandle, isEnd = false)
-            val endHit = contains(endHandle, isEnd = true)
+            val startHit = contains(currentStart, isEnd = false)
+            val endHit = contains(currentEnd, isEnd = true)
             return when {
-                startHit && endHit -> if (kotlin.math.abs(x - (startHandle?.x ?: 0f)) <
-                    kotlin.math.abs(x - (endHandle?.x ?: 0f))
+                startHit && endHit -> if (kotlin.math.abs(x - (currentStart?.x ?: 0f)) <
+                    kotlin.math.abs(x - (currentEnd?.x ?: 0f))
                 ) 0 else 1
                 startHit -> 0
                 endHit -> 1
                 else -> -1
             }
         } else {
-            val ins = insertionHandle ?: return -1
+            val ins = insertionHandle?.let(::currentHandlePoint) ?: return -1
             val density = resources.displayMetrics.density
             // The teardrop hangs below the caret row. Keep the grab zone below
             // the caret line and as tall as one full text row, so the drop is
@@ -3089,6 +4810,41 @@ class NativeEditorView(
                 y in top..bottom
             ) 2 else -1
         }
+    }
+
+    /**
+     * Computes the vertical hit-test coordinate while dragging a handle with
+     * row hysteresis, so moving up or down switches lines later and never
+     * flickers near a row boundary.
+     */
+    private fun computeDraggedHandleSampleY(eventY: Float): Float {
+        val rawSampleY = eventY - dragOffsetY - dragRowHeight * 0.5f
+        if (!dragHasLockedRow || dragRowHeight <= 0f) return rawSampleY
+        val upHysteresis = dragRowHeight * HANDLE_DRAG_HYSTERESIS_UP_RATIO
+        val downHysteresis = dragRowHeight * HANDLE_DRAG_HYSTERESIS_DOWN_RATIO
+        return if (rawSampleY in (dragLockedRowTop - upHysteresis)..(dragLockedRowBottom + downHysteresis)) {
+            rawSampleY.coerceIn(dragLockedRowTop + 1f, dragLockedRowBottom - 1f)
+        } else {
+            rawSampleY
+        }
+    }
+
+    /** Updates the hysteresis row bounds to follow the moving selection head. */
+    private fun updateDragLockedRow() {
+        val movingPoint = if (selectionNonEmpty()) {
+            if (mirrorSelection < mirrorAnchor) startHandle else endHandle
+        } else {
+            insertionHandle
+        }?.let(::currentHandlePoint) ?: return
+        dragLockedRowBottom = movingPoint.y
+        dragLockedRowTop = movingPoint.y - dragRowHeight
+    }
+
+    private companion object {
+        // Extra fraction of a row height required past the top or bottom edge
+        // before a handle drag switches to the adjacent line.
+        const val HANDLE_DRAG_HYSTERESIS_UP_RATIO = 0.40f
+        const val HANDLE_DRAG_HYSTERESIS_DOWN_RATIO = 0.25f
     }
 
     private fun refreshSelectionFromNative() {
@@ -3147,12 +4903,266 @@ class NativeEditorView(
         CoreBridge.nativeEditorClearFindHighlights(surfaceId)
     }
 
+    /** Applies one inline edit; returns the written index or -1. */
+    fun applyProperty(index: Int, key: String, value: String): Int {
+        if (readOnly) return -1
+        val written = CoreBridge.nativeEditorApplyProperty(surfaceId, index, key, value)
+        afterPropertyMutation()
+        return written
+    }
+
+    /** Type menu payload for one property, used by the context menu. */
+    fun propertyTypeMenu(index: Int): PropertyTypeMenuUi? {
+        val raw = CoreBridge.nativeEditorPropertyTypeMenu(surfaceId, index) ?: return null
+        if (raw.isEmpty()) return null
+        return runCatching { parsePropertyTypeMenu(JSONObject(raw)) }.getOrNull()
+    }
+
+    /** Moves a property up/down; the core preserves the YAML spelling. */
+    fun moveProperty(index: Int, delta: Int): Boolean {
+        if (readOnly) return false
+        if (!CoreBridge.nativeEditorMoveProperty(surfaceId, index, delta)) return false
+        afterPropertyMutation()
+        return true
+    }
+
+    /**
+     * Scrolls a view-space rect into the editor viewport. The add-property
+     * field must open on its row inside the block, never floating at the edge
+     * when the note is scrolled elsewhere.
+     */
+    private fun bringViewRectIntoView(top: Float, rectHeight: Float): Boolean {
+        val viewport = (if (height > 0) height else measuredHeight).toFloat()
+        val margin = 12f * resources.displayMetrics.density
+        val upper = (if (topInset >= 0f) topInset else 0f) + margin
+        val lower = viewport - (if (bottomInset >= 0f) bottomInset else 0f) - margin
+        val delta = when {
+            top < upper -> top - upper
+            top + rectHeight > lower -> top + rectHeight - lower
+            else -> return false
+        }
+        val target = (knownScroll + delta).coerceIn(0f, ensureScrollMaxY())
+        if (kotlin.math.abs(target - knownScroll) < 0.5f) return false
+        CoreBridge.nativeEditorSetScroll(surfaceId, target, knownScrollX)
+        syncScrollFromNative()
+        saveViewport()
+        requestRender()
+        return true
+    }
+
+    /** Scrolls the note by [dy] pixels; used to keep an open field visible. */
+    fun scrollByPixels(dy: Float) {
+        if (dy == 0f || !isSurfaceAttached()) return
+        val target = (knownScroll + dy).coerceIn(0f, ensureScrollMaxY())
+        if (kotlin.math.abs(target - knownScroll) < 0.5f) return
+        CoreBridge.nativeEditorSetScroll(surfaceId, target, knownScrollX)
+        syncScrollFromNative()
+        saveViewport()
+        requestRender()
+    }
+
+    /** Type icon painted on the add row while its field is open. */
+    fun setAddPropertyType(type: String) {
+        CoreBridge.nativeEditorSetAddPropertyType(surfaceId, type)
+    }
+
+    /** Tells the core that a Compose property field owns the caret. */
+    fun setPropertyEditingActive(active: Boolean) {
+        propertyEditingActive = active
+        CoreBridge.nativeEditorSetPropertyEditingActive(surfaceId, active)
+    }
+
+    /** Marks the add row as an active input so its button label is hidden. */
+    fun setPropertiesAddActive(active: Boolean) {
+        if (readOnly) return
+        CoreBridge.nativeEditorSetPropertiesAddActive(surfaceId, active)
+        requestRender()
+    }
+
+    /** Adds frontmatter if needed and returns the add-row field payload. */
+    fun beginAddProperty(): PropertyInlineUi? {
+        if (readOnly) return null
+        if (!CoreBridge.nativeEditorEnsureFrontmatter(surfaceId)) return null
+        afterPropertyMutation()
+        refreshLayoutInfo()
+        requestRender()
+        var payload = propertyInline(-1, "key") ?: return null
+        if (bringViewRectIntoView(payload.y, payload.height)) {
+            refreshLayoutInfo()
+            payload = propertyInline(-1, "key") ?: payload
+        }
+        return payload
+    }
+
+    /** Shows raw YAML so the user can edit the frontmatter source. */
+    fun showPropertiesSource(): Boolean {
+        if (readOnly) return false
+        if (!CoreBridge.nativeEditorShowPropertiesSource(surfaceId)) return false
+        syncSelectionFromNative()
+        refreshLayoutInfo()
+        syncHandles()
+        requestFocus()
+        startCaretBlink()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        requestRender()
+        return true
+    }
+
+    /** Frontmatter tags for tag autocomplete. */
+    fun propertyTags(): List<String> {
+        val raw = CoreBridge.nativeEditorPropertyTags(surfaceId) ?: return emptyList()
+        if (raw.isEmpty()) return emptyList()
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return List(array.length()) { index -> array.optString(index) }
+    }
+
+    /** Existing property names for key autocomplete. */
+    fun propertyKeys(): List<String> {
+        val raw = CoreBridge.nativeEditorPropertyKeys(surfaceId) ?: return emptyList()
+        if (raw.isEmpty()) return emptyList()
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return List(array.length()) { index -> array.optString(index) }
+    }
+
+    /** 0 = usable, 1 = empty, 2 = duplicate. */
+    fun propertyKeyState(key: String, exclude: Int): Int =
+        CoreBridge.nativeEditorPropertyKeyState(surfaceId, key, exclude)
+
+    /** Renames a property preserving its value spelling. */
+    fun renameProperty(index: Int, key: String): Boolean {
+        if (readOnly) return false
+        val renamed = CoreBridge.nativeEditorRenameProperty(surfaceId, index, key)
+        if (renamed) afterPropertyMutation()
+        return renamed
+    }
+
+    fun setPropertiesCollapsed(collapsed: Boolean) {
+        CoreBridge.nativeEditorSetPropertiesCollapsed(surfaceId, collapsed)
+    }
+
+    /** Applies the type picked in the menu; returns false when rejected. */
+    fun setPropertyType(index: Int, type: String, defaultDate: String): Boolean {
+        if (readOnly) return false
+        val applied = CoreBridge.nativeEditorSetPropertyType(surfaceId, index, type, defaultDate)
+        if (applied) afterPropertyMutation()
+        return applied
+    }
+
+    /** Removes one property from the type menu. */
+    fun deleteProperty(index: Int) {
+        if (readOnly) return
+        CoreBridge.nativeEditorDeleteProperty(surfaceId, index)
+        afterPropertyMutation()
+    }
+
+    /** Re-reads one field's rect after the panel scrolled or resized. */
+    fun propertyInline(index: Int, field: String): PropertyInlineUi? {
+        // The core returns a null jstring when the row is no longer painted,
+        // for example while the document is momentarily re-wrapped.
+        val raw = CoreBridge.nativeEditorPropertyInline(surfaceId, index, field) ?: return null
+        if (raw.isEmpty()) return null
+        return runCatching { parsePropertyInline(JSONObject(raw)) }.getOrNull()
+    }
+
+    private fun parsePropertyInline(action: JSONObject): PropertyInlineUi? {
+        if (action.optString("kind") != "properties_inline") return null
+        val items = action.optJSONArray("items")
+        return PropertyInlineUi(
+            index = action.optInt("index", -1),
+            isNew = action.optBoolean("isNew", false),
+            field = action.optString("field", "key"),
+            type = action.optString("type", "text"),
+            items = if (items == null) {
+                emptyList()
+            } else {
+                List(items.length()) { items.optString(it) }
+            },
+            tag = action.optBoolean("tag", false),
+            reserved = action.optBoolean("reserved", false),
+            assigned = action.optBoolean("assigned", false),
+            warning = action.optBoolean("warning", false),
+            key = action.optString("key"),
+            value = action.optString("value"),
+            text = action.optString("text"),
+            x = action.optDouble("x", 0.0).toFloat(),
+            y = action.optDouble("y", 0.0).toFloat(),
+            width = action.optDouble("width", 0.0).toFloat(),
+            height = action.optDouble("height", 0.0).toFloat(),
+            fontPx = action.optDouble("font", 0.0).toFloat(),
+            cardRgb = action.optInt("card", 0),
+        )
+    }
+
+    private fun parsePropertyContext(action: JSONObject): PropertyContextUi? {
+        if (action.optString("kind") != "properties_context") return null
+        return PropertyContextUi(
+            index = action.optInt("index", -1),
+            key = action.optString("key"),
+            value = action.optString("value"),
+            type = action.optString("type", "text"),
+            assigned = action.optBoolean("assigned", false),
+            warning = action.optBoolean("warning", false),
+            checked = action.optBoolean("checked", false),
+            reserved = action.optBoolean("reserved", false),
+            x = action.optDouble("x", 0.0).toFloat(),
+            y = action.optDouble("y", 0.0).toFloat(),
+            width = action.optDouble("width", 0.0).toFloat(),
+            height = action.optDouble("height", 0.0).toFloat(),
+            fontPx = action.optDouble("font", 0.0).toFloat(),
+            cardRgb = action.optInt("card", 0),
+        )
+    }
+
+    private fun parsePropertyTypeMenu(action: JSONObject): PropertyTypeMenuUi? {
+        if (action.optString("kind") != "properties_type_menu") return null
+        return PropertyTypeMenuUi(
+            index = action.optInt("index", -1),
+            type = action.optString("type", "text"),
+            inferred = action.optString("inferred", "text"),
+            reserved = action.optBoolean("reserved", false),
+            assigned = action.optBoolean("assigned", false),
+            warning = action.optBoolean("warning", false),
+            checked = action.optBoolean("checked", false),
+            value = action.optString("value"),
+            key = action.optString("key"),
+            x = action.optDouble("x", 0.0).toFloat(),
+            y = action.optDouble("y", 0.0).toFloat(),
+            height = action.optDouble("height", 0.0).toFloat(),
+            fontPx = action.optDouble("font", 0.0).toFloat(),
+            cardRgb = action.optInt("card", 0),
+        )
+    }
+
+    private fun afterPropertyMutation() {
+        syncFromNative(notify = true)
+        syncAfterEdit()
+        notifySelectionChanged()
+        requestRender()
+    }
+
     /** Replaces one range through the native undo stack. */
     fun replaceRange(start: Int, end: Int, text: String) {
         val max = mirrorText.length
         val from = start.coerceIn(0, max)
         val to = end.coerceIn(from, max)
         applyReplace(from, to, text)
+    }
+
+    /** Hides the native caret while a Compose property cell has focus. */
+    fun suspendPropertyEditing() {
+        setPropertyEditingActive(true)
+        removeCallbacks(caretBlink)
+        applyCaretVisible(false)
+        applyInsertionHandleVisible(false)
+        hideSelectionToolbar()
+    }
+
+    /** Restores the caret once the property overlay is gone. */
+    fun resumePropertyEditing() {
+        setPropertyEditingActive(false)
+        if (readOnly || inPreview) return
+        if (hasFocus()) startCaretBlink()
     }
 
     fun focusEditor() {
@@ -3242,7 +5252,9 @@ class NativeEditorView(
      * inset at all, so this path is required for them.
      */
     fun onKeyboardShown() {
-        if (inPreview) return
+        // A property cell owns the input: revealing the native caret would
+        // scroll the note away from that property row.
+        if (inPreview || propertyEditingActive) return
         postRenderTask {
             if (!isSurfaceAttached()) return@postRenderTask
             CoreBridge.nativeEditorScrollToCursor(surfaceId)
@@ -3253,6 +5265,11 @@ class NativeEditorView(
     fun setOnCaretPlaced(listener: (() -> Unit)?) {
         if (onCaretPlaced === listener) return
         onCaretPlaced = listener
+    }
+
+    /** Notifies the host on a tap so it can confirm an open property cell. */
+    fun setOnEditorTap(listener: (() -> Unit)?) {
+        onEditorTap = listener
     }
 
     private fun recycleVelocity() {
@@ -3266,29 +5283,67 @@ class NativeEditorView(
         cancelFrame(flingRunnable)
     }
 
+    private fun stopSettle() {
+        if (!settling && settleLastNanos == 0L) return
+        settling = false
+        settleLastNanos = 0L
+        cancelFrame(settleFrame)
+    }
+
+    /**
+     * Springs the stretched edge back to the content bounds. [initialVelocity]
+     * carries the finger speed into the bounce; zero makes it a pure release.
+     */
+    private fun startSettle(initialVelocity: Float) {
+        stopSettle()
+        if (overscroll == 0f && kotlin.math.abs(initialVelocity) < 1f) {
+            overscroll = 0f
+            applyScrollTranslation()
+            saveViewport()
+            return
+        }
+        overscrollVelocity = initialVelocity.coerceIn(-4000f, 4000f)
+        settling = true
+        settleLastNanos = 0L
+        postFrame(settleFrame)
+    }
+
+    /** Drops an in-flight edge stretch, e.g. when a native scroll takes over. */
+    private fun cancelOverscroll() {
+        if (!settling && edgeOverscroll.pull == 0f && overscroll == 0f) return
+        stopSettle()
+        edgeOverscroll.reset()
+        overscroll = 0f
+        overscrollVelocity = 0f
+        applyScrollTranslation()
+    }
+
     private fun startFling(vy: Float) {
         val viewport = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }.getOrNull()
         val maxY = viewport?.optDouble("max_y", scrollMaxY.toDouble())?.toFloat() ?: scrollMaxY
         if (maxY <= 0f) return
+        cancelOverscroll()
         scrollMaxY = maxY
         removeCallbacks(saveAfterFling)
         suspendCaretBlink()
         scroller.abortAnimation()
-        scroller.fling(
-            0,
-            knownScroll.roundToInt(),
-            0,
-            (-vy).roundToInt(),
-            0, 0,
-            0, maxY.roundToInt(),
-        )
+        // Allow the fling itself to overhang the first/last line; flingRunnable
+        // folds that overhang into the rubber-band translation and then settles.
+        flingDirection = if (vy >= 0f) 1f else -1f
+        scroller.fling(knownScroll, -vy)
         flinging = true
+        checkBandRender(knownScroll)
         postFrame(flingRunnable)
     }
 
     override fun onDetachedFromWindow() {
         saveViewport()
+        flingMomentum.reset()
         stopFling()
+        stopSettle()
+        edgeOverscroll.reset()
+        overscroll = 0f
+        overscrollVelocity = 0f
         recycleVelocity()
         dismissMagnifier()
         hideSelectionToolbar()
@@ -3342,7 +5397,10 @@ class NativeEditorView(
         syncHandles()
         notifySelectionToolbar()
         notifySelectionChanged()
-        if (notify) onTextChanged(text, selection)
+        if (notify) {
+            rememberEmittedText(text)
+            onTextChanged(text, selection)
+        }
     }
 
     /** After typing the native editor may scroll to the caret; rebase the band. */
@@ -3352,10 +5410,15 @@ class NativeEditorView(
      * must describe the same frame: a band queued for a stale scroll paints
      * against new content and makes the text jump or expose blank strips.
      */
-    private fun syncScrollFromNative() {
+    private fun syncScrollFromNative(): Boolean {
+        cancelOverscroll()
         val info = runCatching { JSONObject(CoreBridge.nativeEditorViewport(surfaceId)) }.getOrNull()
         val newMaxY = info?.optDouble("max_y", 0.0)?.toFloat()?.coerceAtLeast(0f) ?: scrollMaxY
-        val coreScroll = CoreBridge.nativeEditorScroll(surfaceId)
+        val coreScroll = if (info != null && info.has("scroll")) {
+            info.optDouble("scroll", 0.0).toFloat()
+        } else {
+            CoreBridge.nativeEditorScroll(surfaceId)
+        }
         val newScroll = coreScroll.roundToInt().toFloat().coerceIn(0f, newMaxY)
         if (kotlin.math.abs(newScroll - coreScroll) > 0.5f) {
             // The core scroll is past the new content height (a line removal,
@@ -3364,28 +5427,30 @@ class NativeEditorView(
             CoreBridge.nativeEditorSetScroll(surfaceId, newScroll, 0f)
         }
         val previousScroll = knownScroll
+        val previousMaxY = scrollMaxY
         knownScroll = newScroll
         scrollMaxY = newMaxY
-        noteBandDirection(newScroll)
-        val target = bandTargetOrigin(knownScroll, maxOf(scrollMaxY, knownScroll))
-        invalidateBandGeneration()
-        rebaseDisplayScroll = previousScroll
-        rebaseOrigin = target
-        android.util.Log.d(
-            "VibecodiumRender",
-            "edit sync prev=$previousScroll new=$knownScroll maxY=$scrollMaxY target=$target",
-        )
-        scheduleBandRender(target, force = true)
         scrollbarOverlay.update(knownScroll, scrollMaxY)
         onScrollChanged?.invoke(knownScroll, scrollMaxY, false)
         if (insertionHandle != null && !selectionNonEmpty()) {
             syncHandles()
         }
+        val scrollChanged = kotlin.math.abs(newScroll - previousScroll) > 0.5f ||
+            kotlin.math.abs(newMaxY - previousMaxY) > 0.5f
+        if (!scrollChanged) return false
+        noteBandDirection(newScroll)
+        val target = bandTargetOrigin(knownScroll, maxOf(scrollMaxY, knownScroll))
+        invalidateBandGeneration()
+        rebaseDisplayScroll = previousScroll
+        rebaseOrigin = target
+        scheduleBandRender(target, force = true)
+        return true
     }
 
-    private fun syncAfterEdit() {
-        syncScrollFromNative()
+    private fun syncAfterEdit(): Boolean {
+        val scheduled = syncScrollFromNative()
         reportHistoryState()
+        return scheduled
     }
 
     fun setOnHistoryChanged(listener: ((Boolean, Boolean) -> Unit)?) {
@@ -3450,13 +5515,13 @@ class NativeEditorView(
         mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
         mirrorAnchor = state.optInt("anchor", mirrorSelection).coerceIn(0, mirrorText.length)
         refreshLines()
-        syncAfterEdit()
+        val scrollScheduled = syncAfterEdit()
         syncHandles()
         hideSelectionToolbar()
         startCaretBlink()
-        onTextChanged(mirrorText, mirrorSelection)
+        reportTextChanged()
         notifySelectionChanged()
-        requestRender()
+        if (!scrollScheduled) requestRender()
         reportHistoryState()
     }
 
@@ -3471,29 +5536,30 @@ class NativeEditorView(
         }
     }
 
-    private fun applyInsert(text: String, showHandle: Boolean = false) {        if (text.isEmpty()) {
-            if (selectionNonEmpty()) applyDelete(0, 0)
+    private fun applyInsert(
+        text: String,
+        showHandle: Boolean = false,
+        notifySelection: Boolean = true,
+    ) {
+        if (text.isEmpty()) {
+            if (selectionNonEmpty()) applyDelete(0, 0, notifySelection = notifySelection)
             return
         }
-        val state = runCatching { JSONObject(CoreBridge.nativeEditorInsert(surfaceId, text)) }.getOrNull() ?: return
+        val rawState = runCatching { CoreBridge.nativeEditorInsert(surfaceId, text) }.getOrNull() ?: return
+        if (!applyEditorDelta(rawState)) return
         dictationPreview = ""
-
-        mirrorText = state.optString("text")
-        mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
-        mirrorAnchor = mirrorSelection
-        refreshLines()
         // Publish the scroll the core settled on before anything repaints, so
         // the first frame after the edit already shows the final position and
         // the text cannot jump for a frame at the old scroll.
-        syncAfterEdit()
+        val scrollScheduled = syncAfterEdit()
         syncHandles()
         if (!showHandle) applyInsertionHandleVisible(false)
         hideSelectionToolbar()
         startCaretBlink()
-        onTextChanged(mirrorText, mirrorSelection)
+        reportTextChanged()
         if (showHandle) applyInsertionHandleVisible(true)
-        notifySelectionChanged()
-        requestRender()
+        if (notifySelection) notifySelectionChanged()
+        if (!scrollScheduled) requestRender()
     }
 
     private fun dictationJoined(text: String): String {
@@ -3532,6 +5598,26 @@ class NativeEditorView(
         if (joined.isNotEmpty()) applyInsert(joined)
     }
 
+    /** Inserts a newline at the caret when the IME is hidden. */
+    fun insertNewline() {
+        if (readOnly || inPreview) return
+        composingStart = -1
+        composingEnd = -1
+        applyInsert("\n")
+    }
+
+    /** Deletes the selection or the character before the caret when the IME is hidden. */
+    fun backspace() {
+        if (readOnly || inPreview) return
+        if (selectionNonEmpty()) {
+            composingStart = -1
+            composingEnd = -1
+            applyDelete(0, 0)
+        } else {
+            deleteBackward(1, 0)
+        }
+    }
+
     /**
      * Applies a formatting command to the current selection or caret and keeps
      * the touched text selected, so markers can be removed or extended without
@@ -3539,8 +5625,10 @@ class NativeEditorView(
      */
     fun applyFormatting(action: FormattingAction) {
         if (inPreview) return
-        var anchor = mirrorAnchor
-        var selection = mirrorSelection
+        // MarkdownFormatting counts Unicode code points; the mirror uses UTF-16.
+        val textLength = mirrorText.length
+        var anchor = mirrorText.codePointCount(0, mirrorAnchor.coerceIn(0, textLength))
+        var selection = mirrorText.codePointCount(0, mirrorSelection.coerceIn(0, textLength))
         if (action.isGrammar && anchor == selection) {
             MarkdownFormatting.wordRangeAt(mirrorText, anchor)?.let { (start, end) ->
                 anchor = start
@@ -3549,9 +5637,13 @@ class NativeEditorView(
         }
         val edit = MarkdownFormatting.apply(mirrorText, anchor, selection, action)
         if (edit.start == edit.end && edit.replacement.isEmpty()) return
-        applyReplace(edit.start, edit.end, edit.replacement)
-        val start = (edit.start + edit.selectStart).coerceIn(0, mirrorText.length)
-        val end = (edit.start + edit.selectEnd).coerceIn(0, mirrorText.length)
+        val editStart = codePointOffsetToUtf16(mirrorText, edit.start)
+        val editEnd = codePointOffsetToUtf16(mirrorText, edit.end)
+        applyReplace(editStart, editEnd, edit.replacement)
+        val start = codePointOffsetToUtf16(mirrorText, edit.start + edit.selectStart)
+            .coerceIn(0, mirrorText.length)
+        val end = codePointOffsetToUtf16(mirrorText, edit.start + edit.selectEnd)
+            .coerceIn(0, mirrorText.length)
         selectNative(start, end)
         if (start == end) {
             applyInsertionHandleVisible(true)
@@ -3560,43 +5652,47 @@ class NativeEditorView(
         }
         // Keep the tab's stored selection in sync with the range kept after
         // formatting; applyReplace reported the plain end-of-edit caret.
-        onTextChanged(mirrorText, mirrorSelection)
+        reportTextChanged()
     }
 
-    private fun applyReplace(start: Int, end: Int, text: String) {
-        val state = runCatching {
-            JSONObject(CoreBridge.nativeEditorReplace(surfaceId, start, end, text))
+    private fun applyReplace(
+        start: Int,
+        end: Int,
+        text: String,
+        notifySelection: Boolean = true,
+    ) {
+        val rawState = runCatching {
+            CoreBridge.nativeEditorReplace(surfaceId, start, end, text)
         }.getOrNull() ?: return
+        if (!applyEditorDelta(rawState)) return
         dictationPreview = ""
-        mirrorText = state.optString("text")
-        mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
-        mirrorAnchor = mirrorSelection
-        refreshLines()
-        syncAfterEdit()
+        val scrollScheduled = syncAfterEdit()
         syncHandles()
         applyInsertionHandleVisible(false)
         hideSelectionToolbar()
         startCaretBlink()
-        onTextChanged(mirrorText, mirrorSelection)
-        notifySelectionChanged()
-        requestRender()
+        reportTextChanged()
+        if (notifySelection) notifySelectionChanged()
+        if (!scrollScheduled) requestRender()
     }
 
-    private fun applyDelete(before: Int, after: Int) {
-        val state = runCatching { JSONObject(CoreBridge.nativeEditorDelete(surfaceId, before, after)) }.getOrNull() ?: return
+    private fun applyDelete(
+        before: Int,
+        after: Int,
+        notifySelection: Boolean = true,
+    ) {
+        val rawState = runCatching {
+            CoreBridge.nativeEditorDelete(surfaceId, before, after)
+        }.getOrNull() ?: return
+        if (!applyEditorDelta(rawState)) return
         dictationPreview = ""
-
-        mirrorText = state.optString("text")
-        mirrorSelection = state.optInt("selection", 0).coerceIn(0, mirrorText.length)
-        mirrorAnchor = mirrorSelection
-        refreshLines()
-        syncAfterEdit()
+        val scrollScheduled = syncAfterEdit()
         syncHandles()
         applyInsertionHandleVisible(false)
         hideSelectionToolbar()
         startCaretBlink()
-        onTextChanged(mirrorText, mirrorSelection)
-        notifySelectionChanged()
-        requestRender()
+        reportTextChanged()
+        if (notifySelection) notifySelectionChanged()
+        if (!scrollScheduled) requestRender()
     }
 }

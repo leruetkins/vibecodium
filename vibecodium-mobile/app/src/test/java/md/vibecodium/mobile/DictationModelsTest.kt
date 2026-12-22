@@ -24,5 +24,9 @@ class DictationModelsTest {
 
         val paused = listening.copy(phase = DictationPhase.Paused)
         assertTrue(paused.active)
+
+        val stopping = listening.copy(stopping = true, levels = emptyList())
+        assertTrue(stopping.active)
+        assertTrue(stopping.stopping)
     }
 }

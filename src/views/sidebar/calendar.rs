@@ -49,6 +49,7 @@ pub struct CalendarSidebarState {
     pub years_with_notes: HashSet<i32>,
     cache_key: Option<CalendarIndexCacheKey>,
     pub preview_note_idx: usize,
+    pub clock_label: String,
 }
 
 impl CalendarSidebarState {
@@ -70,6 +71,7 @@ impl CalendarSidebarState {
             years_with_notes: HashSet::new(),
             cache_key: None,
             preview_note_idx: 0,
+            clock_label: String::new(),
         }
     }
 
@@ -336,24 +338,40 @@ impl AppView {
 
         let Some(path) = target else {
             self.calendar_note_preview = None;
+            self.state.sidebar_preview_doc_id = None;
+            self.state.sidebar_preview_edits.clear();
             self.calendar_preview_scrollbar_drag.end();
             return;
         };
 
-        let file_tree_version = self.state.file_tree_version;
-        let doc_version = self.preview_document_version(&path);
-        if let Some(existing) = self.calendar_note_preview.as_ref() {
-            if existing.path == path
-                && existing.source_file_tree_version == file_tree_version
-                && existing.source_doc_version == doc_version
-            {
-                return;
-            }
-        }
+        self.sync_note_preview_for(PreviewTarget::Calendar, &path, self.state.file_tree_version);
+    }
 
-        self.calendar_note_preview =
-            self.build_note_preview_state(&path, None, file_tree_version);
-        self.calendar_preview_scrollbar_drag.end();
+    /// Refreshes the live clock label on today's calendar preview button when
+    /// the formatted time changes.
+    pub fn poll_calendar_clock(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_mode != crate::views::sidebar::SidebarMode::Calendar
+            || self.sidebar_collapsed
+            || self.calendar.view != CalendarViewMode::Day
+        {
+            return;
+        }
+        let today = local_today();
+        if self.calendar.selected_date != Some(today)
+            || !self.calendar.notes_by_date.contains_key(&today)
+        {
+            return;
+        }
+        let now = OffsetDateTime::now_local()
+            .unwrap_or_else(|_| OffsetDateTime::now_utc());
+        let label = crate::settings::format_daily_time_text(
+            &self.config.templates.time_format,
+            now,
+        );
+        if self.calendar.clock_label != label {
+            self.calendar.clock_label = label;
+            cx.notify();
+        }
     }
 
     /// Handles double-click on a calendar day: opens an existing matching daily note or creates one.
@@ -543,6 +561,7 @@ impl AppView {
             .child(body);
 
         let folder_configured = !self.config.daily_notes.folder.trim().is_empty();
+        let is_selected_today = cal.selected_date == Some(today);
         let selected_paths = (view == CalendarViewMode::Day)
             .then_some(cal.selected_date)
             .flatten()
@@ -557,7 +576,13 @@ impl AppView {
             .gap_2()
             .child(card)
             .when_some(selected_paths, |d, paths| {
-                d.child(self.render_calendar_note_preview(paths, theme, window, cx))
+                d.child(self.render_calendar_note_preview(
+                    paths,
+                    is_selected_today,
+                    theme,
+                    window,
+                    cx,
+                ))
             })
             .when(!folder_configured, |d| {
                 d.child(
@@ -828,6 +853,7 @@ impl AppView {
     fn render_calendar_note_preview(
         &self,
         paths: &[PathBuf],
+        is_today: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &Context<Self>,
@@ -841,16 +867,24 @@ impl AppView {
             .to_string();
         let path_for_open = path.clone();
         let path_for_header = path.clone();
+        let path_for_add = path.clone();
         let total = paths.len();
+        let now = OffsetDateTime::now_local()
+            .unwrap_or_else(|_| OffsetDateTime::now_utc());
+        let time_label = crate::settings::format_daily_time_text(
+            &self.config.templates.time_format,
+            now,
+        );
 
         let header = div()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
+            .flex_shrink_0()
+            .h(px(30.0))
             .gap_1()
             .px_2p5()
-            .py_1p5()
             .border_b_1()
             .border_color(theme.border_subtle)
             .bg(theme.bg_sidebar)
@@ -887,6 +921,37 @@ impl AppView {
                     .items_center()
                     .gap_1()
                     .flex_shrink_0()
+                    .when(is_today, |row| {
+                        row.child(
+                            div()
+                                .id("btn-calendar-preview-add-entry")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(theme.bg_hover)
+                                .hover(|h| h.bg(theme.bg_selected))
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.accent)
+                                .child(icons::icon(icons::ICON_PLUS, 11.0, theme.accent))
+                                .child(time_label)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let now = OffsetDateTime::now_local()
+                                        .unwrap_or_else(|_| OffsetDateTime::now_utc());
+                                    this.open_existing_daily_note_with_entry(
+                                        path_for_add.clone(),
+                                        now,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                    })
                     .when(total > 1, |row| {
                         row.child(
                             div()

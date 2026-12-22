@@ -40,9 +40,17 @@ fn removed_with_folder(removed: &HashSet<String>, path: &str) -> bool {
 }
 
 pub fn observe(vault: &Vault<'_>) -> Result<(View, String), SyncError> {
-    let same_scope = vault.records.state("scope")?.as_deref() == Some(vault.scope.fingerprint().as_str());
-    let delta = match vault.records.state("cursor")? {
-        Some(cursor) if same_scope => vault.remote.delta(&cursor)?,
+    let scope = vault.records.state("scope")?;
+    let same_scope = scope.as_deref() == Some(vault.scope.fingerprint().as_str());
+    let saved_cursor = vault.records.state("cursor")?;
+    if vault.log.enabled() {
+        vault.log.line(format_args!(
+            "observe scope_match={} saved_scope={:?} saved_cursor={:?}",
+            same_scope, scope, saved_cursor
+        ));
+    }
+    let delta = match saved_cursor.as_deref() {
+        Some(cursor) if same_scope => vault.remote.delta(cursor)?,
         _ => None,
     };
     let included = |files: Vec<RemoteFile>| -> HashMap<String, RemoteFile> {
@@ -53,16 +61,45 @@ pub fn observe(vault: &Vault<'_>) -> Result<(View, String), SyncError> {
             .collect()
     };
     Ok(match delta {
-        Some(delta) => (
-            View::Delta {
-                changed: included(delta.changed),
-                removed: delta.removed.into_iter().collect(),
-            },
-            delta.cursor,
-        ),
+        Some(delta) => {
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "observe mode=delta changed={} removed={} cursor={:?}->{:?}",
+                    delta.changed.len(),
+                    delta.removed.len(),
+                    saved_cursor.as_deref().unwrap_or("-"),
+                    delta.cursor
+                ));
+                for file in &delta.changed {
+                    vault.log.line(format_args!(
+                        "observe_change path={:?} rev={} checksum={} size={} modified={}",
+                        file.path, file.rev, file.checksum, file.size, file.modified
+                    ));
+                }
+                for path in &delta.removed {
+                    vault.log.line(format_args!("observe_remove path={:?}", path));
+                }
+            }
+            (
+                View::Delta {
+                    changed: included(delta.changed),
+                    removed: delta.removed.into_iter().collect(),
+                },
+                delta.cursor,
+            )
+        }
         None => {
             let cursor = vault.remote.cursor()?;
-            (View::Full(included(vault.remote.list()?)), cursor)
+            let listed = vault.remote.list()?;
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "observe mode=full listed={} included={} cursor={:?}",
+                    listed.len(),
+                    listed.iter().filter(|file| vault.scope.included(&file.path)).count(),
+                    cursor
+                ));
+            }
+            (View::Full(included(listed)), cursor)
         }
     })
 }

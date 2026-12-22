@@ -324,8 +324,7 @@ impl AppState {
         self.open_note_internal_at(path, false, crate::workspace::OpenMode::Reuse);
     }
 
-    /// Records an opened note in the recent files list.
-    pub fn record_recent_file(&mut self, path: &Path) {
+    fn record_recent_entry(&mut self, path: &Path, edited: bool) {
         if is_empty_tab_path(path) || path.to_string_lossy() == "Welcome.md" {
             return;
         }
@@ -351,7 +350,21 @@ impl AppState {
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
-        self.recent_files.add_file(&rel_path, &basename, now);
+        if edited {
+            self.recent_files.add_edited_file(&rel_path, &basename, now);
+        } else {
+            self.recent_files.add_file(&rel_path, &basename, now);
+        }
+    }
+
+    /// Records an opened note in the recent files list.
+    pub fn record_recent_file(&mut self, path: &Path) {
+        self.record_recent_entry(path, false);
+    }
+
+    /// Records an edited or saved note in the recently edited files list.
+    pub fn record_recent_edited_file(&mut self, path: &Path) {
+        self.record_recent_entry(path, true);
     }
 
     pub fn open_note_internal_at(
@@ -437,6 +450,7 @@ impl AppState {
                         }
                         a
                     });
+                    view.scroll_top = settings.scroll_top.max(0.0);
                 }
             }
             self.active_empty_tab = None;

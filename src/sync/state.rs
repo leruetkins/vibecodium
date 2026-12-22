@@ -21,12 +21,19 @@ pub enum SyncStatus {
     Failed(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncFailure {
+    pub path: String,
+    pub detail: String,
+}
+
 pub struct State {
     pub vault: Option<(PathBuf, SyncSettings)>,
     pub language: String,
     pub memory: Memory,
     pub running: Option<Progress>,
     pub problem: Option<SyncStatus>,
+    pub failures: Vec<SyncFailure>,
     pub allow_deletions: bool,
     pub due: Option<Instant>,
     pub epoch: u64,
@@ -42,6 +49,7 @@ impl Default for State {
             memory: Memory::default(),
             running: None,
             problem: None,
+            failures: Vec::new(),
             allow_deletions: false,
             due: None,
             epoch: 0,
@@ -72,28 +80,53 @@ impl State {
         self.memory = Memory::default();
         self.running = None;
         self.problem = None;
+        self.failures.clear();
         self.due = Some(Instant::now());
     }
 
     pub fn settle(&mut self, passed: Result<Outcome, SyncError>) {
         self.running = None;
-        self.problem = match passed {
-            Ok(outcome) if outcome.stopped => return,
-            Ok(outcome) if outcome.failed.is_empty() => {
-                self.memory.done = Some(millis(SystemTime::now()));
-                None
-            }
-            Ok(outcome) => match outcome.failed.iter().find(|(_, error)| !offline(error)) {
-                Some((path, error)) => {
-                    let first = format!("{path}: {error}").lines().next().unwrap_or_default().to_owned();
-                    Some(SyncStatus::Unsynced { files: outcome.failed.len(), first })
+        match passed {
+            Ok(outcome) => {
+                self.failures = outcome
+                    .failed
+                    .iter()
+                    .map(|(path, error)| SyncFailure {
+                        path: path.clone(),
+                        detail: error.to_string(),
+                    })
+                    .collect();
+                if outcome.stopped {
+                    return;
                 }
-                None => Some(SyncStatus::Offline),
-            },
-            Err(SyncError::Deletions { planned, synced }) => Some(SyncStatus::Deletions { planned, synced }),
-            Err(error) if offline(&error) => Some(SyncStatus::Offline),
-            Err(error) => Some(SyncStatus::Failed(error.to_string())),
-        };
+                self.problem = if outcome.failed.is_empty() {
+                    self.memory.done = Some(millis(SystemTime::now()));
+                    None
+                } else {
+                    match outcome.failed.iter().find(|(_, error)| !offline(error)) {
+                        Some((path, error)) => {
+                            let first = format!("{path}: {error}").lines().next().unwrap_or_default().to_owned();
+                            Some(SyncStatus::Unsynced { files: outcome.failed.len(), first })
+                        }
+                        None => Some(SyncStatus::Offline),
+                    }
+                };
+            }
+            Err(SyncError::Deletions { planned, synced }) => {
+                self.failures.clear();
+                self.problem = Some(SyncStatus::Deletions { planned, synced });
+            }
+            Err(error) => {
+                let offline = offline(&error);
+                let detail = error.to_string();
+                self.failures = if offline {
+                    Vec::new()
+                } else {
+                    vec![SyncFailure { path: String::new(), detail: detail.clone() }]
+                };
+                self.problem = Some(if offline { SyncStatus::Offline } else { SyncStatus::Failed(detail) });
+            }
+        }
     }
 }
 

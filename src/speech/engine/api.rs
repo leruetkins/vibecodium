@@ -51,8 +51,8 @@ pub(super) struct Api {
 impl Api {
     pub(super) fn load(dir: &Path, runtime: &str, library: &str) -> Result<Api, libloading::Error> {
         unsafe {
-            let runtime = Library::new(dir.join(runtime))?;
-            let library = Library::new(dir.join(library))?;
+            let runtime = open(&dir.join(runtime))?;
+            let library = open(&dir.join(library))?;
             Ok(Api {
                 offline_create: symbol(&library, b"SherpaOnnxCreateOfflineRecognizer\0")?,
                 offline_destroy: symbol(&library, b"SherpaOnnxDestroyOfflineRecognizer\0")?,
@@ -88,4 +88,17 @@ impl Api {
 
 unsafe fn symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T, libloading::Error> {
     unsafe { library.get::<T>(name).map(|symbol| *symbol) }
+}
+
+/// Keep the shared library mapped for the process lifetime on Android so
+/// ONNX Runtime global destructors never run during dlclose after idle unload.
+#[cfg(target_os = "android")]
+unsafe fn open(path: &Path) -> Result<Library, libloading::Error> {
+    const RTLD_NODELETE: i32 = 0x1000;
+    unsafe { libloading::os::unix::Library::open(Some(path), libloading::os::unix::RTLD_NOW | RTLD_NODELETE) }.map(Library::from)
+}
+
+#[cfg(not(target_os = "android"))]
+unsafe fn open(path: &Path) -> Result<Library, libloading::Error> {
+    unsafe { Library::new(path) }
 }

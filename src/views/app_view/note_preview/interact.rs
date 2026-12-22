@@ -13,18 +13,28 @@ impl AppView {
         let Some(offset) = self.note_preview_hit_test(target, x, y, window, cx) else {
             return;
         };
+        let word_range = if event.click_count == 2 {
+            self.preview_doc(target).map(|d| d.word_range_at(offset))
+        } else {
+            None
+        };
+        let line_range = if event.click_count >= 3 {
+            self.preview_doc(target).map(|d| d.line_range_at(offset))
+        } else {
+            None
+        };
         let Some(state) = self.preview_state_mut(target) else {
             return;
         };
         match event.click_count {
             2 => {
-                let (start, end) = state.doc.word_range_at(offset);
+                let (start, end) = word_range.unwrap_or((offset, offset));
                 state.view.selection_anchor = Some(start);
                 state.view.cursor_offset = end;
                 state.is_mouse_selecting = false;
             }
             count if count >= 3 => {
-                let (start, end) = state.doc.line_range_at(offset);
+                let (start, end) = line_range.unwrap_or((offset, offset));
                 state.view.selection_anchor = Some(start);
                 state.view.cursor_offset = end;
                 state.is_mouse_selecting = false;
@@ -143,6 +153,7 @@ impl AppView {
             return None;
         }
         let state = self.preview_state(target)?;
+        let doc = self.preview_doc(target)?;
         let rel_y = f64::from(y - layout.body_top) + state.scroll_top;
         let visual_rows = &state.view.window.visual_rows;
         if visual_rows.is_empty() {
@@ -193,13 +204,12 @@ impl AppView {
             Some(code_char_w),
         );
 
-        let tables = state
-            .doc
+        let tables = doc
             .ensure_table_index_for_window(state.view.window.start_line, state.view.window.end_line);
         let grid_tbl =
             state
                 .view
-                .grid_table_at(&state.doc, &tables, v.line_idx, usize::MAX, true);
+                .grid_table_at(doc, &tables, v.line_idx, usize::MAX, true);
         let edge_top = grid_tbl
             .filter(|tbl| v.line_idx == tbl.first_line)
             .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
@@ -264,6 +274,6 @@ impl AppView {
             .saturating_sub(v.char_start)
             .min(v_len);
         let target_char = v.char_start + col_in_row;
-        Some(state.view.offset_for_line_col(&state.doc, v.line_idx, target_char))
+        Some(state.view.offset_for_line_col(doc, v.line_idx, target_char))
     }
 }

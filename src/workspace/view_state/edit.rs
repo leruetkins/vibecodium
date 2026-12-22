@@ -491,7 +491,21 @@ impl TabSession {
     }
 
     pub fn select_all(&mut self, doc: &DocumentBuffer) {
-        self.selection_anchor = Some(0);
+        // In live preview the frontmatter is rendered as the properties block,
+        // so selecting all must cover only the visible body. Source mode shows
+        // the YAML as text and therefore selects the whole document.
+        let start = if self.source_mode {
+            0
+        } else {
+            crate::markdown::frontmatter_end_line_from_doc(doc).map_or(0, |end_line| {
+                if end_line + 1 < doc.line_index.lines() {
+                    doc.line_start_byte(end_line + 1)
+                } else {
+                    doc.len()
+                }
+            })
+        };
+        self.selection_anchor = Some(start);
         self.cursor_offset = doc.len();
         self.block_selection = None;
     }

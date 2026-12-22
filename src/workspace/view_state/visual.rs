@@ -2,14 +2,18 @@ use super::*;
 
 impl TabSession {
     pub fn doc_y_of_local_v_idx(&self, local_v_idx: usize) -> f64 {
-        self.above_h + self.window.height_index.top_of(local_v_idx)
+        self.properties_scroll_prefix_h.get()
+            + self.above_h
+            + self.window.height_index.top_of(local_v_idx)
     }
 
     pub fn local_v_idx_at_doc_y(&self, doc_y: f64) -> usize {
         if self.window.visual_rows.is_empty() {
             return 0;
         }
-        self.window.height_index.v_idx_at_y(doc_y - self.above_h)
+        self.window
+            .height_index
+            .v_idx_at_y(doc_y - self.properties_scroll_prefix_h.get() - self.above_h)
     }
 
     pub fn doc_y_of_line(&self, lines_total: usize, line: usize) -> f64 {
@@ -17,21 +21,22 @@ impl TabSession {
             return 0.0;
         }
         let line = line.min(lines_total.saturating_sub(1));
+        let prefix_h = self.properties_scroll_prefix_h.get();
 
         if self.window.covers_line(line) {
             if let Some(v_idx) = self.window.first_row_of_line(line) {
-                return self.above_h + self.window.height_index.top_of(v_idx);
+                return prefix_h + self.above_h + self.window.height_index.top_of(v_idx);
             }
         }
 
         if line < self.window.start_line {
             if self.window.start_line == 0 || self.above_lines == 0 {
-                return 0.0;
+                return prefix_h;
             }
-            return (line as f64 / self.above_lines as f64) * self.above_h;
+            return prefix_h + (line as f64 / self.above_lines as f64) * self.above_h;
         }
 
-        let window_bottom_y = self.above_h + self.window.total_height();
+        let window_bottom_y = prefix_h + self.above_h + self.window.total_height();
         if self.below_lines == 0 {
             return window_bottom_y;
         }
@@ -70,10 +75,12 @@ impl TabSession {
         anchor_line: usize,
         suppress_selection_reveal: bool,
     ) {
+        let rebuild_started = std::time::Instant::now();
         let headings = typography.map(|typography| &typography.headings);
         let basis_stale = self.window.is_empty()
             || self.window.word_wrap != word_wrap
-            || self.window.wrap_cols != wrap_cols;
+            || self.window.wrap_cols != wrap_cols
+            || self.window.wrap_shaper.as_ref() != self.wrap_shaper.as_ref();
 
         let lines_total = doc.line_index.lines();
         // What a pure window move must not disturb, captured before anything
@@ -130,6 +137,7 @@ impl TabSession {
         let keep_start = !window.is_empty()
             && window.word_wrap == word_wrap
             && window.wrap_cols == wrap_cols
+            && window.wrap_shaper.as_ref() == self.wrap_shaper.as_ref()
             && window.covers_line(anchor_line)
             && anchor_line >= window.start_line.saturating_add(crate::editor_window::FOLLOW_SLACK)
             && (anchor_line.saturating_add(crate::editor_window::FOLLOW_SLACK) < window.end_line
@@ -151,11 +159,19 @@ impl TabSession {
             crate::editor_window::EditorWindow::bounds_for(anchor_line, lines_total)
         };
 
+        let scanned_before = doc.code_checkpoints.scanned_lines();
+        let checkpoints_started = std::time::Instant::now();
         doc.ensure_checkpoints(start + 1);
-        let initial = doc.checkpoint_state_at(start).unwrap_or_default();
+        let checkpoints_elapsed = checkpoints_started.elapsed();
+        let scanned_after = doc.code_checkpoints.scanned_lines();
+        let known_initial = doc.checkpoint_state_at(start);
+        self.checkpoint_pending = known_initial.is_none();
         let start_byte = doc.line_start_byte(start);
         let end_byte = doc.line_end_byte(end.saturating_sub(1)).max(start_byte);
+        let slice_started = std::time::Instant::now();
         let mut slice = doc.slice_to_string(start_byte..end_byte);
+        let slice_elapsed = slice_started.elapsed();
+        let slice_bytes = slice.len();
         // The dictation draft is spliced after the caret line's anchor so the
         // whole visual window reflows around it. It exists only in this cache;
         // the document, undo and save paths never see it.
@@ -172,10 +188,13 @@ impl TabSession {
             }
         }
 
+        let tables_started = std::time::Instant::now();
         let tables = doc.ensure_table_index_for_window(start, end);
+        let tables_elapsed = tables_started.elapsed();
         let (cursor_line, cursor_col) = self.line_col(doc);
         self.cursor_line = cursor_line;
         let reveal_state = self.selection_reveal_state(doc, suppress_selection_reveal);
+        let build_started = std::time::Instant::now();
         let window = crate::editor_window::EditorWindow::build_from_slice_with_tables(
             &slice,
             start,
@@ -185,9 +204,10 @@ impl TabSession {
             word_wrap,
             wrap_cols,
             typography,
+            self.wrap_shaper.as_ref(),
             self.source_mode,
             &self.collapsed_code_blocks,
-            initial,
+            known_initial,
             |line, line_text| {
                 if self.source_mode {
                     return None;
@@ -228,6 +248,7 @@ impl TabSession {
                 crate::images::block_height(&doc.path, line_text, wrap_cols, false)
             },
         );
+        let build_elapsed = build_started.elapsed();
 
         self.above_lines = window.start_line;
         self.below_lines = doc
@@ -271,7 +292,10 @@ impl TabSession {
                     let below = if self.below_lines == 0 {
                         0.0
                     } else {
-                        old_total - above - self.window.total_height()
+                        old_total
+                            - self.properties_scroll_prefix_h.get()
+                            - above
+                            - self.window.total_height()
                     };
                     // A negative margin means the real heights accumulated
                     // by the anchor chain have outgrown the estimate-based
@@ -297,6 +321,26 @@ impl TabSession {
             self.recompute_estimate();
         }
         self.visual_cache_dirty = false;
+        let rebuild_elapsed = rebuild_started.elapsed();
+        if crate::perf::log_window_rebuild(rebuild_elapsed) {
+            eprintln!(
+                "[editor_window] anchor={} window={}..{} scanned={}->{}(+{} lines) pending={} checkpoint={:?} slice={:?}({} B) tables={:?} build={:?} total={:?} pure_move={}",
+                anchor_line,
+                start,
+                end,
+                scanned_before,
+                scanned_after,
+                scanned_after.saturating_sub(scanned_before),
+                self.checkpoint_pending,
+                checkpoints_elapsed,
+                slice_elapsed,
+                slice_bytes,
+                tables_elapsed,
+                build_elapsed,
+                rebuild_elapsed,
+                pure_move,
+            );
+        }
     }
 
     /// Unfolds the block whose body holds `line`, if it is folded. Returns
@@ -354,6 +398,18 @@ impl TabSession {
         anchor_line: usize,
         suppress_selection_reveal: bool,
     ) {
+        // A far jump builds its window before the background fence scan reaches
+        // the new first line. Poll here; once the checkpoint exists, rebuild
+        // once so code-block states are exact. Short steps and small notes are
+        // already scanned synchronously and never set `checkpoint_pending`.
+        let checkpoints_advanced = doc.poll_code_checkpoints();
+        if checkpoints_advanced
+            && self.checkpoint_pending
+            && doc.checkpoint_state_at(self.window.start_line).is_some()
+        {
+            self.checkpoint_pending = false;
+            self.visual_cache_dirty = true;
+        }
         let reveal_state = self.selection_reveal_state(doc, suppress_selection_reveal);
         // Entering or leaving an image line swaps between the picture height
         // and a plain text row. The height index has to be rebuilt for that,
@@ -405,6 +461,7 @@ impl TabSession {
         }
 
         if self.visual_cache_dirty
+            || self.window.wrap_shaper.as_ref() != self.wrap_shaper.as_ref()
             || self.window.should_move_to(
                 anchor_line,
                 doc.line_index.lines(),
@@ -598,7 +655,10 @@ impl TabSession {
 
     #[inline]
     pub fn total_height(&self) -> f64 {
-        self.above_h + self.window.total_height() + self.below_h
+        self.properties_scroll_prefix_h.get()
+            + self.above_h
+            + self.window.total_height()
+            + self.below_h
     }
 
     pub fn line_at_doc_y(&self, lines_count: usize, doc_y: f64) -> usize {
@@ -607,8 +667,11 @@ impl TabSession {
             let row_h = self.est_row_h.max(1.0);
             return ((doc_y.max(0.0) / row_h) as usize).min(last_line);
         }
-        let doc_y = doc_y.max(0.0);
-        let local = doc_y - self.above_h;
+        let content_y = doc_y.max(0.0) - self.properties_scroll_prefix_h.get();
+        if content_y < 0.0 {
+            return 0;
+        }
+        let local = content_y - self.above_h;
         if local < 0.0 {
             // Exact inverse of `doc_y_of_line`'s above-window branch (the
             // above_h / above_lines ratio). With anchored margins the frozen
@@ -619,7 +682,7 @@ impl TabSession {
             if self.above_lines == 0 || self.above_h <= 0.0 {
                 return 0;
             }
-            let line = (doc_y / self.above_h * self.above_lines as f64).floor() as usize;
+            let line = (content_y / self.above_h * self.above_lines as f64).floor() as usize;
             return line.min(last_line);
         }
         let window_h = self.window.total_height();
@@ -631,7 +694,7 @@ impl TabSession {
             }
             let window_bottom = self.above_h + window_h;
             let line = self.window.end_line
-                + ((doc_y - window_bottom) / self.below_h * self.below_lines as f64).floor() as usize;
+                + ((content_y - window_bottom) / self.below_h * self.below_lines as f64).floor() as usize;
             return line.min(last_line);
         }
         let local_v = self.window.height_index.v_idx_at_y(local);

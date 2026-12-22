@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "Tryb grafu 3D",
-      "graph_3d_mode_desc": "Wyświetlaj graf notatek w perspektywie 3D. Przeciągnij tło, aby obracać, prawym lub środkowym przyciskiem, aby przesuwać."
+      "graph_3d_mode_desc": "Wyświetlaj graf notatek w perspektywie 3D. Przeciągnij tło, aby obracać, prawym lub środkowym przyciskiem, aby przesuwać.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Edytor Markdownów",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Ukrywaj puste sekcje linków",
           "desc": "Ukrywa sekcje linków bez wpisów w połączonym panelu prawego paska bocznego"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Przenieś załącznik do odpowiedniego folderu",
     "no_matches": "Brak dopasowań",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Brak ostatnio edytowanych plików",
+    "recent_edited_files": "Ostatnio edytowane",
+    "recent_edited_files_cleared": "Lista ostatnio edytowanych plików została wyczyszczona",
+    "recent_edited_only_off": "Filtruj: wszystkie najnowsze pliki",
+    "recent_edited_only_on": "Filtruj: ostatnio edytowane pliki"
   },
   "tabs": {
     "fold_tabs": "Złóż zakładki",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

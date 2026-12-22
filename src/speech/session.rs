@@ -19,7 +19,6 @@ pub struct Session {
     engine: Engine,
     tracks: Vec<Track>,
     fine: Option<Finals>,
-    fine_error: bool,
     voice: Option<Voice>,
     echo: Option<Models>,
     root: PathBuf,
@@ -30,21 +29,7 @@ impl Session {
         let engine = Engine::load(root)?;
         let fine = engine.fine(root, RATE as i32, threads).map(Finals::start).transpose()?;
         let draft = engine.draft(root, RATE as i32, english).ok_or("draft model is missing")?;
-        Ok(Session { engine, tracks: vec![Track::new(draft)], fine, fine_error: false, voice: None, echo: None, root: root.to_path_buf() })
-    }
-
-    pub fn fine_error(&self) -> Option<&'static str> {
-        self.fine_error.then_some("could not open the accurate model")
-    }
-
-    fn check_fine(&mut self, out: &mut Vec<(usize, Update)>) {
-        if self.fine.as_mut().is_some_and(Finals::failed) {
-            self.fine = None;
-            self.fine_error = true;
-            for (channel, track) in self.tracks.iter_mut().enumerate() {
-                track.flush_pending(channel, out);
-            }
-        }
+        Ok(Session { engine, tracks: vec![Track::new(draft)], fine, voice: None, echo: None, root: root.to_path_buf() })
     }
 
     pub fn set_terms(&mut self, terms: &[String]) {
@@ -82,6 +67,11 @@ impl Session {
         self.voice = (microphone < channels).then(|| Voice::new(microphone, reference));
     }
 
+    /// Removes speaker echo from the microphone lane when both sources are captured.
+    pub fn cancel_echo(&mut self, microphone: usize, speakers: usize) {
+        self.process_microphone(microphone, Some(speakers));
+    }
+
     pub fn retune(&mut self, channel: usize, feed: usize, rate: u32) -> Result<(), String> {
         let resample = self.resampler(rate).ok_or("resampler is unavailable")?;
         if let Some(track) = self.tracks.get_mut(channel) {
@@ -108,8 +98,7 @@ impl Session {
         }
     }
 
-    pub fn pull(&mut self, elapsed: Duration, out: &mut Vec<(usize, Update)>) {
-        self.check_fine(out);
+    pub fn pull(&mut self, elapsed: Duration, out: &mut Vec<(usize, Update)>) -> bool {
         for (channel, text) in self.fine.as_mut().map(Finals::ready).unwrap_or_default() {
             self.tracks[channel].settle(text, channel, out);
         }
@@ -126,6 +115,17 @@ impl Session {
                 track.feed(&samples, &mut self.fine, channel, out);
             }
         }
+        false
+    }
+
+    /// Drops the unfinished phrase and any accurate-model jobs still in flight.
+    pub fn discard(&mut self) {
+        self.voice = None;
+        self.echo = None;
+        self.tracks.iter_mut().for_each(Track::discard);
+        if let Some(fine) = &mut self.fine {
+            fine.discard();
+        }
     }
 
     pub fn finish(&mut self, out: &mut Vec<(usize, Update)>) {
@@ -139,7 +139,6 @@ impl Session {
         for (channel, text) in self.fine.as_mut().map(Finals::rest).unwrap_or_default() {
             self.tracks[channel].settle(text, channel, out);
         }
-        self.check_fine(out);
     }
 }
 

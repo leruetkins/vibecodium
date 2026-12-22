@@ -226,6 +226,7 @@ impl SettingsView {
             search_focus_handle: cx.focus_handle(),
             search_filter: SearchFilterState::new(),
             highlighted_setting_id: None,
+            pending_scroll_to_highlighted: Rc::new(Cell::new(false)),
             copied_setting_url_id: None,
             toolbar_add_button_open: false,
             toolbar_add_dropdown_open: false,
@@ -375,23 +376,13 @@ impl SettingsView {
     pub fn navigate_to_setting(&mut self, setting_id: &str, cx: &mut Context<Self>) {
         self.commit_text_fields_if_editing(cx);
         if let Some(setting) = get_setting_by_id(setting_id) {
-            match setting.tab_id {
-                "ui" => self.settings_tab = SettingsTab::Ui,
-                "editor" => self.settings_tab = SettingsTab::Editor,
-                "dictation" => self.settings_tab = SettingsTab::Dictation,
-                "reader" => self.settings_tab = SettingsTab::Reader,
-                "search" => self.settings_tab = SettingsTab::Search,
-                "templates" => self.settings_tab = SettingsTab::Templates,
-                "files" => self.settings_tab = SettingsTab::Files,
-                "sync" => self.settings_tab = SettingsTab::Sync,
-                "trash" => self.settings_tab = SettingsTab::Trash,
-                "system" => self.settings_tab = SettingsTab::System,
-                "shortcuts" => self.settings_tab = SettingsTab::Shortcuts,
-                "core-plugins" => self.settings_tab = SettingsTab::CorePlugins,
-                "community-plugins" => self.settings_tab = SettingsTab::CommunityPlugins,
-                tab => self.settings_tab = SettingsTab::PluginSettings(tab.to_string()),
+            let next_tab = SettingsTab::from_id(setting.tab_id);
+            if self.settings_tab != next_tab {
+                self.settings_tab = next_tab;
+                self.settings_scroll_handle.set_offset(point(px(0.0), px(0.0)));
             }
             self.highlighted_setting_id = Some(setting.id.to_string());
+            self.pending_scroll_to_highlighted.set(true);
             let target_id = setting.id.to_string();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(1500)).await;
@@ -3172,6 +3163,12 @@ impl SettingsView {
                 gpui::Rgba { a: 0.12, ..theme.accent }
             } else {
                 rgba(0x00000000)
+            })
+            .when(is_highlighted && self.pending_scroll_to_highlighted.get(), |this| {
+                this.child(super::tab::scroll_highlighted_row_into_view(
+                    self.settings_scroll_handle.clone(),
+                    self.pending_scroll_to_highlighted.clone(),
+                ))
             })
             .when_some(setting_id, |this, s_id| {
                 this.child(

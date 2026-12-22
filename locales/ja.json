@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3Dグラフモード",
-      "graph_3d_mode_desc": "ノートグラフを3Dパースで表示します。背景ドラッグで回転、右ドラッグまたは中ドラッグで移動、右下のボタンで2D/3Dを切り替えられます。"
+      "graph_3d_mode_desc": "ノートグラフを3Dパースで表示します。背景ドラッグで回転、右ドラッグまたは中ドラッグで移動、右下のボタンで2D/3Dを切り替えられます。",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "マークダウンエディター",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "空のリンクセクションを隠す",
           "desc": "右サイドバーの統合パネルで項目のないリンクセクションを非表示にします"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "添付ファイルを適切なフォルダーに移動する",
     "no_matches": "一致する項目はありません",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "最近編集したファイルはありません",
+    "recent_edited_files": "最近編集した",
+    "recent_edited_files_cleared": "最近編集したファイルのリストが消去されました",
+    "recent_edited_only_off": "フィルター: 最近のすべてのファイル",
+    "recent_edited_only_on": "フィルター: 最近編集したファイル"
   },
   "tabs": {
     "fold_tabs": "タブを折りたたむ",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

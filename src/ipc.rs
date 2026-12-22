@@ -13,13 +13,40 @@ pub enum VibecodiumAction {
     FocusApp,
 }
 
+pub fn is_vibecodium_url(url: &str) -> bool {
+    let trimmed = url.trim().as_bytes();
+    let scheme = APP_URL_SCHEME.as_bytes();
+    trimmed
+        .get(..scheme.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+        && trimmed.get(scheme.len()..scheme.len() + 3) == Some(b"://")
+}
+
+fn is_builtin_settings_tab_id(id: &str) -> bool {
+    matches!(
+        id,
+        "ui"
+            | "editor"
+            | "dictation"
+            | "reader"
+            | "search"
+            | "templates"
+            | "files"
+            | "sync"
+            | "trash"
+            | "system"
+            | "shortcuts"
+            | "core-plugins"
+            | "community-plugins"
+    )
+}
+
 pub fn parse_vibecodium_url(url: &str) -> Option<VibecodiumAction> {
     let trimmed = url.trim();
-    let prefix = format!("{}://", APP_URL_SCHEME);
-    if !trimmed.starts_with(&prefix) {
+    if !is_vibecodium_url(trimmed) {
         return None;
     }
-    let rest = &trimmed[prefix.len()..];
+    let rest = &trimmed[APP_URL_SCHEME.len() + 3..];
     let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
     if parts.is_empty() {
         return Some(VibecodiumAction::OpenSettings {
@@ -41,6 +68,11 @@ pub fn parse_vibecodium_url(url: &str) -> Option<VibecodiumAction> {
                     Some(VibecodiumAction::OpenSettings {
                         tab: Some(s.tab_id.to_string()),
                         setting_id: Some(s.id.to_string()),
+                    })
+                } else if is_builtin_settings_tab_id(id) {
+                    Some(VibecodiumAction::OpenSettings {
+                        tab: Some(id.to_string()),
+                        setting_id: None,
                     })
                 } else {
                     Some(VibecodiumAction::OpenSettings {
@@ -246,7 +278,29 @@ mod tests {
             }
         );
 
+        let heading_url = "vibecodium://settings/editor.heading6";
+        let action_h6 = parse_vibecodium_url(heading_url).expect("must parse heading6");
+        assert_eq!(
+            action_h6,
+            VibecodiumAction::OpenSettings {
+                tab: Some("editor".to_string()),
+                setting_id: Some("editor.heading6".to_string()),
+            }
+        );
+
+        let tab_url = "vibecodium://settings/editor";
+        let action_tab = parse_vibecodium_url(tab_url).expect("must parse editor tab");
+        assert_eq!(
+            action_tab,
+            VibecodiumAction::OpenSettings {
+                tab: Some("editor".to_string()),
+                setting_id: None,
+            }
+        );
+
         let invalid = "http://localhost:3000";
         assert!(parse_vibecodium_url(invalid).is_none());
+        assert!(is_vibecodium_url(heading_url));
+        assert!(!is_vibecodium_url(invalid));
     }
 }

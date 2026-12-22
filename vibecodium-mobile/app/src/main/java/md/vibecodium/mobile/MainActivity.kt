@@ -1,17 +1,33 @@
 package md.vibecodium.mobile
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import md.vibecodium.mobile.ui.VibecodiumApp
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: VibecodiumController
+
+    private val playbackLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        controller.onPlaybackPermissionResult(result.resultCode, result.data)
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
 
     companion object {
         private const val ACTION_NOTE = "md.vibecodium.mobile.NOTE"
@@ -31,6 +47,26 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK),
         )
         controller = VibecodiumController(applicationContext)
+        controller.playbackRequester = {
+            runOnUiThread {
+                val manager = getSystemService(MediaProjectionManager::class.java)
+                if (manager != null) {
+                    playbackLauncher.launch(manager.createScreenCaptureIntent())
+                } else {
+                    controller.onPlaybackPermissionResult(RESULT_CANCELED, null)
+                }
+            }
+        }
+        controller.notificationPermissionRequester = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                runOnUiThread {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
         setContent {
             VibecodiumApp(controller)
         }
@@ -61,12 +97,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        controller.stopDictationNow()
         controller.flushBlocking()
         super.onStop()
     }
 
     override fun onDestroy() {
+        controller.playbackRequester = null
+        controller.notificationPermissionRequester = null
         controller.dispose()
         super.onDestroy()
     }

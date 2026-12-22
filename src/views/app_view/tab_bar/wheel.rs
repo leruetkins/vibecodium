@@ -55,7 +55,9 @@ pub(super) fn attach(
                 gpui::ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
             };
             let mut remainder = this.tab_wheel_remainder.get();
-            if let Some(dir) = wheel_step(&mut remainder, delta) {
+            // Scrolling over the strip is inverted on purpose: wheel-down
+            // moves to the previous tab, wheel-up to the next one.
+            if let Some(dir) = wheel_step(&mut remainder, -delta) {
                 this.tab_wheel_remainder.set(0.0);
                 this.cycle_leaf_tab_by_wheel(leaf_id, dir, window, cx);
             } else {

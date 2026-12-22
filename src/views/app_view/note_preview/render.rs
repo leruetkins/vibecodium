@@ -77,7 +77,7 @@ impl AppView {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let Some(state) = self.preview_state(target) else {
+        let (Some(state), Some(doc)) = (self.preview_state(target), self.preview_doc(target)) else {
             return div().into_any_element();
         };
         let layout = self.preview_layout_for(target, window);
@@ -87,7 +87,7 @@ impl AppView {
         let table_font = self.table_font_family();
         let line_char_width = self.preview_char_width(target, cx);
         let pixel_scale = window.scale_factor();
-        let selection = state.view.selection_range(state.doc.len());
+        let selection = state.view.selection_range(doc.len());
         let lines_arc = &state.view.window.lines;
         let visual_rows = &state.view.window.visual_rows;
         let code_states = &state.view.window.code_states;
@@ -127,8 +127,7 @@ impl AppView {
             &typography,
             line_char_width,
         );
-        let tables = state
-            .doc
+        let tables = doc
             .ensure_table_index_for_window(state.view.window.start_line, state.view.window.end_line);
 
         let scroll = state.scroll_top;
@@ -154,7 +153,7 @@ impl AppView {
             if state.view.window.line_hidden(v.line_idx) {
                 continue;
             }
-            let line_start = state.doc.line_start_byte(v.line_idx);
+            let line_start = doc.line_start_byte(v.line_idx);
             let line_end = line_start + line.len();
             let row_h = height_index.height_of(v_idx).max(1.0);
             let code_state = code_states
@@ -172,7 +171,7 @@ impl AppView {
             let grid_tbl =
                 state
                     .view
-                    .grid_table_at(&state.doc, &tables, v.line_idx, usize::MAX, true);
+                    .grid_table_at(doc, &tables, v.line_idx, usize::MAX, true);
             let table_layout = grid_tbl.map(|tbl| {
                 Self::get_or_compute_table_layout(
                     &state.table_layouts,
@@ -191,7 +190,8 @@ impl AppView {
                 .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
                 .unwrap_or(0.0);
             let row_layout = if let Some(tbl) = grid_tbl {
-                shape_table_row(
+                Self::get_or_shape_table_row(
+                    &self.row_shape_cache,
                     window.text_system(),
                     line,
                     tbl,
@@ -208,7 +208,8 @@ impl AppView {
                 } else {
                     &editor_font
                 };
-                shape_row(
+                Self::get_or_shape_row(
+                    &self.row_shape_cache,
                     window.text_system(),
                     line,
                     &classified,
@@ -238,7 +239,7 @@ impl AppView {
                 code_states
                     .get(v.line_idx)
                     .and_then(|s| s.as_ref())
-                    .map(|st| state.doc.code_block_body_lines(st.block_id, v.line_idx))
+                    .map(|st| doc.code_block_body_lines(st.block_id, v.line_idx))
             } else {
                 None
             };
@@ -255,7 +256,7 @@ impl AppView {
                 && grid_tbl.is_none()
             {
                 crate::images::resolve_for_note(
-                    &state.doc.path,
+                    &doc.path,
                     line,
                     state.view.window.wrap_cols,
                     false,
@@ -434,10 +435,10 @@ impl AppView {
             .relative()
             .w_full()
             .when(target == PreviewTarget::Modal, |d| d.h(px(layout.body_h)))
-            .when(target == PreviewTarget::Calendar, |d| d.flex_1().min_h_0())
+            .when(target.is_sidebar(), |d| d.flex_1().min_h_0())
             .overflow_hidden()
             .cursor(gpui::CursorStyle::IBeam)
-            .when(target == PreviewTarget::Calendar, |d| {
+            .when(target.is_sidebar(), |d| {
                 let bounds_cell = state.body_bounds.clone();
                 d.child(
                     gpui::canvas(
@@ -615,6 +616,170 @@ impl AppView {
                 this.close_note_preview(cx);
             }))
             .child(panel)
+            .into_any_element()
+    }
+
+    /// Read-only card below the file tree. It is the calendar card's body with
+    /// a slimmer header showing the file name. The "open in the editor" action
+    /// lives on the selected tree row. The card is painted even without a note,
+    /// so the toggle always shows the pane; its top edge is the resize handle.
+    /// A right click on the header picks its action icons.
+    pub(crate) fn render_explorer_note_preview(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let title = self
+            .explorer_note_preview
+            .as_ref()
+            .map(|state| state.title.clone())
+            .unwrap_or_default();
+        let path = self.explorer_preview_path().map(|p| p.to_path_buf());
+        let height = self.explorer_preview_height_in(f32::from(window.viewport_size().height));
+
+        let mut header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .flex_shrink_0()
+            .h(px(30.0))
+            .gap_1()
+            .px_2p5()
+            .border_b_1()
+            .border_color(theme.border_subtle)
+            .bg(theme.bg_sidebar)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_explorer_preview_header_menu(
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        cx,
+                    );
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1p5()
+                    .flex_1()
+                    .min_w_0()
+                    .child(crate::icons::icon(
+                        crate::icons::ICON_FILE_TEXT,
+                        12.0,
+                        theme.text_muted,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(title),
+                    ),
+            );
+        if let Some(path) = path {
+            let actions = self.explorer_preview_header_actions;
+            let mut group = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .flex_shrink_0();
+            if actions.rename {
+                let p = path.clone();
+                group = group.child(
+                    div()
+                        .id("btn-explorer-preview-rename")
+                        .p_0p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|h| h.bg(theme.bg_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_sidebar_tree_rename(p.clone(), false, window, cx);
+                        }))
+                        .child(crate::icons::icon(
+                            crate::icons::ICON_PENCIL,
+                            12.0,
+                            theme.text_muted,
+                        )),
+                );
+            }
+            if actions.delete {
+                let p = path.clone();
+                group = group.child(
+                    div()
+                        .id("btn-explorer-preview-delete")
+                        .p_0p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|h| h.bg(theme.bg_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_delete_folder_modal(p.clone(), cx);
+                        }))
+                        .child(crate::icons::icon(
+                            crate::icons::ICON_TRASH_2,
+                            12.0,
+                            theme.text_muted,
+                        )),
+                );
+            }
+            header = header.child(group);
+        }
+
+        div()
+            .id("explorer-note-preview")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .h(px(height))
+            .min_h_0()
+            .rounded_lg()
+            .border_1()
+            .border_color(if self.is_resizing_explorer_preview {
+                theme.accent
+            } else {
+                theme.border
+            })
+            .bg(theme.bg_card)
+            .overflow_hidden()
+            .child(header)
+            .child(self.render_note_preview_body(PreviewTarget::Explorer, theme, window, cx))
+            .child(
+                // The top edge is the resize handle: the card grows when it is
+                // dragged up. The strip sits inside the clipped card, so it is
+                // kept wide enough to grab easily.
+                div()
+                    .id("explorer-preview-resize-handle")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(8.0))
+                    .cursor(gpui::CursorStyle::ResizeRow)
+                    .on_mouse_down(MouseButton::Left, cx.listener(
+                        |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.begin_explorer_preview_resize(
+                                f32::from(event.position.y),
+                                f32::from(window.viewport_size().height),
+                                cx,
+                            );
+                            window.set_custom_drag_cursor_style(
+                                Some(gpui::CursorStyle::ResizeRow),
+                                cx,
+                            );
+                        },
+                    )),
+            )
             .into_any_element()
     }
 }

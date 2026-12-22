@@ -25,6 +25,7 @@ mod plugin_calendar;
 mod plugin_folder_hierarchy;
 mod plugin_toolbar;
 mod dictation;
+mod sync_log;
 mod tab;
 mod tabs;
 mod ui;
@@ -490,6 +491,7 @@ pub struct SettingsView {
     pub search_focus_handle: FocusHandle,
     pub search_filter: SearchFilterState,
     pub highlighted_setting_id: Option<String>,
+    pub pending_scroll_to_highlighted: Rc<Cell<bool>>,
     pub copied_setting_url_id: Option<String>,
     // Editor toolbar customization state
     pub toolbar_add_button_open: bool,

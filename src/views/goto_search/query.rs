@@ -6,7 +6,7 @@ use crate::search::cancel::CANCELLED_SCANS;
 use crate::search::cache::SearchContentCache;
 use crate::search::fold::{self, Fold, Mode};
 use crate::theme::Theme;
-use super::{GotoResult, SNIPPET_AFTER, SNIPPET_BEFORE};
+use super::{GotoMatch, GotoResult, MAX_MATCHES_PER_FILE, SNIPPET_AFTER, SNIPPET_BEFORE};
 
 /// Obsidian-style search operator: restricts what the query matches against.
 ///
@@ -223,6 +223,12 @@ pub(crate) fn search_goto_files_opts(
         let Some((match_count, snippet, name_hit)) = hit else {
             continue;
         };
+        let matches = match (op, content.as_deref()) {
+            (SearchOp::Any | SearchOp::Tag | SearchOp::Line | SearchOp::Section, Some(text)) => {
+                locate_matches(text, op, &q, &terms, fl)
+            }
+            _ => Vec::new(),
+        };
         // File/path-name hits always outrank body-text hits, regardless of
         // the raw match count (a name hit with 1 occurrence beats 50 hits
         // scattered across a body).
@@ -237,6 +243,7 @@ pub(crate) fn search_goto_files_opts(
                 snippet,
                 match_count,
                 name_hit,
+                matches,
             },
         ));
     }
@@ -392,7 +399,13 @@ pub(crate) fn search_with_index(
         // Verification + snippet: bounded through the cache for regular
         // files. The cached head answers most files without a disk stream.
         let head = cache.get_or_load(&path);
+        let mut matches = Vec::new();
         let mut hit = head.as_deref().and_then(|text| verify_page(text, op, &q, &terms, fl, cs));
+        if hit.is_some() {
+            if let Some(text) = head.as_deref() {
+                matches = locate_matches(text, op, &q, &terms, fl);
+            }
+        }
         if hit.is_none() {
             // The head didn't verify (or the file is oversized and uncached):
             // the postings know WHICH pages carry the terms — check only
@@ -400,13 +413,31 @@ pub(crate) fn search_with_index(
             // whole multi-hundred-MB file from its start (that full stream
             // was the multi-second search on big files).
             let targets = index.pages_with_all_terms(cand.path_ix, &folded_terms, 4096);
-            hit = crate::search::locate::check_pages(
+            let mut page_hit: Option<(usize, String)> = None;
+            let mut page_matches: Vec<GotoMatch> = Vec::new();
+            let _ = crate::search::locate::visit_pages(
                 &path,
                 &targets,
                 &params.cancel,
-                &mut |page| verify_page(page, op, &q, &terms, fl, cs),
-            )
-            .unwrap_or(None);
+                &mut |page, line_base, byte_base| {
+                    if let Some(verified) = verify_page(page, op, &q, &terms, fl, cs) {
+                        if page_hit.is_none() {
+                            page_hit = Some(verified);
+                        }
+                        for mut found in locate_matches(page, op, &q, &terms, fl) {
+                            found.line += line_base;
+                            found.offset += byte_base;
+                            page_matches.push(found);
+                        }
+                    }
+                    page_matches.len() < MAX_MATCHES_PER_FILE
+                },
+            );
+            page_matches.truncate(MAX_MATCHES_PER_FILE);
+            hit = page_hit;
+            if hit.is_some() {
+                matches = page_matches;
+            }
         }
         let (match_count, snippet) = match hit {
             Some((c, s)) => (c.max(match_count), s),
@@ -418,6 +449,7 @@ pub(crate) fn search_with_index(
             snippet,
             match_count,
             name_hit: false,
+            matches,
         });
     }
     results
@@ -668,6 +700,202 @@ pub(crate) fn make_snippet(text: &str, query: &str, terms: &[String], fl: Fold) 
         out.push_str("...");
     }
     out
+}
+
+/// Every matching line in `text`, with context and byte offsets, for the
+/// grouped results list (one row per matching occurrence line).
+///
+/// `Any` prefers lines carrying every term, then exact-phrase lines, then
+/// lines carrying any term (the desktop `Any` operator accepts terms spread
+/// across the body); `Line`, `Tag` and `Section` mirror their matching rules.
+/// `File` and `Path` match the name only and produce no body rows.
+pub(crate) fn locate_matches(
+    text: &str,
+    op: SearchOp,
+    q: &str,
+    terms: &[String],
+    fl: Fold,
+) -> Vec<GotoMatch> {
+    match op {
+        SearchOp::File | SearchOp::Path => Vec::new(),
+        SearchOp::Any => {
+            let mut all_terms = Vec::new();
+            let mut exact = Vec::new();
+            let mut any_term = Vec::new();
+            for (line_number, line_start, line) in lines_with_offsets(text) {
+                let has_all = !terms.is_empty()
+                    && terms
+                        .iter()
+                        .all(|t| fold::contains(line, t, fl, Mode::Substring));
+                if has_all {
+                    if let Some(hit) =
+                        make_line_match(line_number, line_start, line, q, terms, fl)
+                    {
+                        all_terms.push(hit);
+                        if all_terms.len() >= MAX_MATCHES_PER_FILE {
+                            break;
+                        }
+                    }
+                } else if !q.is_empty() && fold::contains(line, q, fl, Mode::Substring) {
+                    if exact.len() < MAX_MATCHES_PER_FILE {
+                        if let Some(hit) =
+                            make_line_match(line_number, line_start, line, q, terms, fl)
+                        {
+                            exact.push(hit);
+                        }
+                    }
+                } else if terms.iter().any(|t| fold::contains(line, t, fl, Mode::Substring))
+                    && any_term.len() < MAX_MATCHES_PER_FILE
+                {
+                    if let Some(hit) =
+                        make_line_match(line_number, line_start, line, q, terms, fl)
+                    {
+                        any_term.push(hit);
+                    }
+                }
+            }
+            if !all_terms.is_empty() {
+                all_terms
+            } else if !exact.is_empty() {
+                exact
+            } else {
+                any_term
+            }
+        }
+        SearchOp::Line => {
+            let mut out = Vec::new();
+            for (line_number, line_start, line) in lines_with_offsets(text) {
+                if !terms.is_empty()
+                    && terms
+                        .iter()
+                        .all(|t| fold::contains(line, t, fl, Mode::Substring))
+                {
+                    if let Some(hit) =
+                        make_line_match(line_number, line_start, line, q, terms, fl)
+                    {
+                        out.push(hit);
+                        if out.len() >= MAX_MATCHES_PER_FILE {
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        }
+        SearchOp::Tag => {
+            let tags: Vec<String> = terms
+                .iter()
+                .map(|t| format!("#{}", t.trim_start_matches('#')))
+                .collect();
+            let mut out = Vec::new();
+            if tags.is_empty() {
+                return out;
+            }
+            for (line_number, line_start, line) in lines_with_offsets(text) {
+                if tags
+                    .iter()
+                    .all(|t| fold::contains(line, t, fl, Mode::Substring))
+                {
+                    if let Some(hit) =
+                        make_line_match(line_number, line_start, line, q, &tags, fl)
+                    {
+                        out.push(hit);
+                        if out.len() >= MAX_MATCHES_PER_FILE {
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        }
+        SearchOp::Section => section_matches(text, q, terms, fl),
+    }
+}
+
+fn section_matches(text: &str, q: &str, terms: &[String], fl: Fold) -> Vec<GotoMatch> {
+    struct Section {
+        start_line: usize,
+        start_byte: usize,
+        end_byte: usize,
+    }
+    let mut sections = Vec::new();
+    let mut start_line = 1usize;
+    let mut start_byte = 0usize;
+    let mut line_start = 0usize;
+    for (idx, raw) in text.split('\n').enumerate() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if idx > 0 && is_heading_line(line) {
+            sections.push(Section {
+                start_line,
+                start_byte,
+                end_byte: line_start,
+            });
+            start_line = idx + 1;
+            start_byte = line_start;
+        }
+        line_start += raw.len() + 1;
+    }
+    sections.push(Section {
+        start_line,
+        start_byte,
+        end_byte: text.len(),
+    });
+
+    let mut out = Vec::new();
+    for section in sections {
+        let chunk = &text[section.start_byte..section.end_byte.min(text.len())];
+        if !terms
+            .iter()
+            .all(|t| fold::contains(chunk, t, fl, Mode::Substring))
+        {
+            continue;
+        }
+        for (line_number, line_start, line) in lines_with_offsets(chunk) {
+            if !terms.iter().any(|t| fold::contains(line, t, fl, Mode::Substring)) {
+                continue;
+            }
+            let global_line = section.start_line + line_number - 1;
+            let global_start = section.start_byte + line_start;
+            if let Some(hit) = make_line_match(global_line, global_start, line, q, terms, fl) {
+                out.push(hit);
+                if out.len() >= MAX_MATCHES_PER_FILE {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn lines_with_offsets(text: &str) -> impl Iterator<Item = (usize, usize, &str)> + '_ {
+    let mut start = 0usize;
+    text.split('\n').enumerate().map(move |(idx, raw)| {
+        let line_start = start;
+        start += raw.len() + 1;
+        (idx + 1, line_start, raw.strip_suffix('\r').unwrap_or(raw))
+    })
+}
+
+fn make_line_match(
+    line_number: usize,
+    line_start: usize,
+    line: &str,
+    q: &str,
+    terms: &[String],
+    fl: Fold,
+) -> Option<GotoMatch> {
+    let hit = fold::find(line, q, fl, Mode::Substring).or_else(|| {
+        terms
+            .iter()
+            .filter_map(|t| fold::find(line, t, fl, Mode::Substring))
+            .min_by_key(|r| r.start)
+    })?;
+    Some(GotoMatch {
+        line: line_number,
+        offset: line_start + hit.start,
+        length: (hit.end.saturating_sub(hit.start)).max(1),
+        snippet: make_snippet(line, q, terms, fl),
+    })
 }
 
 /// First line of `text`, flattened and capped at `limit` chars.

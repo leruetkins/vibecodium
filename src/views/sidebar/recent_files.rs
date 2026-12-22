@@ -31,6 +31,9 @@ pub struct RecentFileItem {
     /// Kept optional for backward compatibility with existing `data.json` from Obsidian.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_at: Option<u64>,
+    /// Timestamp of when this note was last edited (seconds since UNIX epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<u64>,
 }
 
 fn default_update_on() -> String {
@@ -46,6 +49,8 @@ fn default_max_length() -> usize {
 pub struct RecentFilesData {
     #[serde(rename = "recentFiles", default)]
     pub recent_files: Vec<RecentFileItem>,
+    #[serde(rename = "recentEditedFiles", default)]
+    pub recent_edited_files: Vec<RecentFileItem>,
     #[serde(rename = "omittedPaths", default)]
     pub omitted_paths: Vec<String>,
     #[serde(rename = "omittedTags", default)]
@@ -62,6 +67,7 @@ impl Default for RecentFilesData {
     fn default() -> Self {
         Self {
             recent_files: Vec::new(),
+            recent_edited_files: Vec::new(),
             omitted_paths: Vec::new(),
             omitted_tags: Vec::new(),
             update_on: default_update_on(),
@@ -83,7 +89,7 @@ pub enum RecentFilesSortOrder {
 
 impl RecentFilesData {
     pub fn is_empty(&self) -> bool {
-        self.recent_files.is_empty()
+        self.recent_files.is_empty() && self.recent_edited_files.is_empty()
     }
 
     /// Normalizes path string by converting backslashes to forward slashes.
@@ -105,66 +111,108 @@ impl RecentFilesData {
         false
     }
 
-    /// Adds or moves a file to the top of recent files.
-    pub fn add_file(&mut self, path_str: &str, basename: &str, opened_at: u64) {
+    fn upsert_entry(&mut self, edited: bool, path_str: &str, basename: &str, timestamp: u64) {
         let norm = Self::normalize_path(path_str);
         if self.is_path_omitted(&norm) {
             return;
         }
 
-        // Remove any existing entry matching this path
-        self.recent_files.retain(|item| Self::normalize_path(&item.path) != norm);
+        let limit = if self.max_length == 0 { 50 } else { self.max_length };
+        let list = if edited {
+            &mut self.recent_edited_files
+        } else {
+            &mut self.recent_files
+        };
 
-        // Prepend as most recent
-        self.recent_files.insert(
+        // Fast path: repeated edits on the top item only refresh its timestamp in place.
+        if let Some(first) = list.first_mut() {
+            if Self::normalize_path(&first.path) == norm {
+                if first.basename != basename {
+                    first.basename = basename.to_string();
+                }
+                if edited {
+                    first.edited_at = Some(timestamp);
+                } else {
+                    first.opened_at = Some(timestamp);
+                }
+                return;
+            }
+        }
+
+        list.retain(|item| Self::normalize_path(&item.path) != norm);
+        list.insert(
             0,
             RecentFileItem {
                 basename: basename.to_string(),
                 path: norm,
-                opened_at: Some(opened_at),
+                opened_at: if edited { None } else { Some(timestamp) },
+                edited_at: if edited { Some(timestamp) } else { None },
             },
         );
 
-        // Limit to max_length
-        let limit = if self.max_length == 0 { 50 } else { self.max_length };
-        if self.recent_files.len() > limit {
-            self.recent_files.truncate(limit);
+        if list.len() > limit {
+            list.truncate(limit);
         }
     }
 
-    /// Removes a file from the recent list. Returns true if found and removed.
-    pub fn remove_file(&mut self, path_str: &str) -> bool {
+    /// Adds or moves a file to the top of recently opened files.
+    pub fn add_file(&mut self, path_str: &str, basename: &str, opened_at: u64) {
+        self.upsert_entry(false, path_str, basename, opened_at);
+    }
+
+    /// Adds or moves a file to the top of recently edited files.
+    pub fn add_edited_file(&mut self, path_str: &str, basename: &str, edited_at: u64) {
+        self.upsert_entry(true, path_str, basename, edited_at);
+    }
+
+    fn remove_from_list(list: &mut Vec<RecentFileItem>, path_str: &str) -> bool {
         let norm = Self::normalize_path(path_str);
-        let before_len = self.recent_files.len();
-        self.recent_files.retain(|item| Self::normalize_path(&item.path) != norm);
-        self.recent_files.len() != before_len
+        let before_len = list.len();
+        list.retain(|item| Self::normalize_path(&item.path) != norm);
+        list.len() != before_len
+    }
+
+    /// Removes a file from the recently opened list. Returns true if found and removed.
+    pub fn remove_file(&mut self, path_str: &str) -> bool {
+        Self::remove_from_list(&mut self.recent_files, path_str)
+    }
+
+    /// Removes a file from the recently edited list. Returns true if found and removed.
+    pub fn remove_edited_file(&mut self, path_str: &str) -> bool {
+        Self::remove_from_list(&mut self.recent_edited_files, path_str)
     }
 
     /// Removes any entry whose path matches `target` or starts with `target` (for deleted folders).
     pub fn remove_path_or_prefix(&mut self, target: &Path, ws: Option<&Path>) -> bool {
         let norm_target = Self::normalize_path(&target.to_string_lossy());
-        let before_len = self.recent_files.len();
-        self.recent_files.retain(|item| {
-            let item_p = Path::new(&item.path);
-            let abs_item = if item_p.is_absolute() {
-                item_p.to_path_buf()
-            } else if let Some(ws_path) = ws {
-                ws_path.join(item_p)
-            } else {
-                item_p.to_path_buf()
-            };
-            let norm_abs = Self::normalize_path(&abs_item.to_string_lossy());
-            let norm_item = Self::normalize_path(&item.path);
+        let mut any_removed = false;
+        for list in [&mut self.recent_files, &mut self.recent_edited_files] {
+            let before_len = list.len();
+            list.retain(|item| {
+                let item_p = Path::new(&item.path);
+                let abs_item = if item_p.is_absolute() {
+                    item_p.to_path_buf()
+                } else if let Some(ws_path) = ws {
+                    ws_path.join(item_p)
+                } else {
+                    item_p.to_path_buf()
+                };
+                let norm_abs = Self::normalize_path(&abs_item.to_string_lossy());
+                let norm_item = Self::normalize_path(&item.path);
 
-            let is_match = abs_item == target
-                || norm_abs == norm_target
-                || norm_item == norm_target
-                || abs_item.starts_with(target)
-                || norm_abs.starts_with(&norm_target);
+                let is_match = abs_item == target
+                    || norm_abs == norm_target
+                    || norm_item == norm_target
+                    || abs_item.starts_with(target)
+                    || norm_abs.starts_with(&norm_target);
 
-            !is_match
-        });
-        self.recent_files.len() != before_len
+                !is_match
+            });
+            if list.len() != before_len {
+                any_removed = true;
+            }
+        }
+        any_removed
     }
 
     /// Updates any entry whose path matches `old_path` or starts with `old_path` (for renamed folders).
@@ -173,57 +221,59 @@ impl RecentFilesData {
         let norm_new = Self::normalize_path(&new_path.to_string_lossy());
         let mut any_renamed = false;
 
-        for item in &mut self.recent_files {
-            let item_p = Path::new(&item.path);
-            let abs_item = if item_p.is_absolute() {
-                item_p.to_path_buf()
-            } else if let Some(ws_path) = ws {
-                ws_path.join(item_p)
-            } else {
-                item_p.to_path_buf()
-            };
-            let norm_abs = Self::normalize_path(&abs_item.to_string_lossy());
-            let norm_item = Self::normalize_path(&item.path);
+        for list in [&mut self.recent_files, &mut self.recent_edited_files] {
+            for item in list {
+                let item_p = Path::new(&item.path);
+                let abs_item = if item_p.is_absolute() {
+                    item_p.to_path_buf()
+                } else if let Some(ws_path) = ws {
+                    ws_path.join(item_p)
+                } else {
+                    item_p.to_path_buf()
+                };
+                let norm_abs = Self::normalize_path(&abs_item.to_string_lossy());
+                let norm_item = Self::normalize_path(&item.path);
 
-            if abs_item == old_path || norm_abs == norm_old || norm_item == norm_old {
-                // Exact file match
-                let new_rel = if let Some(ws_path) = ws {
-                    new_path.strip_prefix(ws_path).unwrap_or(new_path)
-                } else {
-                    new_path
-                };
-                item.path = Self::normalize_path(&new_rel.to_string_lossy());
-                item.basename = new_path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| item.basename.clone());
-                any_renamed = true;
-            } else if let Ok(suffix) = abs_item.strip_prefix(old_path) {
-                // Folder rename prefix match
-                let updated_abs = new_path.join(suffix);
-                let new_rel = if let Some(ws_path) = ws {
-                    updated_abs.strip_prefix(ws_path).unwrap_or(&updated_abs)
-                } else {
-                    &updated_abs
-                };
-                item.path = Self::normalize_path(&new_rel.to_string_lossy());
-                any_renamed = true;
-            } else if norm_abs.starts_with(&norm_old) {
-                // Normalized prefix match
-                let suffix = &norm_abs[norm_old.len()..];
-                let suffix_clean = suffix.trim_start_matches('/');
-                let updated_abs = format!("{}/{}", norm_new, suffix_clean);
-                item.path = if let Some(ws_path) = ws {
-                    let norm_ws = Self::normalize_path(&ws_path.to_string_lossy());
-                    if updated_abs.starts_with(&norm_ws) {
-                        updated_abs[norm_ws.len()..].trim_start_matches('/').to_string()
+                if abs_item == old_path || norm_abs == norm_old || norm_item == norm_old {
+                    // Exact file match
+                    let new_rel = if let Some(ws_path) = ws {
+                        new_path.strip_prefix(ws_path).unwrap_or(new_path)
+                    } else {
+                        new_path
+                    };
+                    item.path = Self::normalize_path(&new_rel.to_string_lossy());
+                    item.basename = new_path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| item.basename.clone());
+                    any_renamed = true;
+                } else if let Ok(suffix) = abs_item.strip_prefix(old_path) {
+                    // Folder rename prefix match
+                    let updated_abs = new_path.join(suffix);
+                    let new_rel = if let Some(ws_path) = ws {
+                        updated_abs.strip_prefix(ws_path).unwrap_or(&updated_abs)
+                    } else {
+                        &updated_abs
+                    };
+                    item.path = Self::normalize_path(&new_rel.to_string_lossy());
+                    any_renamed = true;
+                } else if norm_abs.starts_with(&norm_old) {
+                    // Normalized prefix match
+                    let suffix = &norm_abs[norm_old.len()..];
+                    let suffix_clean = suffix.trim_start_matches('/');
+                    let updated_abs = format!("{}/{}", norm_new, suffix_clean);
+                    item.path = if let Some(ws_path) = ws {
+                        let norm_ws = Self::normalize_path(&ws_path.to_string_lossy());
+                        if updated_abs.starts_with(&norm_ws) {
+                            updated_abs[norm_ws.len()..].trim_start_matches('/').to_string()
+                        } else {
+                            updated_abs
+                        }
                     } else {
                         updated_abs
-                    }
-                } else {
-                    updated_abs
-                };
-                any_renamed = true;
+                    };
+                    any_renamed = true;
+                }
             }
         }
 
@@ -232,45 +282,69 @@ impl RecentFilesData {
 
     /// Prunes any entries whose files no longer exist on disk.
     pub fn prune_nonexistent(&mut self, ws: Option<&Path>) -> bool {
-        let before_len = self.recent_files.len();
-        self.recent_files.retain(|item| {
-            let p = Path::new(&item.path);
-            let abs_path = if p.is_absolute() {
-                p.to_path_buf()
-            } else if let Some(ws_path) = ws {
-                ws_path.join(p)
-            } else {
-                p.to_path_buf()
-            };
-            abs_path.exists()
-        });
-        self.recent_files.len() != before_len
+        let mut any_pruned = false;
+        for list in [&mut self.recent_files, &mut self.recent_edited_files] {
+            let before_len = list.len();
+            list.retain(|item| {
+                let p = Path::new(&item.path);
+                let abs_path = if p.is_absolute() {
+                    p.to_path_buf()
+                } else if let Some(ws_path) = ws {
+                    ws_path.join(p)
+                } else {
+                    p.to_path_buf()
+                };
+                abs_path.exists()
+            });
+            if list.len() != before_len {
+                any_pruned = true;
+            }
+        }
+        any_pruned
     }
 
     /// Renames a file entry if present.
     pub fn rename_file(&mut self, old_path: &str, new_path: &str, new_basename: &str) {
         let old_norm = Self::normalize_path(old_path);
         let new_norm = Self::normalize_path(new_path);
-        for item in &mut self.recent_files {
-            if Self::normalize_path(&item.path) == old_norm {
-                item.path = new_norm.clone();
-                item.basename = new_basename.to_string();
+        for list in [&mut self.recent_files, &mut self.recent_edited_files] {
+            for item in list {
+                if Self::normalize_path(&item.path) == old_norm {
+                    item.path = new_norm.clone();
+                    item.basename = new_basename.to_string();
+                }
             }
         }
     }
 
-    /// Filters and sorts recent files according to current query and sort order.
+    /// Filters and sorts recently opened files according to current query and sort order.
     pub fn get_filtered_and_sorted(
         &self,
         sort_order: RecentFilesSortOrder,
         query: &str,
         workspace: Option<&Path>,
     ) -> Vec<(RecentFileItem, u64)> {
+        self.get_filtered_and_sorted_for(false, sort_order, query, workspace)
+    }
+
+    /// Filters and sorts either recently opened (`edited_only = false`) or recently edited
+    /// (`edited_only = true`) files according to current query and sort order.
+    pub fn get_filtered_and_sorted_for(
+        &self,
+        edited_only: bool,
+        sort_order: RecentFilesSortOrder,
+        query: &str,
+        workspace: Option<&Path>,
+    ) -> Vec<(RecentFileItem, u64)> {
         let q = query.trim().to_lowercase();
         let is_filtering = !q.is_empty();
+        let source = if edited_only {
+            &self.recent_edited_files
+        } else {
+            &self.recent_files
+        };
 
-        let mut items_with_time: Vec<(RecentFileItem, u64)> = self
-            .recent_files
+        let mut items_with_time: Vec<(RecentFileItem, u64)> = source
             .iter()
             .filter(|item| {
                 if let Some(ws) = workspace {
@@ -291,8 +365,13 @@ impl RecentFilesData {
                     || item.path.to_lowercase().contains(&q)
             })
             .map(|item| {
-                let time = item.opened_at.unwrap_or_else(|| {
-                    // Fallback to filesystem mtime if opened_at was not stored yet
+                let stored_time = if edited_only {
+                    item.edited_at.or(item.opened_at)
+                } else {
+                    item.opened_at
+                };
+                let time = stored_time.unwrap_or_else(|| {
+                    // Fallback to filesystem mtime if timestamp was not stored yet
                     if let Some(ws) = workspace {
                         let abs = ws.join(&item.path);
                         std::fs::metadata(&abs)
@@ -430,18 +509,26 @@ pub fn format_recent_timestamp(timestamp_secs: u64, yesterday_label: &str) -> St
     }
 }
 
-impl AppView {
-    /// Saves recent files to `.vault/plugins/recent-files-obsidian/data.json` and session state.
-    pub fn save_recent_files(&mut self) {
-        if let Some(ref ws) = self.state.workspace_path {
+impl crate::state::AppState {
+    /// Persists recent files data to `.vault/plugins/recent-files-obsidian/data.json`
+    /// and mirrors it into `session.recent_files`.
+    pub fn sync_and_save_recent_files(&mut self) {
+        if let Some(ref ws) = self.workspace_path {
             let plugin_dir = ws.join(".vault").join("plugins").join("recent-files-obsidian");
             let _ = std::fs::create_dir_all(&plugin_dir);
             let path = plugin_dir.join("data.json");
-            if let Ok(json) = serde_json::to_string_pretty(&self.state.recent_files) {
+            if let Ok(json) = serde_json::to_string_pretty(&self.recent_files) {
                 let _ = std::fs::write(&path, json);
             }
         }
-        self.state.session.recent_files = self.state.recent_files.clone();
+        self.session.recent_files = self.recent_files.clone();
+    }
+}
+
+impl AppView {
+    /// Saves recent files to `.vault/plugins/recent-files-obsidian/data.json` and session state.
+    pub fn save_recent_files(&mut self) {
+        self.state.sync_and_save_recent_files();
         self.state.save_session_state();
     }
 
@@ -508,19 +595,114 @@ impl AppView {
         cx.notify();
     }
 
-    /// Clears the entire list of recent files.
-    pub fn clear_all_recent_files(&mut self, cx: &mut Context<Self>) {
-        self.state.recent_files.recent_files.clear();
-        self.save_recent_files();
-        self.state.status_text = self.t("sidebar.recent_files_cleared");
+    /// Toggles between all recently viewed files and recently edited files only.
+    pub fn toggle_recent_files_edited_only(&mut self, cx: &mut Context<Self>) {
+        self.recent_files_edited_only = !self.recent_files_edited_only;
+        self.state.session.recent_files_edited_only = self.recent_files_edited_only;
+        self.state.save_session_state();
+        self.set_recent_files_scroll_top(0.0);
+        self.state.status_text = self.t(if self.recent_files_edited_only {
+            "sidebar.recent_edited_only_on"
+        } else {
+            "sidebar.recent_edited_only_off"
+        });
         cx.notify();
     }
 
-    /// Removes a single recent file entry by path.
-    pub fn remove_recent_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.state.recent_files.remove_file(path);
+    /// Clears the active recent files list (viewed or edited, depending on the toggle).
+    pub fn clear_all_recent_files(&mut self, cx: &mut Context<Self>) {
+        if self.recent_files_edited_only {
+            self.state.recent_files.recent_edited_files.clear();
+            self.state.status_text = self.t("sidebar.recent_edited_files_cleared");
+        } else {
+            self.state.recent_files.recent_files.clear();
+            self.state.status_text = self.t("sidebar.recent_files_cleared");
+        }
         self.save_recent_files();
         cx.notify();
+    }
+
+    /// Removes a single recent file entry by path from the active list.
+    pub fn remove_recent_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.recent_files_edited_only {
+            self.state.recent_files.remove_edited_file(path);
+        } else {
+            self.state.recent_files.remove_file(path);
+        }
+        self.save_recent_files();
+        cx.notify();
+    }
+
+    /// Renders the header title and action buttons (edited-only toggle, sort, clear all)
+    /// for the Recent Files sidebar panel.
+    pub fn render_recent_files_header(
+        &self,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> (String, gpui::Div) {
+        let sort_icon = match self.recent_files_sort_order {
+            RecentFilesSortOrder::RecentAsc | RecentFilesSortOrder::AlphabeticalDesc => {
+                icons::ICON_SORT_DESC
+            }
+            _ => icons::ICON_SORT_ASC,
+        };
+        let edited_only = self.recent_files_edited_only;
+        let actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .id("btn-recent-edited-only")
+                    .p_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(edited_only, |d| d.bg(theme.bg_hover))
+                    .hover(|h| h.bg(theme.bg_hover))
+                    .child(icons::icon(
+                        icons::ICON_PENCIL,
+                        14.0,
+                        if edited_only {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        },
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_recent_files_edited_only(cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("btn-recent-sort")
+                    .p_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|h| h.bg(theme.bg_hover))
+                    .child(icons::icon(sort_icon, 14.0, theme.text_muted))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_recent_files_sort(cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("btn-recent-clear-all")
+                    .p_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|h| h.bg(theme.bg_hover))
+                    .child(icons::icon(icons::ICON_TRASH_2, 14.0, theme.text_muted))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.clear_all_recent_files(cx);
+                    })),
+            );
+        let title = if edited_only {
+            self.t("sidebar.recent_edited_files")
+        } else {
+            self.t("sidebar.recent_files")
+        };
+        (title, actions)
     }
 
     /// Scrolls the recent files list to `scroll_y` pixels from the top.
@@ -563,7 +745,9 @@ impl AppView {
     ) -> impl IntoElement {
         let query = self.state.search_query.trim().to_lowercase();
         let ws = self.state.workspace_path.as_deref();
-        let items = self.state.recent_files.get_filtered_and_sorted(
+        let edited_only = self.recent_files_edited_only;
+        let items = self.state.recent_files.get_filtered_and_sorted_for(
+            edited_only,
             self.recent_files_sort_order,
             &query,
             ws,
@@ -571,9 +755,18 @@ impl AppView {
 
         if items.is_empty() {
             let msg = if query.is_empty() {
-                self.t("sidebar.no_recent_files")
+                if edited_only {
+                    self.t("sidebar.no_recent_edited_files")
+                } else {
+                    self.t("sidebar.no_recent_files")
+                }
             } else {
                 self.t("sidebar.no_matches")
+            };
+            let empty_icon = if edited_only {
+                icons::ICON_PENCIL
+            } else {
+                icons::ICON_HISTORY
             };
             return div()
                 .id("sidebar-recent-files-viewport")
@@ -589,7 +782,7 @@ impl AppView {
                         .justify_center()
                         .pt_8()
                         .gap_2()
-                        .child(icons::icon(icons::ICON_HISTORY, 24.0, theme.text_muted))
+                        .child(icons::icon(empty_icon, 24.0, theme.text_muted))
                         .child(
                             div()
                                 .text_xs()
@@ -795,119 +988,4 @@ impl AppView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_recent_files_obsidian_data_json() {
-        let json = r#"{
-            "recentFiles": [
-                {
-                    "basename": "дальше",
-                    "path": "дальше.md"
-                },
-                {
-                    "basename": "ИИ",
-                    "path": "Входящие/ИИ.md"
-                }
-            ],
-            "omittedPaths": ["^daily/"],
-            "omittedTags": [],
-            "updateOn": "file-open",
-            "omitBookmarks": false,
-            "maxLength": 50
-        }"#;
-
-        let data: RecentFilesData = serde_json::from_str(json).expect("Must parse recent files json");
-        assert_eq!(data.recent_files.len(), 2);
-        assert_eq!(data.recent_files[0].basename, "дальше");
-        assert_eq!(data.recent_files[0].path, "дальше.md");
-        assert_eq!(data.recent_files[1].basename, "ИИ");
-        assert_eq!(data.recent_files[1].path, "Входящие/ИИ.md");
-        assert_eq!(data.max_length, 50);
-        assert_eq!(data.update_on, "file-open");
-    }
-
-    #[test]
-    fn test_add_and_remove_recent_files() {
-        let mut data = RecentFilesData::default();
-        data.max_length = 3;
-
-        data.add_file("Note1.md", "Note1", 100);
-        data.add_file("Note2.md", "Note2", 200);
-        assert_eq!(data.recent_files.len(), 2);
-        assert_eq!(data.recent_files[0].basename, "Note2");
-
-        // Bump existing Note1
-        data.add_file("Note1.md", "Note1", 300);
-        assert_eq!(data.recent_files.len(), 2);
-        assert_eq!(data.recent_files[0].basename, "Note1");
-        assert_eq!(data.recent_files[0].opened_at, Some(300));
-
-        // Add more than max_length
-        data.add_file("Note3.md", "Note3", 400);
-        data.add_file("Note4.md", "Note4", 500);
-        assert_eq!(data.recent_files.len(), 3);
-        assert_eq!(data.recent_files[0].basename, "Note4");
-
-        // Remove
-        assert!(data.remove_file("Note3.md"));
-        assert_eq!(data.recent_files.len(), 2);
-    }
-
-    #[test]
-    fn test_sorting_and_filtering() {
-        let mut data = RecentFilesData::default();
-        data.add_file("b_file.md", "Beta", 100);
-        data.add_file("a_file.md", "Alpha", 200);
-        data.add_file("c_file.md", "Gamma", 50);
-
-        // RecentDesc
-        let sorted = data.get_filtered_and_sorted(RecentFilesSortOrder::RecentDesc, "", None);
-        assert_eq!(sorted[0].0.basename, "Alpha");
-        assert_eq!(sorted[1].0.basename, "Beta");
-        assert_eq!(sorted[2].0.basename, "Gamma");
-
-        // AlphabeticalAsc
-        let sorted_alpha = data.get_filtered_and_sorted(RecentFilesSortOrder::AlphabeticalAsc, "", None);
-        assert_eq!(sorted_alpha[0].0.basename, "Alpha");
-        assert_eq!(sorted_alpha[1].0.basename, "Beta");
-        assert_eq!(sorted_alpha[2].0.basename, "Gamma");
-
-        // Filtering
-        let filtered = data.get_filtered_and_sorted(RecentFilesSortOrder::RecentDesc, "alp", None);
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].0.basename, "Alpha");
-    }
-
-    #[test]
-    fn test_civil_from_secs_format() {
-        // 2026-10-30 00:00:00 UTC = 1793318400
-        let (y, m, d, _, _) = civil_from_secs(1793318400);
-        assert_eq!(y, 2026);
-        assert_eq!(m, 10);
-        assert_eq!(d, 30);
-    }
-
-    #[test]
-    fn test_remove_and_rename_path_or_prefix() {
-        let mut data = RecentFilesData::default();
-        data.add_file("Folder/Sub/Doc1.md", "Doc1", 100);
-        data.add_file("Folder/Doc2.md", "Doc2", 200);
-        data.add_file("Other.md", "Other", 300);
-
-        let ws = Path::new("/vault");
-        // Rename folder
-        assert!(data.rename_path_or_prefix(Path::new("/vault/Folder"), Path::new("/vault/NewFolder"), Some(ws)));
-        assert_eq!(data.recent_files[1].path, "NewFolder/Doc2.md");
-        assert_eq!(data.recent_files[2].path, "NewFolder/Sub/Doc1.md");
-
-        // Delete single file
-        assert!(data.remove_path_or_prefix(Path::new("/vault/Other.md"), Some(ws)));
-        assert_eq!(data.recent_files.len(), 2);
-
-        // Delete folder
-        assert!(data.remove_path_or_prefix(Path::new("/vault/NewFolder"), Some(ws)));
-        assert_eq!(data.recent_files.len(), 0);
-    }
-}
+mod tests;

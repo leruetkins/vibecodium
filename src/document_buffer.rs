@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -168,6 +170,29 @@ pub fn sanitize_single_line_paste(text: &str) -> String {
         .collect()
 }
 
+/// Files at or above this size defer the two whole-document scans (SHA-256 and
+/// attachment-reference collection) to a background thread, so opening a huge
+/// note does not run them on the UI thread.
+const DEFERRED_SCAN_BYTES: usize = 2 * 1024 * 1024;
+
+/// Result of the deferred disk scan: hash of the loaded content and the
+/// attachment names it references.
+type DiskScan = (String, HashSet<String>);
+
+fn spawn_disk_scan(rope: &crop::Rope) -> Option<Receiver<DiskScan>> {
+    let rope = rope.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("note-disk-scan".into())
+        .spawn(move || {
+            let hash = crate::save_manager::hash_rope(&rope);
+            let refs = crate::images::references_in_rope(&rope);
+            let _ = tx.send((hash, refs));
+        })
+        .ok()
+        .map(|_| rx)
+}
+
 pub struct DocumentBuffer {
     pub id: DocumentId,
     pub path: PathBuf,
@@ -196,6 +221,10 @@ pub struct DocumentBuffer {
     /// Attachment names referenced by the last saved/loaded version. The save
     /// hook diffs it to move removed attachments to the trash.
     pub attachment_refs: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// Pending background disk scan for a large note (see
+    /// [`DocumentBuffer::finish_disk_scan`]); `None` once applied or when the
+    /// scans ran synchronously.
+    disk_scan: Option<Receiver<DiskScan>>,
 }
 
 impl DocumentBuffer {
@@ -205,8 +234,26 @@ impl DocumentBuffer {
     }
 
     pub fn from_rope(id: DocumentId, path: PathBuf, title: String, rope: crop::Rope, version: u64) -> Self {
+        Self::from_rope_with_scan(id, path, title, rope, version, false)
+    }
+
+    fn from_rope_with_scan(
+        id: DocumentId,
+        path: PathBuf,
+        title: String,
+        rope: crop::Rope,
+        version: u64,
+        defer_scan: bool,
+    ) -> Self {
         let line_index = LineIndex::new_from_rope(&rope);
-        let attachment_refs = crate::images::references_in_rope(&rope);
+        let (attachment_refs, disk_scan) = if defer_scan && rope.byte_len() >= DEFERRED_SCAN_BYTES {
+            match spawn_disk_scan(&rope) {
+                Some(rx) => (HashSet::new(), Some(rx)),
+                None => (crate::images::references_in_rope(&rope), None),
+            }
+        } else {
+            (crate::images::references_in_rope(&rope), None)
+        };
         Self {
             id,
             path,
@@ -224,6 +271,45 @@ impl DocumentBuffer {
             disk_hash: None,
             disk_stamp: None,
             attachment_refs: std::cell::RefCell::new(attachment_refs),
+            disk_scan,
+        }
+    }
+
+    /// Non-blocking half of the deferred disk scan: applies the result once
+    /// the background thread has finished. Called from the app's timer poll.
+    pub fn try_finish_disk_scan(&mut self) -> bool {
+        let Some(rx) = self.disk_scan.as_ref() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok((hash, refs)) => {
+                self.disk_scan = None;
+                if self.disk_hash.is_none() {
+                    self.disk_hash = Some(hash);
+                }
+                *self.attachment_refs.borrow_mut() = refs;
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.disk_scan = None;
+                false
+            }
+        }
+    }
+
+    /// Blocking half of the deferred disk scan: called before a save or a
+    /// conflict check reads `disk_hash` / `attachment_refs`, so the result is
+    /// there even if the timer poll has not applied it yet.
+    pub fn finish_disk_scan(&mut self) {
+        let Some(rx) = self.disk_scan.take() else {
+            return;
+        };
+        if let Ok((hash, refs)) = rx.recv() {
+            if self.disk_hash.is_none() {
+                self.disk_hash = Some(hash);
+            }
+            *self.attachment_refs.borrow_mut() = refs;
         }
     }
 
@@ -301,8 +387,11 @@ impl DocumentBuffer {
             }
         }
         let rope = builder.build();
-        let mut this = Self::from_rope(id, path, title, rope, version);
-        this.disk_hash = Some(crate::save_manager::hash_rope(&this.rope));
+        let mut this = Self::from_rope_with_scan(id, path, title, rope, version, true);
+        if this.disk_scan.is_none() {
+            // Spawn failed: fall back to the synchronous scan.
+            this.disk_hash = Some(crate::save_manager::hash_rope(&this.rope));
+        }
         this.disk_stamp = disk_stamp;
         Ok(this)
     }
@@ -356,6 +445,19 @@ impl DocumentBuffer {
 
     pub fn ensure_checkpoints(&mut self, up_to_line: usize) {
         self.code_checkpoints.ensure_rope(&self.rope, up_to_line);
+    }
+
+    /// Drains the background code-fence scan. Returns `true` when checkpoints
+    /// or the scanned frontier advanced, so callers can refresh a window that
+    /// was built before the scan reached its first line.
+    pub fn poll_code_checkpoints(&mut self) -> bool {
+        self.code_checkpoints.poll_rope(&self.rope)
+    }
+
+    /// Finishes the code-fence scan on the calling thread, in bounded slices.
+    /// Used where the total block count is needed (fold-all).
+    pub fn finish_code_checkpoints(&mut self) {
+        self.code_checkpoints.finish_rope(&self.rope);
     }
 
     pub fn checkpoint_state_at(&self, line: usize) -> Option<crate::markdown::CodeScanState> {
@@ -605,6 +707,7 @@ impl DocumentBuffer {
         // The buffer now matches the disk version it was reloaded from.
         self.disk_hash = Some(crate::save_manager::hash_rope(&self.rope));
         self.disk_stamp = crate::save_manager::file_stamp(&self.path);
+        self.disk_scan = None;
         BufferEvent::Reloaded
     }
 

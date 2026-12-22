@@ -1002,6 +1002,8 @@
             wiki_index: crate::search::wiki::WikiIndex::spawn(None),
             sync: crate::sync::SyncService::new(&temp_dir),
             pending_file_deletions: HashMap::new(),
+            sidebar_preview_doc_id: None,
+            sidebar_preview_edits: Vec::new(),
         };
 
         state.publish_snapshot();
@@ -1195,6 +1197,63 @@
         let restored_leaf2 = restored_state.leaves.get(&leaf2).unwrap();
         assert_eq!(restored_leaf2.tabs.len(), 2);
         assert!(matches!(restored_leaf2.tabs[1].content, crate::workspace::TabContent::Empty));
+    }
+
+    #[test]
+    fn workspace_session_keeps_paths_of_unloaded_documents_after_restart() {
+        use crate::workspace::TabContent;
+
+        let vault = std::env::temp_dir().join(format!("workspace_unloaded_docs_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&vault);
+        let note1 = vault.join("one.md");
+        let note2 = vault.join("two.md");
+        let note3 = vault.join("three.md");
+        std::fs::write(&note1, "one").unwrap();
+        std::fs::write(&note2, "two").unwrap();
+        std::fs::write(&note3, "three").unwrap();
+
+        let mut state = AppState::new_empty();
+        state.workspace_path = Some(vault.clone());
+        state.open_note(note1.clone());
+        state.open_note(note2.clone());
+        state.open_note(note3.clone());
+
+        // Simulate a restart: restore the exported session into a fresh state.
+        // Restore lazily loads only the active tab's document; the other
+        // documents stay in doc_meta until their tabs are selected.
+        let exported = state.export_workspace_session_v2();
+        let mut restored = AppState::new_empty();
+        restored.workspace_path = Some(vault.clone());
+        restored.restore_workspace_session_v2(exported);
+        assert_eq!(restored.leaves.get(&restored.workspace.active_leaf).unwrap().tabs.len(), 3);
+        assert_eq!(restored.documents.len(), 1);
+
+        // Saving the restored state must keep the paths of the lazy tabs, or
+        // the next restore turns them into empty tabs.
+        let reexported = restored.export_workspace_session_v2();
+        let mut restored_again = AppState::new_empty();
+        restored_again.workspace_path = Some(vault.clone());
+        restored_again.restore_workspace_session_v2(reexported);
+        let tabs = &restored_again.leaves.get(&restored_again.workspace.active_leaf).unwrap().tabs;
+        assert_eq!(tabs.len(), 3);
+        assert!(
+            tabs.iter().all(|t| matches!(t.content, TabContent::Document { .. })),
+            "document tabs must survive a second restore, got {:?}",
+            tabs.iter().map(|t| &t.content).collect::<Vec<_>>()
+        );
+        let mut paths: Vec<PathBuf> = tabs
+            .iter()
+            .filter_map(|t| match t.content {
+                TabContent::Document { id } => restored_again.document_path(id).map(Path::to_path_buf),
+                _ => None,
+            })
+            .collect();
+        paths.sort();
+        let mut expected = vec![note1.clone(), note2.clone(), note3.clone()];
+        expected.sort();
+        assert_eq!(paths, expected);
+
+        let _ = std::fs::remove_dir_all(&vault);
     }
 
     #[test]
@@ -3500,6 +3559,119 @@ fn clear_workspace_drops_tabs_documents_bookmarks_and_recent_files() {
     let leaf = state.leaves.get(&state.workspace.active_leaf).unwrap();
     assert_eq!(leaf.tabs.len(), 1);
     assert!(matches!(leaf.tabs[0].content, TabContent::Empty));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn editing_and_saving_note_records_recent_edited_file() {
+    let base = std::env::temp_dir().join(format!("recent_edited_state_{}", uuid::Uuid::new_v4()));
+    let vault = base.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let view_path = vault.join("view_only.md");
+    let edit_path = vault.join("edited.md");
+    std::fs::write(&view_path, "# View only").unwrap();
+    std::fs::write(&edit_path, "# Edited").unwrap();
+
+    let mut state = AppState::new_empty();
+    state.open_workspace_without_saving(vault.clone());
+
+    state.open_note(view_path.clone());
+    assert_eq!(state.recent_files.recent_files.len(), 1);
+    assert!(state.recent_files.recent_edited_files.is_empty());
+
+    state.open_note(edit_path.clone());
+    assert_eq!(state.recent_files.recent_files.len(), 2);
+    assert!(state.recent_files.recent_edited_files.is_empty());
+
+    state.active_insert_text("\nupdated");
+    assert_eq!(state.recent_files.recent_edited_files.len(), 1);
+    assert_eq!(state.recent_files.recent_edited_files[0].path, "edited.md");
+
+    let doc_id = state.active_doc_id().unwrap();
+    assert!(state.save_document(doc_id));
+
+    let data_json_path = vault
+        .join(".vault")
+        .join("plugins")
+        .join("recent-files-obsidian")
+        .join("data.json");
+    let saved_json = std::fs::read_to_string(&data_json_path).unwrap();
+    let parsed: crate::views::sidebar::recent_files::RecentFilesData =
+        serde_json::from_str(&saved_json).unwrap();
+    assert_eq!(parsed.recent_edited_files.len(), 1);
+    assert_eq!(parsed.recent_edited_files[0].path, "edited.md");
+    assert!(parsed.recent_edited_files[0].edited_at.is_some());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn note_settings_scroll_top_keeps_f64_precision_and_survives_reopen() {
+    let base = std::env::temp_dir().join(format!("note_state_scroll_{}", uuid::Uuid::new_v4()));
+    let vault = base.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let note_a = vault.join("a.md");
+    let note_b = vault.join("b.md");
+    std::fs::write(&note_a, "line 1\nline 2\nline 3\nline 4\n").unwrap();
+    std::fs::write(&note_b, "other note\n").unwrap();
+
+    // Verify NoteSettings keeps exact f64 precision above 500M px (f32 rounds in 64 px steps).
+    let deep_scroll = 704_995_919.728_128_6_f64;
+    let ns = NoteSettings {
+        cursor_offset: 12,
+        selection_anchor: None,
+        scroll_top: deep_scroll,
+        edit_mode: false,
+        word_wrap: false,
+        source_mode: true,
+    };
+    let json = serde_json::to_string(&ns).unwrap();
+    let decoded: NoteSettings = serde_json::from_str(&json).unwrap();
+    assert!((decoded.scroll_top - deep_scroll).abs() < 1e-6);
+
+    let mut state = AppState::new_empty();
+    state.vault_from_cli = true;
+    state.open_workspace_without_saving(vault.clone());
+
+    // Open note_a, snapshot a deep scroll and cursor, then switch to note_b.
+    state.open_note(note_a.clone());
+    state.active_view_mut().unwrap().cursor_offset = 10;
+    state.snapshot_active_note_settings(deep_scroll, false, false, true);
+    assert_eq!(state.active_view().unwrap().scroll_top, deep_scroll);
+
+    // Move note_a's view in the background and snapshot it as an inactive tab.
+    state.open_note(note_b.clone());
+    let leaf_id = state.workspace.active_leaf;
+    let idx_a = state.leaves[&leaf_id]
+        .tabs
+        .iter()
+        .position(|t| {
+            matches!(t.content, crate::workspace::TabContent::Document { id } if state.document_path(id) == Some(note_a.as_path()))
+        })
+        .unwrap();
+    let tab_a_id = state.leaves[&leaf_id].tabs[idx_a].id;
+    state.views.get_mut(&tab_a_id).unwrap().cursor_offset = 7;
+    state.views.get_mut(&tab_a_id).unwrap().scroll_top = 0.0;
+    state.snapshot_inactive_tab_note_settings(leaf_id, idx_a);
+    let saved_a = state.note_states.get(&note_a).unwrap();
+    assert_eq!(saved_a.cursor_offset, 7);
+    assert_eq!(saved_a.scroll_top, 0.0);
+    // Mode flags from the previous snapshot must be preserved for inactive tabs.
+    assert!(!saved_a.edit_mode);
+    assert!(!saved_a.word_wrap);
+    assert!(saved_a.source_mode);
+
+    // Close note_a, seed a non-zero scroll_top, reopen it, and confirm open_note
+    // restores view.scroll_top before save_session_state runs (never clobbering it to 0.0).
+    let _ = state.close_leaf_tab_direct(leaf_id, idx_a);
+    let entry = state.note_states.get_mut(&note_a).unwrap();
+    entry.cursor_offset = 14;
+    entry.scroll_top = deep_scroll;
+    state.open_note(note_a.clone());
+    assert_eq!(state.active_view().unwrap().cursor_offset, 14);
+    assert!((state.active_view().unwrap().scroll_top - deep_scroll).abs() < 1e-6);
+    assert!((state.note_states[&note_a].scroll_top - deep_scroll).abs() < 1e-6);
 
     let _ = std::fs::remove_dir_all(&base);
 }

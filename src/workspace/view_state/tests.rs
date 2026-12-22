@@ -113,6 +113,7 @@
             height_index: std::sync::Arc::new(height_index),
             word_wrap: false,
             wrap_cols: 80,
+            wrap_shaper: None,
             frontmatter_end_line: None,
             collapsed_blocks: std::sync::Arc::new(std::collections::HashSet::new()),
         };
@@ -199,6 +200,7 @@
             height_index: std::sync::Arc::new(height_index),
             word_wrap: true,
             wrap_cols: 80,
+            wrap_shaper: None,
             frontmatter_end_line: None,
             collapsed_blocks: std::sync::Arc::new(std::collections::HashSet::new()),
         };
@@ -241,6 +243,7 @@
             height_index: std::sync::Arc::new(new_height_index),
             word_wrap: true,
             wrap_cols: new_wrap_cols,
+            wrap_shaper: None,
             frontmatter_end_line: None,
             collapsed_blocks: std::sync::Arc::new(std::collections::HashSet::new()),
         };
@@ -1040,4 +1043,28 @@ Middle";
         assert!(!view.table_h_overflow.contains(&0));
         assert_eq!(view.table_scroll_x_for(2), 42.0);
         assert_eq!(view.table_scroll_x_for(0), 0.0);
+    }
+
+    #[test]
+    fn select_all_skips_hidden_frontmatter_in_live_preview() {
+        let doc = DocumentBuffer::new(
+            DocumentId::new(),
+            std::path::PathBuf::from("props.md"),
+            "props".to_string(),
+            "---\ntags:\n  - test\n---\n\n# Body\nLine".to_string(),
+            1,
+        );
+        let mut view = EditorViewState::new(TabId::new(), doc.id);
+
+        view.source_mode = false;
+        view.select_all(&doc);
+        let selected = view.selected_text(&doc).expect("body selection");
+        assert!(!selected.contains("tags:"), "hidden frontmatter must not be copied");
+        assert!(selected.ends_with("# Body\nLine"));
+
+        view.source_mode = true;
+        view.select_all(&doc);
+        let selected = view.selected_text(&doc).expect("source selection");
+        assert!(selected.starts_with("---\ntags:"), "source mode copies frontmatter");
+        assert!(selected.ends_with("# Body\nLine"));
     }

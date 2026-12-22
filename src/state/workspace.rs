@@ -22,6 +22,8 @@ impl AppState {
         self.workspace_path = Some(path.clone());
         self.session.workspace_path = Some(path.clone());
         self.vault = Some(vault);
+        self.sidebar_preview_doc_id = None;
+        self.sidebar_preview_edits.clear();
         crate::images::set_vault_root(Some(path.clone()));
         crate::images::set_folder(&self.settings.get_config().files.folder);
         self.attach_fs_watcher();

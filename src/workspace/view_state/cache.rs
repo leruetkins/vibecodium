@@ -11,6 +11,7 @@ impl Default for ViewCache {
             est_rows_per_line: 1.0,
             est_row_h: crate::settings::EditorTypography::reference().row_height as f64,
             visual_cache_dirty: true,
+            checkpoint_pending: false,
             typography_cache: crate::settings::EditorTypography::reference(),
             raw_table: false,
             raw_tables: std::collections::HashSet::new(),
@@ -21,6 +22,8 @@ impl Default for ViewCache {
             line_paints: std::collections::HashMap::new(),
             table_cell_cols: std::collections::HashMap::new(),
             table_h_overflow: std::collections::HashSet::new(),
+            wrap_shaper: None,
+            properties_scroll_prefix_h: Cell::new(0.0),
         }
     }
 }

@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "Mode graphe 3D",
-      "graph_3d_mode_desc": "Afficher le graphe de notes en perspective 3D. Glissez le fond pour pivoter, clic droit ou central pour déplacer."
+      "graph_3d_mode_desc": "Afficher le graphe de notes en perspective 3D. Glissez le fond pour pivoter, clic droit ou central pour déplacer.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Éditeur de démarques",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Masquer les sections de liens vides",
           "desc": "Masquer les sections de liens sans entrées dans le panneau combiné de la barre latérale droite"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Déplacer la pièce jointe dans le dossier approprié",
     "no_matches": "Aucune correspondance",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Aucun fichier récemment modifié",
+    "recent_edited_files": "Récemment édité",
+    "recent_edited_files_cleared": "Liste des fichiers récemment modifiés effacée",
+    "recent_edited_only_off": "Filtrer : tous les fichiers récents",
+    "recent_edited_only_on": "Filtre : fichiers récemment modifiés"
   },
   "tabs": {
     "fold_tabs": "Plier les onglets",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

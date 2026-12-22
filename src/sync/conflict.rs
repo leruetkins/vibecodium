@@ -1,6 +1,7 @@
 use crate::sync::apply::{local_hash, present, remember, stage, upload, whole};
 use crate::sync::cycle::{Facts, Vault};
 use crate::sync::merge::{apply_edits, merge_external_change};
+use crate::sync::records::Record;
 use crate::sync::remote::{FileContent, RemoteError, RemoteFile};
 use crate::sync::scan::{absolute, service, stat, UNKNOWN};
 use crate::sync::write::{create_bytes, create_content, write_content_checked, WriteOutcome};
@@ -87,10 +88,51 @@ fn copy_stem(stem: &str, moment: &LocalMinute, device: &str, language: &str) -> 
 pub fn resolve(vault: &Vault<'_>, facts: &Facts<'_>) -> Result<(), SyncError> {
     let remote = present(facts.remote)?;
     let path = absolute(vault.root, facts.path);
+    if vault.log.enabled() {
+        let local = match facts.local {
+            Some(file) => format!("size={} modified={}", file.size, file.modified),
+            None => "none".to_owned(),
+        };
+        let record = facts.record.map(record_summary).unwrap_or_else(|| "none".to_owned());
+        vault.log.line(format_args!(
+            "conflict_start path={:?} remote=({}) local=({}) record=({})",
+            facts.path,
+            remote_summary(remote),
+            local,
+            record
+        ));
+    }
     match texts(vault, facts, &path, remote)? {
         Some(texts) => merge(vault, facts, &path, remote, &texts),
         None => keep_both(vault, facts, &path, remote),
     }
+}
+
+fn remote_summary(file: &RemoteFile) -> String {
+    format!(
+        "rev={} checksum={} size={} modified={}",
+        file.rev, file.checksum, file.size, file.modified
+    )
+}
+
+fn record_summary(record: &Record) -> String {
+    format!(
+        "hash={} size={} modified={} remote=[{}]",
+        record.hash,
+        record.size,
+        record.modified,
+        remote_summary(&record.remote)
+    )
+}
+
+fn truncate_line(line: &str, limit: usize) -> String {
+    let trimmed = line.trim();
+    if trimmed.chars().count() <= limit {
+        return trimmed.to_owned();
+    }
+    let mut out: String = trimmed.chars().take(limit).collect();
+    out.push('…');
+    out
 }
 
 struct Texts {
@@ -106,21 +148,69 @@ fn texts(
     remote: &RemoteFile,
 ) -> Result<Option<Texts>, SyncError> {
     let (Some(record), Some(local)) = (facts.record, facts.local) else {
+        if vault.log.enabled() {
+            vault.log.line(format_args!(
+                "conflict_merge_skip path={:?} reason=missing_base has_record={} has_local={}",
+                facts.path,
+                facts.record.is_some(),
+                facts.local.is_some()
+            ));
+        }
         return Ok(None);
     };
     let small = local.size <= MERGE_LIMIT && remote.size <= MERGE_LIMIT && record.remote.size <= MERGE_LIMIT;
     if !small || !is_note(path) || service(facts.path) {
+        if vault.log.enabled() {
+            vault.log.line(format_args!(
+                "conflict_merge_skip path={:?} reason=precondition small={} is_note={} service={} local_size={} remote_size={} base_size={}",
+                facts.path,
+                small,
+                is_note(path),
+                service(facts.path),
+                local.size,
+                remote.size,
+                record.remote.size
+            ));
+        }
         return Ok(None);
     }
     let base = match text(vault, &record.remote) {
-        Err(SyncError::Remote(RemoteError::Missing)) => return Ok(None),
+        Err(SyncError::Remote(RemoteError::Missing)) => {
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "conflict_merge_skip path={:?} reason=base_missing base_rev={} base_checksum={}",
+                    facts.path, record.remote.rev, record.remote.checksum
+                ));
+            }
+            return Ok(None);
+        }
         base => base?,
     };
-    let ours = fs::read(path).ok().and_then(|bytes| String::from_utf8(bytes).ok());
-    Ok(match (base, text(vault, remote)?, ours) {
-        (Some(base), Some(theirs), Some(ours)) => Some(Texts { base, theirs, ours }),
-        _ => None,
-    })
+    let ours = match fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes).ok(),
+        Err(_) => None,
+    };
+    let theirs = text(vault, remote)?;
+    match (base, theirs, ours) {
+        (Some(base), Some(theirs), Some(ours)) => {
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "conflict_merge path={:?} base_bytes={} theirs_bytes={} ours_bytes={}",
+                    facts.path, base.len(), theirs.len(), ours.len()
+                ));
+            }
+            Ok(Some(Texts { base, theirs, ours }))
+        }
+        (base, theirs, ours) => {
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "conflict_merge_skip path={:?} reason=non_utf8 base_utf8={} theirs_utf8={} ours_utf8={}",
+                    facts.path, base.is_some(), theirs.is_some(), ours.is_some()
+                ));
+            }
+            Ok(None)
+        }
+    }
 }
 
 fn text(vault: &Vault<'_>, file: &RemoteFile) -> Result<Option<String>, SyncError> {
@@ -140,21 +230,59 @@ fn merge(
     let expected = local_hash(vault.root, facts)?;
     let merged = merge_external_change(&texts.base, &texts.theirs, &texts.ours);
     let merged_text = apply_edits(&texts.ours, &merged.edits);
+    if vault.log.enabled() {
+        let preview = merged
+            .displaced
+            .iter()
+            .take(3)
+            .map(|line| truncate_line(line, 120))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        vault.log.line(format_args!(
+            "conflict_merge_result path={:?} base_lines={} theirs_lines={} ours_lines={} edits={} displaced={} coarse={} displaced_preview={:?}",
+            facts.path,
+            texts.base.split('\n').count(),
+            texts.theirs.split('\n').count(),
+            texts.ours.split('\n').count(),
+            merged.edits.len(),
+            merged.displaced.len(),
+            merged.coarse,
+            preview
+        ));
+    }
     let written = match write_content_checked(path, &merged_text, Some(&expected)) {
         WriteOutcome::Written(hash) => hash,
-        WriteOutcome::Conflict { .. } => return Err(SyncError::Changed),
+        WriteOutcome::Conflict { actual } => {
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "conflict_merge_write_failed path={:?} expected={} actual={}",
+                    facts.path,
+                    expected,
+                    actual.as_deref().unwrap_or("none")
+                ));
+            }
+            return Err(SyncError::Changed);
+        }
         WriteOutcome::Failed(error) => return Err(SyncError::File(error)),
     };
-    if !merged.displaced.is_empty() {
+    let preserved = if !merged.displaced.is_empty() {
         preserve_copy(
             vault,
             path,
             &merged.displaced.join("\n"),
             ConflictReport { cause: ConflictCause::Displaced, synced_hash: None },
-        );
-    }
+        )
+    } else {
+        None
+    };
     let modified = stat(&fs::metadata(path)?)?.modified;
     let uploaded = vault.remote.upload(facts.path, &FileContent::open(path)?, modified, Some(remote))?;
+    if vault.log.enabled() {
+        vault.log.line(format_args!(
+            "conflict_merge_uploaded path={:?} hash={} rev={} checksum={} displaced_copy={:?}",
+            facts.path, written, uploaded.rev, uploaded.checksum, preserved
+        ));
+    }
     remember(vault, facts.path, written, UNKNOWN, uploaded)
 }
 
@@ -164,13 +292,45 @@ fn keep_both(vault: &Vault<'_>, facts: &Facts<'_>, path: &Path, remote: &RemoteF
         .extension()
         .map(|ext| format!(".{}", ext.to_string_lossy()))
         .unwrap_or_else(|| ".md".to_owned());
+    if vault.log.enabled() {
+        let local = match facts.local {
+            Some(file) => format!("size={} modified={}", file.size, file.modified),
+            None => "none".to_owned(),
+        };
+        vault.log.line(format_args!(
+            "conflict_keep_both path={:?} remote=({}) local=({}) device={} label={:?}",
+            facts.path,
+            remote_summary(remote),
+            local,
+            vault.device,
+            label
+        ));
+    }
     let net = vault.net();
     let staged = stage(&net, remote)?;
     let content = staged.open()?;
     let copy = free_copy(path, &label, &extension, |target| create_content(target, &content))?;
-    let (hash, uploaded) = upload(&net, facts).inspect_err(|_| {
+    if vault.log.enabled() {
+        vault.log.line(format_args!(
+            "conflict_copy_created path={:?} copy={:?} cause=Diverged remote_rev={}",
+            facts.path, copy, remote.rev
+        ));
+    }
+    let (hash, uploaded) = upload(&net, facts).inspect_err(|error| {
+        if vault.log.enabled() {
+            vault.log.line(format_args!(
+                "conflict_keep_both_upload_failed path={:?} error={error}",
+                facts.path
+            ));
+        }
         let _ = fs::remove_file(&copy);
     })?;
+    if vault.log.enabled() {
+        vault.log.line(format_args!(
+            "conflict_keep_both_uploaded path={:?} hash={} rev={} checksum={} copy={:?}",
+            facts.path, hash, uploaded.rev, uploaded.checksum, copy
+        ));
+    }
     remember(vault, facts.path, hash, present(facts.local)?, uploaded)
 }
 
@@ -181,6 +341,12 @@ pub fn preserve_copy(
     report: ConflictReport,
 ) -> Option<PathBuf> {
     if body.chars().all(|symbol| symbol.is_whitespace()) {
+        if vault.log.enabled() {
+            vault.log.line(format_args!(
+                "conflict_copy_skipped path={:?} cause={:?} reason=whitespace",
+                path, report.cause
+            ));
+        }
         return None;
     }
     let moment = LocalMinute::now();
@@ -197,7 +363,27 @@ pub fn preserve_copy(
         moment.time,
     );
     let content = format!("{header}{body}\n");
-    free_copy(path, &label, ".md", |target| create_bytes(target, content.as_bytes())).ok()
+    let created = free_copy(path, &label, ".md", |target| create_bytes(target, content.as_bytes())).ok();
+    if vault.log.enabled() {
+        if created.is_none() {
+            vault.log.line(format_args!(
+                "conflict_copy_failed path={:?} cause={:?} body_lines={}",
+                path,
+                report.cause,
+                body.split('\n').count()
+            ));
+        } else {
+            vault.log.line(format_args!(
+                "conflict_copy_created path={:?} copy={:?} cause={:?} body_lines={} synced_hash={:?}",
+                path,
+                created,
+                report.cause,
+                body.split('\n').count(),
+                report.synced_hash
+            ));
+        }
+    }
+    created
 }
 
 fn free_copy(

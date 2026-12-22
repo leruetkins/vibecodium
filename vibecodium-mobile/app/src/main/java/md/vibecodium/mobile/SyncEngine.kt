@@ -1,5 +1,6 @@
 package md.vibecodium.mobile
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -189,6 +190,11 @@ class SyncEngine(
         }
 
         val remoteFiles = view.count(existing)
+        Log.i(
+            TAG,
+            "pass_start root=\"$remoteRoot\" mode=${if (delta != null) "delta" else "full"} " +
+                "local=${localFiles.size} records=${existing.size} remote=$remoteFiles",
+        )
         progress(
             SyncProgress(
                 phase = "Checking local changes",
@@ -330,6 +336,12 @@ class SyncEngine(
                         uploaded.incrementAndGet()
                     } catch (error: DropboxException) {
                         if (error.status == 409 && error.summary.contains("conflict")) {
+                            Log.i(
+                                TAG,
+                                "upload_conflict path=\"${local.path}\" update_rev=${decision.rev ?: "none"} " +
+                                    "local=(size=${local.size} modified=${local.lastModified}) " +
+                                    "record=${recordSummary(existing[local.path])} error=${error.summary}",
+                            )
                             val remote = provider.download(remotePath(remoteRoot, local.path))
                             conflictLock.withLock {
                                 resolveConflict(
@@ -414,6 +426,12 @@ class SyncEngine(
         }
 
         val now = System.currentTimeMillis()
+        Log.i(
+            TAG,
+            "pass_done uploaded=${uploaded.get()} downloaded=${downloaded.get()} " +
+                "deletedLocal=${deletedLocal.get()} deletedRemote=${deletedRemote.get()} " +
+                "conflicts=${conflicts.get()} skipped=${skipped.get()}",
+        )
         records.saveState(
             vaultKey,
             SyncState(
@@ -465,7 +483,7 @@ class SyncEngine(
             local != null && remote != null -> {
                 val localDiffers = record?.let { localChanged(local, it) } ?: true
                 val remoteDiffers = record?.let { remoteChanged(remote, it) } ?: true
-                when {
+                val decision = when {
                     !localDiffers && !remoteDiffers -> Decision.Noop(path)
                     localDiffers && !remoteDiffers -> Decision.Upload(path, remote.rev)
                     !localDiffers && remoteDiffers -> Decision.Download(path, remote)
@@ -482,6 +500,17 @@ class SyncEngine(
 
                     else -> Decision.Conflict(path, remote)
                 }
+                if (decision !is Decision.Noop) {
+                    Log.i(
+                        TAG,
+                        "decision path=\"$path\" localDiffers=$localDiffers remoteDiffers=$remoteDiffers " +
+                            "local=(size=${local.size} modified=${local.lastModified}) " +
+                            "record=${recordSummary(record)} " +
+                            "remote=(rev=${remote.rev} hash=${remote.contentHash} size=${remote.size}) " +
+                            "decision=$decision",
+                    )
+                }
+                decision
             }
 
             else -> Decision.Skip(path)
@@ -491,7 +520,20 @@ class SyncEngine(
     private suspend fun localChanged(local: VaultFile, record: SyncRecord): Boolean {
         if (local.size != record.localSize) return true
         if (sameStamp(local, record)) return false
-        val hash = hash(local.path) ?: return true
+        val hash = hash(local.path) ?: run {
+            Log.i(
+                TAG,
+                "local_unreadable path=\"${local.path}\" size=${local.size} modified=${local.lastModified}",
+            )
+            return true
+        }
+        if (hash == record.localHash) {
+            Log.d(
+                TAG,
+                "local_stamp_drift path=\"${local.path}\" localModified=${local.lastModified} " +
+                    "recordModified=${record.localModified}",
+            )
+        }
         return hash != record.localHash
     }
 
@@ -524,6 +566,13 @@ class SyncEngine(
     ) {
         val conflictPath = uniqueConflictPath(path, usedPaths)
         usedPaths.add(conflictPath)
+        Log.i(
+            TAG,
+            "resolve_conflict path=\"$path\" conflict_path=\"$conflictPath\" " +
+                "local=(size=${local.size} modified=${local.lastModified} hash=$localHash) " +
+                "remote=(rev=${remote.rev} hash=${remote.contentHash} size=${remote.bytes.size}) " +
+                "same_bytes=${sha256(remote.bytes) == localHash}",
+        )
         repository.writeBytes(conflictPath, remote.bytes)
         val conflictRemotePath = remotePath(remoteRoot, conflictPath)
         val conflictEntry = uploadWithMetadata(conflictRemotePath, remote.bytes, null)
@@ -550,6 +599,11 @@ class SyncEngine(
         recordsLock.withLock {
             records.put(vaultKey, record(local, localHash, updated.rev, updated.contentHash))
         }
+        Log.i(
+            TAG,
+            "conflict_resolved path=\"$path\" copy_path=\"$conflictPath\" " +
+                "copy_rev=${conflictEntry.rev} original_rev=${updated.rev}",
+        )
     }
 
     /**
@@ -659,9 +713,15 @@ class SyncEngine(
     }
 
     private companion object {
+        const val TAG = "VibecodiumSync"
         const val MAX_SYNC_FILE = 10L * 1024 * 1024
         const val HASH_CONCURRENCY = 4
         const val TRANSFER_CONCURRENCY = 4
+
+        fun recordSummary(record: SyncRecord?): String =
+            if (record == null) "none"
+            else "(size=${record.localSize} modified=${record.localModified} " +
+                "hash=${record.localHash} rev=${record.remoteRev} remoteHash=${record.remoteHash})"
 
         fun remotePath(root: String, relative: String): String =
             root.trimEnd('/') + "/" + relative.trimStart('/')

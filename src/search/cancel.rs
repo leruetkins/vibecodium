@@ -47,7 +47,6 @@ impl Cancel {
 #[cfg(test)]
 mod tests {
     use super::Generation;
-    use super::Cancel as _C;
 
     #[test]
     fn a_newer_generation_cancels_the_older_one() {

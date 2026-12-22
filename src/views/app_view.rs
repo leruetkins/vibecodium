@@ -97,6 +97,10 @@ pub struct AppView {
     /// Whether the quick filter had text on the previous file-tree render.
     /// The falling edge (filter cleared) centers the folder picked in the results.
     pub sidebar_filter_was_active: Cell<bool>,
+    /// Flattened sidebar rows cached across frames (rebuilt only when the tree,
+    /// filter, expanded folders or active path change).
+    pub(crate) sidebar_rows_cache:
+        std::cell::RefCell<crate::views::sidebar::tree::SidebarRowsCache>,
     pub edit_mode: bool,
     pub source_mode: bool,
     pub editor_blink: BlinkManager,
@@ -156,6 +160,17 @@ pub struct AppView {
             u64,
             u64,
             std::sync::Arc<std::collections::HashMap<usize, u32>>,
+        )>,
+    >,
+    /// Background figure-number scan for a large document: walking millions
+    /// of lines on the render thread froze scrolling for seconds. The result
+    /// is installed by `poll_caption_numbers` and repaints the editor.
+    pub caption_numbers_pending: std::cell::RefCell<
+        Option<(
+            crate::document_buffer::DocumentId,
+            u64,
+            u64,
+            std::sync::mpsc::Receiver<std::sync::Arc<std::collections::HashMap<usize, u32>>>,
         )>,
     >,
     pub sidebar_width: f32,
@@ -352,7 +367,7 @@ pub struct AppView {
     pub config: crate::settings::AppConfig,
     pub last_saved_geometry: Option<(f32, f32, Option<f32>, Option<f32>, bool)>,
     pub initial_scroll_done: bool,
-    pub initial_scroll_top: f32,
+    pub initial_scroll_top: f64,
     /// A saved scroll offset waiting to be written once the editor layout is
     /// measured. A handle write before that is eaten by prepaint clamping
     /// against a not-yet-measured max — and the restore is lost for good.
@@ -363,6 +378,13 @@ pub struct AppView {
     /// Validate cursor visibility on the next render (the saved offset may be
     /// stale after a resize/rewrap); the reveal is a no-op when exact.
     pub need_reveal_cursor: bool,
+    /// Center the active caret vertically once the document's viewport and any
+    /// inline properties prefix have been measured (used on document load).
+    pub need_center_cursor: bool,
+    /// True while a frame-cadence poll task is watching a pending background
+    /// code-fence scan so it updates immediately instead of waiting for the
+    /// 150 ms global poll loop.
+    pub checkpoint_watch_active: bool,
     /// Frames left in the editor scrollbar's settle burst.
     ///
     /// The thumb is drawn from `viewport_h` / `max_scroll`, both read off the
@@ -443,11 +465,34 @@ pub struct AppView {
     /// Commits the inline rename when its field loses focus to another control.
     pub bookmark_rename_blur_subscription: Option<Subscription>,
     pub recent_files_sort_order: crate::views::sidebar::recent_files::RecentFilesSortOrder,
+    pub recent_files_edited_only: bool,
     pub recent_files_scroll_handle: ScrollHandle,
     pub recent_files_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
     pub calendar: crate::views::sidebar::CalendarSidebarState,
     pub calendar_note_preview: Option<note_preview::NotePreviewState>,
     pub calendar_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
+    /// Feature switch from the settings window (`config.ui.explorer_preview`):
+    /// when off, the eye button and the whole preview behavior are absent.
+    /// This field is the mode toggle of the eye button.
+    pub explorer_preview_enabled: bool,
+    /// Note shown by the explorer preview card below the tree.
+    pub explorer_note_preview: Option<note_preview::NotePreviewState>,
+    /// Active-document path the card last followed. A single click in the tree
+    /// previews a different note without touching this field; the next active
+    /// document change (tab switch, navigation) brings the card back to the
+    /// note the editor shows.
+    pub explorer_preview_active_path: Option<PathBuf>,
+    /// Action icons the user placed into the preview header.
+    pub(crate) explorer_preview_header_actions: note_preview::HeaderActions,
+    /// Right-click menu of the preview header (icon picker).
+    pub(crate) explorer_preview_header_menu: note_preview::HeaderMenuState,
+    pub explorer_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
+    /// Height of the explorer preview card, changed by dragging its top edge.
+    pub explorer_preview_height: f32,
+    /// True while the card's top edge is being dragged.
+    pub is_resizing_explorer_preview: bool,
+    /// Pointer y and card height when that drag started.
+    pub explorer_preview_resize_start: (f32, f32),
     /// Scroll state of the graph handshake route list.
     pub handshake_scroll_handle: ScrollHandle,
     pub handshake_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag,
@@ -510,22 +555,25 @@ impl AppView {
         let mut edit_mode = true;
         let mut word_wrap = true;
         let show_invisibles = config.editor.show_invisibles;
-        let mut initial_scroll_top = 0.0;
+        let mut initial_scroll_top = 0.0_f64;
         if let Some(doc) = state.active_document() {
+            let mut has_view_scroll = false;
             if let Some(leaf) = state.leaves.get(&state.workspace.active_leaf) {
                 if let Some(tab) = leaf.active_tab() {
                     if let Some(v) = state.views.get(&tab.id) {
-                        if v.scroll_top > 0.0 {
-                            initial_scroll_top = v.scroll_top as f32;
-                        }
+                        // A persisted 0.0 is a real top-of-document position,
+                        // not a missing value; only fall back to note_states
+                        // when no workspace-v2 view entry exists.
+                        initial_scroll_top = v.scroll_top.max(0.0);
+                        has_view_scroll = true;
                     }
                 }
             }
-            if initial_scroll_top == 0.0 {
+            if !has_view_scroll {
                 if let Some(settings) = state.note_states.get(&doc.path) {
                     edit_mode = settings.edit_mode;
                     word_wrap = settings.word_wrap;
-                    initial_scroll_top = settings.scroll_top;
+                    initial_scroll_top = settings.scroll_top.max(0.0);
                 }
             }
         }
@@ -560,6 +608,7 @@ impl AppView {
         };
         let calendar = crate::views::sidebar::CalendarSidebarState::new(state.workspace_path.as_deref());
         let recent_files_sort_order = state.session.recent_files_sort_order;
+        let recent_files_edited_only = state.session.recent_files_edited_only;
         let expanded_bookmark_groups = state.session.expanded_bookmark_groups.clone();
         let always_on_top = state.session.always_on_top;
         // Right-sidebar view selection: the outline toggle and the active
@@ -569,6 +618,7 @@ impl AppView {
             state.session.right_sidebar_panel.as_deref(),
         );
         let right_sidebar_leaf = state.session.right_sidebar_leaf.clone();
+        let explorer_preview_header_actions = state.session.explorer_preview_header_actions;
         let settings_model = cx.new(|_cx| {
             crate::settings::SettingsModel::new(state.settings.clone())
         });
@@ -596,6 +646,7 @@ impl AppView {
             need_scroll_sidebar_to_active: Cell::new(false),
             initial_sidebar_scroll_done: Cell::new(false),
             sidebar_filter_was_active: Cell::new(false),
+            sidebar_rows_cache: std::cell::RefCell::new(Default::default()),
             edit_mode,
             source_mode: false,
             editor_blink: BlinkManager::new(),
@@ -634,6 +685,7 @@ impl AppView {
             rename_links_scrollbar_drag: ScrollbarDrag::default(),
             image_editor_rect: Cell::new(None),
             caption_numbers_cache: std::cell::RefCell::new(None),
+            caption_numbers_pending: std::cell::RefCell::new(None),
             sidebar_width,
             sidebar_collapsed: false,
             always_on_top,
@@ -738,6 +790,8 @@ impl AppView {
             pending_editor_restore: None,
             pending_caption_reveal: None,
             need_reveal_cursor: false,
+            need_center_cursor: false,
+            checkpoint_watch_active: false,
             layout_settle_frames: Cell::new(SCROLL_SETTLE_FRAMES),
             last_scroll_inputs: Cell::new((0.0, 0.0)),
             is_hovering_close: false,
@@ -800,11 +854,21 @@ impl AppView {
             bookmark_rename_blink: BlinkManager::new(),
             bookmark_rename_blur_subscription: None,
             recent_files_sort_order,
+            recent_files_edited_only,
             recent_files_scroll_handle: ScrollHandle::new(),
             recent_files_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
             calendar,
             calendar_note_preview: None,
             calendar_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
+            explorer_preview_enabled: false,
+            explorer_note_preview: None,
+            explorer_preview_active_path: None,
+            explorer_preview_header_actions,
+            explorer_preview_header_menu: note_preview::HeaderMenuState::default(),
+            explorer_preview_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
+            explorer_preview_height: note_preview::sync::EXPLORER_PREVIEW_DEFAULT_H,
+            is_resizing_explorer_preview: false,
+            explorer_preview_resize_start: (0.0, 0.0),
             handshake_scroll_handle: ScrollHandle::new(),
             handshake_scrollbar_drag: crate::views::scrollbar::ScrollbarDrag::default(),
             handshake_scroll_last_y: None,
@@ -855,7 +919,14 @@ impl AppView {
         cx.subscribe(&this.settings_model, |this, model, event: &crate::settings::SettingsEvent, cx| {
             match event {
                 crate::settings::SettingsEvent::ConfigChanged => {
+                    let preview_was_on = this.config.ui.explorer_preview;
                     this.config = model.read(cx).config.clone();
+                    if preview_was_on && !this.config.ui.explorer_preview {
+                        // The feature is gone: hide the eye button and the card.
+                        this.disable_explorer_preview(cx);
+                    } else if !preview_was_on && this.config.ui.explorer_preview {
+                        this.enable_explorer_preview(cx);
+                    }
                     this.show_invisibles = this.config.editor.show_invisibles;
                     this.calendar.invalidate_cache();
                     // Font sizes / families changed: every cached shaped row
@@ -910,6 +981,14 @@ impl AppView {
             }
         }).detach();
 
+        if this.config.ui.explorer_preview {
+            // The feature was left on: the card starts open with the restored note.
+            this.explorer_preview_enabled = true;
+            this.explorer_preview_active_path =
+                this.state.active_document().map(|doc| doc.path.clone());
+            this.show_active_note_in_explorer_preview();
+        }
+
         this
     }
 
@@ -917,6 +996,7 @@ impl AppView {
     pub fn is_resizing_any(&self) -> bool {
         self.is_resizing_sidebar
             || self.is_resizing_right_sidebar
+            || self.is_resizing_explorer_preview
             || self.split_drag_state.is_some()
             || self.table_col_resize_drag.is_some()
             || self.table_h_scrollbar_drag.is_some()
@@ -1408,20 +1488,25 @@ impl AppView {
     }
 }
 
-/// FPS monitor — only for debug builds.
-///
-/// In release builds this is an empty function: in a Windows app with the "windows" subsystem
-/// there is no console, and there is nowhere to write to stdout/stderr. We remove the last runtime writer
-/// to the console, to eliminate its effect on idle CPU.
-#[cfg(debug_assertions)]
+/// FPS monitor: always feeds the live status-bar FPS; per-second logging is
+/// on in debug builds and can be enabled in release with `VIBECODIUM_FPS=1`.
+/// In a Windows "windows"-subsystem release build stderr only writes when the
+/// env var explicitly asks for it, so idle CPU stays untouched.
 fn log_fps_tick() {
+    let now = std::time::Instant::now();
+    crate::perf::record_frame(now);
+    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        cfg!(debug_assertions) || std::env::var_os("VIBECODIUM_FPS").is_some()
+    });
+    if !*ENABLED {
+        return;
+    }
     static FRAME_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LAST_FPS: std::sync::OnceLock<std::sync::Mutex<std::time::Instant>> =
         std::sync::OnceLock::new();
     static LAST_FRAME_START: std::sync::Mutex<Option<std::time::Instant>> =
         std::sync::Mutex::new(None);
     static FRAME_INTERVALS_MS: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
-    let now = std::time::Instant::now();
     // Interval since the previous render call: the cadence the eye actually
     // sees. Its percentiles are the hitch detector — a 50 ms outlier is a
     // visible stall no matter what the average says. Idle blinks (~530 ms) mix
@@ -1482,9 +1567,7 @@ fn log_fps_tick() {
     }
 }
 
-/// In release builds the monitor is disabled — not a single console write.
-#[cfg(not(debug_assertions))]
-fn log_fps_tick() {}
+
 
 
 

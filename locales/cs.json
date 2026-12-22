@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D režim grafu",
-      "graph_3d_mode_desc": "Zobrazit graf poznámek ve 3D perspektivě. Tažením pozadí otáčejte, pravým nebo prostředním tlačítkem posouvejte."
+      "graph_3d_mode_desc": "Zobrazit graf poznámek ve 3D perspektivě. Tažením pozadí otáčejte, pravým nebo prostředním tlačítkem posouvejte.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Editor Markdown",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Skrývat prázdné oddíly odkazů",
           "desc": "Skryje oddíly odkazů bez položek ve sloučeném panelu pravého postranního panelu"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Přesunout přílohu do správné složky",
     "no_matches": "Žádné shody",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Žádné nedávno upravené soubory",
+    "recent_edited_files": "Nedávno upraveno",
+    "recent_edited_files_cleared": "Seznam naposledy upravených souborů byl vymazán",
+    "recent_edited_only_off": "Filtr: všechny poslední soubory",
+    "recent_edited_only_on": "Filtr: nedávno upravené soubory"
   },
   "tabs": {
     "fold_tabs": "Skládací záložky",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

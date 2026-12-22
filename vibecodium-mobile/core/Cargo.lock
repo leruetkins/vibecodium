@@ -1434,7 +1434,6 @@ dependencies = [
  "jni 0.21.1",
  "libloading 0.8.9",
  "memchr",
- "ndk-context",
  "ort",
  "serde",
  "serde_json",

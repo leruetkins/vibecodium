@@ -15,11 +15,11 @@ Android client: a Kotlin/Compose shell over a platform-independent Rust core.
 ## Features
 
 - Vaults: plain folder or SAF folder.
-- Editor: native, with line numbers, markdown and code highlighting, selection, and inertial scrolling.
+- Editor: native, with line numbers, markdown and code highlighting, selection, inertial scrolling, browser-style rubber-band overscroll at the first/last line, and desktop-style scroll-past-end padding so the last line can be lifted to the middle.
 - Preview: headings, lists, quotes, code, tables, local images.
-- Files: folder tree, quick filter, bookmarks, recents, search.
+- Files: folder tree with browser-style rubber-band overscroll, quick filter, bookmarks with folders, separate recent opened/edited lists, search, and an optional read-only preview card below the tree (Settings → Files & links → File preview; tap a note or image to preview it, the card header button opens it in the editor or the full-screen viewer).
 - Dropbox sync (OAuth PKCE, conflict copies, delta listing).
-- Voice dictation: local sherpa-onnx/ONNX Runtime, Light/Accurate models, floating microphone recorder with live text, levels, pause and stop.
+- Voice dictation: local `tinyasr` + `silero-vad` streaming draft, optional `sherpa-onnx` GigaAM-v4 `.ort` punctuation model (bundled `libsherpa-onnx-c-api.so`), foreground service recording, phone playback capture with WebRTC AEC (`sonora`), floating recorder with levels, pause, stop and discard.
 - Settings: appearance, editor, dictation, files, sync, advanced.
 - Obsidian community themes: catalog download, install/update/remove, Dark/Light/System, accent and token-level CSS theming.
 
@@ -61,7 +61,7 @@ bash scripts/build-core.sh
 gradle :app:assembleDebug
 ```
 
-Dictation downloads the sherpa-onnx engine libraries and models on request (Settings → Dictation): Light ≈ 35 MB for Russian and ≈ 73 MB for English (plus the shared engine archive on first install), Accurate adds the punctuation model (≈ 263/305 MB total).
+The `sherpa-onnx` C API library (`libsherpa-onnx-c-api.so`) is bundled in the APK. Dictation downloads models on request (Settings → Dictation): Light ≈ 35 MB (`tinyasr` `en-ru-uk` + `silero-vad`), Accurate adds the GigaAM-v4 `.ort` punctuation model (≈ 283 MB total).
 
 Release builds are signed via `keystore.properties` (git-ignored).
 

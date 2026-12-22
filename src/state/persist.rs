@@ -1,23 +1,59 @@
 use super::*;
 
 impl AppState {
-    pub fn snapshot_active_note_settings(&mut self, scroll_top: f32, edit_mode: bool, word_wrap: bool, source_mode: bool) {
-        if let (Some(view), Some(doc)) = (self.active_view(), self.active_document()) {
-            let path = doc.path.clone();
-            let cursor_offset = view.cursor_offset;
-            let selection_anchor = view.selection_anchor;
-            let settings = NoteSettings {
-                cursor_offset,
-                selection_anchor,
-                scroll_top,
-                edit_mode,
-                word_wrap,
-                source_mode,
-            };
-            self.note_states.insert(path.clone(), settings.clone());
-            self.session.note_states.insert(path.clone(), settings);
-            self.session.cursor_positions.insert(path, cursor_offset);
-        }
+    pub fn snapshot_active_note_settings(&mut self, scroll_top: f64, edit_mode: bool, word_wrap: bool, source_mode: bool) {
+        let Some(tab_id) = self.active_tab_id() else { return; };
+        let Some(doc_id) = self.active_doc_id() else { return; };
+        let Some(path) = self.documents.get(&doc_id).map(|d| d.path.clone()) else { return; };
+        let Some(view) = self.views.get_mut(&tab_id) else { return; };
+        let cursor_offset = view.cursor_offset;
+        let selection_anchor = view.selection_anchor;
+        let scroll_top = scroll_top.max(0.0);
+        view.scroll_top = scroll_top;
+        let settings = NoteSettings {
+            cursor_offset,
+            selection_anchor,
+            scroll_top,
+            edit_mode,
+            word_wrap,
+            source_mode,
+        };
+        self.note_states.insert(path.clone(), settings.clone());
+        self.session.note_states.insert(path.clone(), settings);
+        self.session.cursor_positions.insert(path, cursor_offset);
+    }
+
+    /// Saves an inactive document tab's cursor, selection, and scroll position
+    /// into `note_states` and `session` before closing it, preserving its saved
+    /// edit/wrap/source mode flags.
+    pub fn snapshot_inactive_tab_note_settings(&mut self, leaf_id: LeafId, tab_index: usize) {
+        let Some(tab) = self.leaves.get(&leaf_id).and_then(|l| l.tabs.get(tab_index)) else {
+            return;
+        };
+        let crate::workspace::TabContent::Document { id: doc_id } = tab.content else {
+            return;
+        };
+        let tab_id = tab.id;
+        let Some(path) = self
+            .documents
+            .get(&doc_id)
+            .map(|d| d.path.clone())
+            .or_else(|| self.doc_meta.get(&doc_id).map(|m| m.path.clone()))
+        else {
+            return;
+        };
+        let Some(view) = self.views.get(&tab_id) else {
+            return;
+        };
+        let cursor_offset = view.cursor_offset;
+        let selection_anchor = view.selection_anchor;
+        let scroll_top = view.scroll_top.max(0.0);
+        let entry = self.note_states.entry(path.clone()).or_default();
+        entry.cursor_offset = cursor_offset;
+        entry.selection_anchor = selection_anchor;
+        entry.scroll_top = scroll_top;
+        self.session.note_states.insert(path.clone(), entry.clone());
+        self.session.cursor_positions.insert(path, cursor_offset);
     }
 
     pub fn save_document(&mut self, doc_id: DocumentId) -> bool {
@@ -25,6 +61,7 @@ impl AppState {
             if !doc.is_dirty {
                 return true;
             }
+            doc.finish_disk_scan();
             let expected_hash = doc.disk_hash.clone();
             let version = doc.version;
             match crate::save_manager::safe_write_rope_checked(&doc.path, doc.rope(), expected_hash.as_deref(), version) {
@@ -54,6 +91,9 @@ impl AppState {
                     self.search_worker.update_paths(vec![doc.path.clone()]);
                     self.wiki_index.update_paths(vec![doc.path.clone()]);
                     self.status_text = format!("Saved: {}", doc.title);
+                    let saved_path = doc.path.clone();
+                    self.record_recent_edited_file(&saved_path);
+                    self.sync_and_save_recent_files();
                 }
                 crate::save_manager::CheckedWrite::Conflict { copy, disk_text } => {
                     // Two-sided conflict protocol: our version is preserved in
@@ -119,13 +159,14 @@ impl AppState {
             node: &crate::workspace::WorkspaceNode,
             leaves: &HashMap<LeafId, LeafState>,
             documents: &HashMap<DocumentId, crate::document_buffer::DocumentBuffer>,
+            doc_meta: &HashMap<DocumentId, DocumentMetadata>,
             views: &HashMap<crate::workspace::TabId, crate::workspace::EditorViewState>,
         ) -> crate::workspace::PersistedNode {
             match node {
                 crate::workspace::WorkspaceNode::Split { direction, children, ratios } => {
                     crate::workspace::PersistedNode::Split {
                         direction: *direction,
-                        children: children.iter().map(|c| node_to_persisted(c, leaves, documents, views)).collect(),
+                        children: children.iter().map(|c| node_to_persisted(c, leaves, documents, doc_meta, views)).collect(),
                         ratios: ratios.clone(),
                     }
                 }
@@ -142,7 +183,10 @@ impl AppState {
                             }
                             let (kind, path) = match &t.content {
                                 crate::workspace::TabContent::Document { id } => {
-                                    let p = documents.get(id).map(|d| d.path.to_string_lossy().to_string());
+                                    let p = documents
+                                        .get(id)
+                                        .map(|d| d.path.to_string_lossy().to_string())
+                                        .or_else(|| doc_meta.get(id).map(|m| m.path.to_string_lossy().to_string()));
                                     ("document".to_string(), p)
                                 }
                                 crate::workspace::TabContent::Empty => ("empty".to_string(), None),
@@ -186,7 +230,7 @@ impl AppState {
             }
         }
 
-        let layout = node_to_persisted(&self.workspace.root, &self.leaves, &self.documents, &self.views);
+        let layout = node_to_persisted(&self.workspace.root, &self.leaves, &self.documents, &self.doc_meta, &self.views);
         let mut session = crate::workspace::WorkspaceSessionV2 {
             version: crate::workspace::WORKSPACE_SCHEMA_VERSION,
             active_leaf: self.workspace.active_leaf,
@@ -333,12 +377,13 @@ impl AppState {
             return;
         }
         let active_info = self.active_view().and_then(|v| {
-            self.active_document().map(|d| (d.path.clone(), v.cursor_offset, v.selection_anchor))
+            self.active_document().map(|d| (d.path.clone(), v.cursor_offset, v.selection_anchor, v.scroll_top))
         });
-        if let Some((path, cursor, anchor)) = active_info {
+        if let Some((path, cursor, anchor, scroll_top)) = active_info {
             let entry = self.note_states.entry(path.clone()).or_default();
             entry.cursor_offset = cursor;
             entry.selection_anchor = anchor;
+            entry.scroll_top = scroll_top.max(0.0);
             self.session.note_states.insert(path.clone(), entry.clone());
             self.session.cursor_positions.insert(path.clone(), cursor);
             self.session.active_note = Some(path);

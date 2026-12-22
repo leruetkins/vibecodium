@@ -149,7 +149,189 @@ data class Tab(
 
 enum class Drawer { Left, Right }
 
-enum class DrawerMode { Files, Search, Bookmarks, Recent }
+enum class DrawerMode { Files, Search, Bookmarks, Recent, Calendar }
+
+/** A folder of favourite notes inside the Bookmarks panel. */
+data class BookmarkGroup(val title: String, val paths: List<String> = emptyList())
+
+/**
+ * Bookmarks are a root list plus named groups, like the desktop client's
+ * bookmark groups. A path lives in exactly one place.
+ */
+data class Bookmarks(
+    val root: List<String> = emptyList(),
+    val groups: List<BookmarkGroup> = emptyList(),
+) {
+    val allPaths: Set<String>
+        get() = buildSet {
+            addAll(root)
+            for (group in groups) addAll(group.paths)
+        }
+
+    fun contains(path: String): Boolean =
+        path in root || groups.any { path in it.paths }
+
+    fun groupIndexOf(path: String): Int? =
+        groups.indexOfFirst { path in it.paths }.takeIf { it >= 0 }
+
+    /** Removes [path] from the root list and from every group. */
+    fun without(path: String): Bookmarks = copy(
+        root = root.filterNot { it == path },
+        groups = groups.map { group ->
+            if (path in group.paths) {
+                group.copy(paths = group.paths.filterNot { it == path })
+            } else {
+                group
+            }
+        },
+    )
+
+    /** Moves [path] into [groupIndex], or back to the root when it is null. */
+    fun addingTo(path: String, groupIndex: Int?): Bookmarks {
+        val cleared = without(path)
+        if (groupIndex == null || groupIndex !in cleared.groups.indices) {
+            return cleared.copy(root = cleared.root + path)
+        }
+        return cleared.copy(
+            groups = cleared.groups.mapIndexed { index, group ->
+                if (index == groupIndex) group.copy(paths = group.paths + path) else group
+            },
+        )
+    }
+
+    fun renaming(oldPath: String, newPath: String): Bookmarks = copy(
+        root = root.map { if (it == oldPath) newPath else it }.distinct(),
+        groups = groups.map { group ->
+            group.copy(
+                paths = group.paths.map { if (it == oldPath) newPath else it }.distinct(),
+            )
+        },
+    )
+
+    fun renamingTree(oldPath: String, newPath: String): Bookmarks = copy(
+        root = root.map { renamePathUnder(it, oldPath, newPath) }.distinct(),
+        groups = groups.map { group ->
+            group.copy(
+                paths = group.paths.map { renamePathUnder(it, oldPath, newPath) }.distinct(),
+            )
+        },
+    )
+
+    fun removingTree(path: String): Bookmarks = copy(
+        root = root.filterNot { it == path || it.startsWith("$path/") },
+        groups = groups.map { group ->
+            group.copy(
+                paths = group.paths.filterNot { it == path || it.startsWith("$path/") },
+            )
+        },
+    )
+
+    /** Drops everything that is no longer present after a sync refresh. */
+    fun keepingPaths(keep: Set<String>): Bookmarks = copy(
+        root = root.filter { it in keep },
+        groups = groups.map { group -> group.copy(paths = group.paths.filter { it in keep }) },
+    )
+}
+
+enum class CalendarViewMode { Day, Month, Year }
+
+data class CalendarUiState(
+    val view: CalendarViewMode = CalendarViewMode.Day,
+    val currentYear: Int = java.time.LocalDate.now().year,
+    val currentMonth: Int = java.time.LocalDate.now().monthValue,
+    val selectedDate: java.time.LocalDate? = null,
+    val previewNoteIndex: Int = 0,
+    val yearPages: List<List<Int>> = buildYearPages(java.time.LocalDate.now().year),
+    val yearPage: Int = findYearPage(
+        buildYearPages(java.time.LocalDate.now().year),
+        java.time.LocalDate.now().year,
+    ),
+    val previewPath: String? = null,
+    val previewText: String = "",
+    val previewLoading: Boolean = false,
+) {
+    val hasPrevYearPage: Boolean get() = yearPage > 0
+    val hasNextYearPage: Boolean get() = yearPage + 1 < yearPages.size
+    fun yearsOnPage(): List<Int> = yearPages.getOrElse(yearPage) { emptyList() }
+}
+
+/**
+ * Explorer preview card: the note shown below the file tree and its text.
+ * [enabled] is the eye-button mode; the feature switch itself lives in
+ * [AppSettings.filePreview].
+ */
+data class FilePreviewUiState(
+    val enabled: Boolean = false,
+    val path: String? = null,
+    val text: String = "",
+    val loading: Boolean = false,
+    /** The card shows an image file instead of markdown text. */
+    val image: Boolean = false,
+)
+
+/**
+ * One inline property field: the rect the canvas painted and the text it
+ * showed. Compose places a text field over exactly this spot while editing.
+ * [index] is -1 for a not-yet-inserted property.
+ */
+data class PropertyInlineUi(
+    val index: Int,
+    val isNew: Boolean,
+    val field: String,
+    val type: String,
+    val items: List<String>,
+    val tag: Boolean,
+    val reserved: Boolean,
+    val assigned: Boolean,
+    val warning: Boolean,
+    val key: String,
+    val value: String,
+    val text: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val fontPx: Float,
+    val cardRgb: Int,
+    /** Bumped when a suggestion replaces the text. */
+    val revision: Int = 0,
+)
+
+/** Long-pressed property row: its text and the anchored context menu rect. */
+data class PropertyContextUi(
+    val index: Int,
+    val key: String,
+    val value: String,
+    val type: String,
+    val assigned: Boolean,
+    val warning: Boolean,
+    val checked: Boolean,
+    val reserved: Boolean,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val fontPx: Float,
+    val cardRgb: Int,
+)
+
+/** Anchor and current type for the Obsidian-style property type menu. */
+data class PropertyTypeMenuUi(
+    val index: Int,
+    val type: String,
+    val inferred: String,
+    val reserved: Boolean,
+    val assigned: Boolean,
+    val warning: Boolean,
+    val checked: Boolean,
+    val value: String,
+    val key: String,
+    val x: Float,
+    val y: Float,
+    val height: Float,
+    val fontPx: Float,
+    val cardRgb: Int,
+)
 
 enum class EditorMode { Source, Preview }
 
@@ -198,7 +380,9 @@ data class UiState(
     val fileQuery: String = "",
     val tabs: List<Tab> = emptyList(),
     val activeTab: Int = -1,
-    val bookmarks: Set<String> = emptySet(),
+    val bookmarks: Bookmarks = Bookmarks(),
+    /** Bookmark group titles that are currently expanded. */
+    val expandedBookmarkGroups: Set<String> = emptySet(),
     val editorMode: EditorMode = EditorMode.Source,
     /** Whether the native editor has undo/redo steps available. */
     val editorCanUndo: Boolean = false,
@@ -207,6 +391,10 @@ data class UiState(
     val markdownText: String = "",
     val drawer: Drawer? = null,
     val drawerMode: DrawerMode = DrawerMode.Files,
+    /** Explorer preview card state (below the file tree). */
+    val filePreview: FilePreviewUiState = FilePreviewUiState(),
+    /** Incremented when the note menu asks for a new property row. */
+    val propertyAddRequest: Long = 0L,
     val settingsOpen: Boolean = false,
     /** Section name inside the settings sheet, or null for the root list. */
     val settingsSection: String? = null,
@@ -234,12 +422,19 @@ data class UiState(
     val stats: DocStats = DocStats(0, 0, 0),
     /** Recently opened notes, most recent first, persisted per vault. */
     val recentFiles: List<RecentEntry> = emptyList(),
+    /** Recently edited notes, most recent first, persisted per vault. */
+    val recentEditedFiles: List<RecentEntry> = emptyList(),
+    /** True when the Recent panel shows edited notes instead of opened ones. */
+    val recentEditedOnly: Boolean = false,
     val history: List<String> = emptyList(),
     val historyIndex: Int = -1,
     val deletePath: String? = null,
     val viewerPath: String? = null,
     val renamePath: String? = null,
     val renameValue: String = "",
+    /** Active tab path being renamed inline inside the header title pill. */
+    val titleRenamePath: String? = null,
+    val titleRenameValue: String = "",
     /** Explorer row being renamed inline, and its current name. */
     val explorerRenamePath: String? = null,
     val explorerRenameValue: String = "",
@@ -254,6 +449,7 @@ data class UiState(
     /** True from process start until the vault and saved tabs are ready. */
     val booting: Boolean = false,
     val focusRequestId: Long = 0L,
+    val calendar: CalendarUiState = CalendarUiState(),
     val message: String? = null,
 )
 

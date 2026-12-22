@@ -20,6 +20,32 @@ fn old_session_without_always_on_top_defaults_to_false() {
 }
 
 #[test]
+fn explorer_preview_header_actions_round_trip_through_session_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("session-state.json"),
+        r#"{"sidebar_width":260.0}"#,
+    )
+    .unwrap();
+    let legacy = crate::state::SessionState::load(dir.path());
+    assert!(!legacy.explorer_preview_header_actions.rename);
+    assert!(!legacy.explorer_preview_header_actions.delete);
+
+    let state = SessionState {
+        explorer_preview_header_actions: crate::views::app_view::note_preview::HeaderActions {
+            rename: true,
+            delete: true,
+        },
+        ..SessionState::default()
+    };
+    state.save(dir.path());
+
+    let loaded = SessionState::load(dir.path());
+    assert!(loaded.explorer_preview_header_actions.rename);
+    assert!(loaded.explorer_preview_header_actions.delete);
+}
+
+#[test]
 fn always_on_top_round_trips_through_session_file() {
     let dir = tempfile::tempdir().unwrap();
     let state = SessionState {

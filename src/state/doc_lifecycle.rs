@@ -87,6 +87,14 @@ impl AppState {
         true
     }
 
+    /// Applies finished background disk scans of large notes (disk hash and
+    /// attachment baseline) so they need not be computed on the open path.
+    pub fn poll_document_scans(&mut self) {
+        for doc in self.documents.values_mut() {
+            doc.try_finish_disk_scan();
+        }
+    }
+
     /// Evicts inactive document buffers from memory using LRU policy.
     /// Documents that are active in any visible leaf are NEVER evicted.
     /// If an inactive document is dirty, it is saved to disk before eviction.

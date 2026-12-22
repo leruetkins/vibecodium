@@ -70,5 +70,17 @@ pub fn frame_border_px(scale_factor: f32) -> f32 {
     scale_factor.round().max(1.0) / scale_factor
 }
 
+/// Places a vertical caret of `device_width` physical pixels centered on
+/// logical coordinate `x`, clamped at `0.0` so column 0 is never clipped.
+///
+/// Growing purely rightward from `x` leaves the preceding glyph's right
+/// sidebearing empty while pushing the whole caret into the next glyph — thin
+/// punctuation (`!`, `,`, `.`) gets almost completely covered.
+pub fn centered_caret(x: f32, device_width: f32, scale_factor: f32) -> (f32, f32) {
+    let w = device_thickness(device_width, scale_factor);
+    let left = snap_x((x - w * 0.5).max(0.0), scale_factor);
+    (left, w)
+}
+
 #[cfg(test)]
 mod tests;

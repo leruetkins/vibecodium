@@ -41,7 +41,7 @@
 
     #[test]
     fn checked_write_with_matching_hash_writes_and_returns_the_new_hash() {
-        let (path, rope) = temp_file("match", "исходная версия");
+        let (path, _rope) = temp_file("match", "исходная версия");
         let loaded_hash = hash_file(&path).unwrap();
 
         let next = crop::Rope::from("новая версия".to_string());

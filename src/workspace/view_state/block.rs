@@ -84,7 +84,9 @@ impl TabSession {
 
         let text = doc.line_text(line);
         let char_count = text.chars().count();
-        if !self.window.word_wrap || self.window.wrap_cols == 0 {
+        if !self.window.word_wrap
+            || (self.window.wrap_cols == 0 && self.window.wrap_shaper.is_none())
+        {
             return vec![(0, 0, char_count, true)];
         }
         let in_code_block = doc
@@ -96,18 +98,29 @@ impl TabSession {
             return vec![(0, 0, char_count, true)];
         }
         let typography = &self.typography_cache;
-        let metrics = crate::markdown::painted_line_metrics(
-            &text,
-            &classified,
-            false,
-            &crate::markdown::InlineReveal::None,
-            &typography.headings,
-        );
-        let ranges = crate::markdown::wrap_line_ranges_painted(
-            &text,
-            &metrics,
-            crate::markdown::wrap_cols_for_line(&classified, typography, self.window.wrap_cols),
-        );
+        let ranges = if let Some(shaper) = self.window.wrap_shaper.as_ref() {
+            crate::markdown::wrap_line_ranges_shaped(
+                &text,
+                &classified,
+                false,
+                &crate::markdown::InlineReveal::None,
+                typography,
+                shaper,
+            )
+        } else {
+            let metrics = crate::markdown::painted_line_metrics(
+                &text,
+                &classified,
+                false,
+                &crate::markdown::InlineReveal::None,
+                &typography.headings,
+            );
+            crate::markdown::wrap_line_ranges_painted(
+                &text,
+                &metrics,
+                crate::markdown::wrap_cols_for_line(&classified, typography, self.window.wrap_cols),
+            )
+        };
         let count = ranges.len();
         ranges
             .into_iter()

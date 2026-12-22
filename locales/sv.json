@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D-grafläge",
-      "graph_3d_mode_desc": "Visa anteckningsgrafen i 3D-perspektiv. Dra bakgrunden för att rotera, höger- eller mittdra för att panorera."
+      "graph_3d_mode_desc": "Visa anteckningsgrafen i 3D-perspektiv. Dra bakgrunden för att rotera, höger- eller mittdra för att panorera.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Markdown-redigerare",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Dölj tomma länksektioner",
           "desc": "Döljer länksektioner utan poster i det kombinerade panelen i högra sidofältet"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Flytta bilagan till rätt mapp",
     "no_matches": "Inga matchningar",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Inga nyligen redigerade filer",
+    "recent_edited_files": "Nyligen redigerad",
+    "recent_edited_files_cleared": "Listan över nyligen redigerade filer har rensats",
+    "recent_edited_only_off": "Filter: alla senaste filer",
+    "recent_edited_only_on": "Filter: nyligen redigerade filer"
   },
   "tabs": {
     "fold_tabs": "Vik flikar",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

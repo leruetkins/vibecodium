@@ -1,6 +1,7 @@
 //! Ctrl+Shift link card: the linked note rendered read-only with the same
 //! per-row markdown renderer the editor uses, including mouse selection and
-//! clipboard copy.
+//! clipboard copy. The same card is placed in the left sidebar by the calendar
+//! and the file explorer preview modes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -20,6 +21,8 @@ use crate::workspace::{EditorViewState, TabId};
 
 const PREVIEW_PAD: f32 = 18.0;
 const CALENDAR_PREVIEW_PAD: f32 = 10.0;
+/// Table text in the narrow explorer card: as small as it can stay readable.
+const EXPLORER_TABLE_FONT_SIZE: f32 = 8.0;
 const PREVIEW_HEADER_H: f32 = 48.0;
 const PREVIEW_SCROLLBAR_LANE: f32 = 14.0;
 
@@ -27,13 +30,20 @@ const PREVIEW_SCROLLBAR_LANE: f32 = 14.0;
 pub(crate) enum PreviewTarget {
     Modal,
     Calendar,
+    Explorer,
 }
 
 impl PreviewTarget {
+    /// Cards placed inside the left sidebar share its measured body bounds.
+    pub(crate) fn is_sidebar(self) -> bool {
+        matches!(self, Self::Calendar | Self::Explorer)
+    }
+
     pub(crate) fn body_id(self) -> &'static str {
         match self {
             Self::Modal => "note-preview-body",
             Self::Calendar => "calendar-note-preview-body",
+            Self::Explorer => "explorer-note-preview-body",
         }
     }
 
@@ -41,6 +51,7 @@ impl PreviewTarget {
         match self {
             Self::Modal => "note-preview-scrollbar",
             Self::Calendar => "calendar-note-preview-scrollbar",
+            Self::Explorer => "explorer-note-preview-scrollbar",
         }
     }
 
@@ -48,6 +59,7 @@ impl PreviewTarget {
         match self {
             Self::Modal => "note-preview-row",
             Self::Calendar => "calendar-note-preview-row",
+            Self::Explorer => "explorer-note-preview-row",
         }
     }
 
@@ -56,6 +68,9 @@ impl PreviewTarget {
             Self::Modal => gpui::ElementId::Name(format!("note-preview-line-{}", v_idx).into()),
             Self::Calendar => {
                 gpui::ElementId::Name(format!("calendar-note-preview-line-{}", v_idx).into())
+            }
+            Self::Explorer => {
+                gpui::ElementId::Name(format!("explorer-note-preview-line-{}", v_idx).into())
             }
         }
     }
@@ -69,12 +84,13 @@ pub struct NotePreviewState {
     pub doc: DocumentBuffer,
     pub view: EditorViewState,
     pub scroll_top: f64,
-    table_layouts: RefCell<HashMap<usize, (u64, Arc<super::TableLayout>)>>,
+    pub(crate) table_layouts: RefCell<HashMap<usize, (u64, Arc<super::TableLayout>)>>,
     pub is_mouse_selecting: bool,
     pub drag_started: bool,
     pub mouse_down: Option<(f32, f32)>,
     pub(crate) body_bounds: Rc<Cell<(f32, f32, f32, f32)>>,
     pub(crate) source_file_tree_version: u64,
+    pub(crate) source_doc_id: Option<DocumentId>,
     pub(crate) source_doc_version: Option<u64>,
 }
 
@@ -256,7 +272,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> bool {
         let clean = crate::markdown::clean_link_url(raw_url);
-        if clean.is_empty() || is_external(&clean) {
+        if clean.is_empty() || is_external(&clean) || crate::ipc::is_vibecodium_url(&clean) {
             return false;
         }
         let (path_part, fragment) = split_link_target(&clean);
@@ -294,6 +310,7 @@ impl AppView {
         match target {
             PreviewTarget::Modal => self.note_preview.as_ref(),
             PreviewTarget::Calendar => self.calendar_note_preview.as_ref(),
+            PreviewTarget::Explorer => self.explorer_note_preview.as_ref(),
         }
     }
 
@@ -301,13 +318,27 @@ impl AppView {
         match target {
             PreviewTarget::Modal => self.note_preview.as_mut(),
             PreviewTarget::Calendar => self.calendar_note_preview.as_mut(),
+            PreviewTarget::Explorer => self.explorer_note_preview.as_mut(),
         }
+    }
+
+    pub(crate) fn preview_doc(&self, target: PreviewTarget) -> Option<&DocumentBuffer> {
+        let state = self.preview_state(target)?;
+        if let Some(doc_id) = state.source_doc_id {
+            if self.state.is_document_loaded(doc_id) {
+                if let Some(doc) = self.state.documents.get(&doc_id) {
+                    return Some(doc);
+                }
+            }
+        }
+        Some(&state.doc)
     }
 
     fn preview_drag(&self, target: PreviewTarget) -> crate::views::scrollbar::ScrollbarDrag {
         match target {
             PreviewTarget::Modal => self.note_preview_scrollbar_drag,
             PreviewTarget::Calendar => self.calendar_preview_scrollbar_drag,
+            PreviewTarget::Explorer => self.explorer_preview_scrollbar_drag,
         }
     }
 
@@ -317,7 +348,7 @@ impl AppView {
     ) -> crate::settings::EditorTypography {
         match target {
             PreviewTarget::Modal => self.editor_typography(),
-            PreviewTarget::Calendar => {
+            PreviewTarget::Calendar | PreviewTarget::Explorer => {
                 let mut compact = self.config.editor.clone();
                 compact.font.font_size_base = 12;
                 compact.line_height = compact.line_height.min(1.35);
@@ -329,7 +360,14 @@ impl AppView {
                 compact.headings.h4.font_size = compact.headings.h4.font_size.min(14);
                 compact.headings.h5.font_size = compact.headings.h5.font_size.min(13);
                 compact.headings.h6.font_size = compact.headings.h6.font_size.min(12);
-                crate::settings::EditorTypography::from_editor(&compact)
+                let typography = crate::settings::EditorTypography::from_editor(&compact);
+                if target == PreviewTarget::Explorer {
+                    // The narrow explorer card gives tables the smallest text
+                    // that still reads; their rows shrink with it.
+                    typography.with_table_font_size(EXPLORER_TABLE_FONT_SIZE)
+                } else {
+                    typography
+                }
             }
         }
     }
@@ -345,16 +383,16 @@ impl AppView {
         match target {
             PreviewTarget::Modal => &mut self.note_preview_scrollbar_drag,
             PreviewTarget::Calendar => &mut self.calendar_preview_scrollbar_drag,
+            PreviewTarget::Explorer => &mut self.explorer_preview_scrollbar_drag,
         }
     }
 
     fn preview_layout_for(&self, target: PreviewTarget, window: &Window) -> PreviewLayout {
         match target {
             PreviewTarget::Modal => preview_layout(window),
-            PreviewTarget::Calendar => {
+            PreviewTarget::Calendar | PreviewTarget::Explorer => {
                 let (bx, by, bw, bh) = self
-                    .calendar_note_preview
-                    .as_ref()
+                    .preview_state(target)
                     .map(|s| s.body_bounds.get())
                     .unwrap_or((0.0, 0.0, 0.0, 0.0));
                 let fallback_w = (self.sidebar_width - 36.0).max(120.0);
@@ -388,13 +426,48 @@ impl AppView {
         fragment: Option<&str>,
         source_file_tree_version: u64,
     ) -> Option<NotePreviewState> {
-        let full = self.preview_document(path)?;
-        let source_doc_version = self.preview_document_version(path);
         let title = path
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or("")
             .to_string();
+        let live_doc_id = self
+            .state
+            .find_document_by_path(path)
+            .filter(|&id| self.state.is_document_loaded(id));
+
+        if fragment.is_none() {
+            if let Some(doc_id) = live_doc_id {
+                let source = self.state.documents.get(&doc_id)?;
+                let doc = DocumentBuffer::new(
+                    doc_id,
+                    path.to_path_buf(),
+                    title.clone(),
+                    String::new(),
+                    source.version,
+                );
+                let view = EditorViewState::new(TabId::new(), doc_id);
+                return Some(NotePreviewState {
+                    path: path.to_path_buf(),
+                    title,
+                    section: None,
+                    doc,
+                    view,
+                    scroll_top: 0.0,
+                    table_layouts: RefCell::new(HashMap::new()),
+                    is_mouse_selecting: false,
+                    drag_started: false,
+                    mouse_down: None,
+                    body_bounds: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
+                    source_file_tree_version,
+                    source_doc_id: Some(doc_id),
+                    source_doc_version: Some(source.version),
+                });
+            }
+        }
+
+        let full = self.preview_document(path)?;
+        let source_doc_version = self.preview_document_version(path);
         let (doc, section) = match fragment.and_then(|fragment| find_heading_section(&full, fragment))
         {
             Some(section) => {
@@ -417,6 +490,7 @@ impl AppView {
             mouse_down: None,
             body_bounds: Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0))),
             source_file_tree_version,
+            source_doc_id: None,
             source_doc_version,
         })
     }
@@ -469,7 +543,7 @@ impl AppView {
     /// note.
     pub(crate) fn link_target_exists(&self, raw_url: &str) -> bool {
         let clean = crate::markdown::clean_link_url(raw_url);
-        if clean.is_empty() || is_external(&clean) {
+        if clean.is_empty() || is_external(&clean) || crate::ipc::is_vibecodium_url(&clean) {
             return true;
         }
         let (path_part, _fragment) = split_link_target(&clean);
@@ -502,6 +576,9 @@ impl AppView {
     pub(crate) fn handle_note_preview_link(&mut self, raw_url: &str, cx: &mut Context<Self>) {
         let clean = crate::markdown::clean_link_url(raw_url);
         if clean.is_empty() {
+            return;
+        }
+        if self.handle_vibecodium_url(&clean, cx) {
             return;
         }
         if is_external(&clean) {
@@ -552,8 +629,11 @@ impl AppView {
             return;
         }
         if ctrl && (key == "c" || key == "с") {
-            if let Some(state) = self.note_preview.as_ref() {
-                if let Some(text) = state.view.selected_text(&state.doc) {
+            if let (Some(state), Some(doc)) = (
+                self.note_preview.as_ref(),
+                self.preview_doc(PreviewTarget::Modal),
+            ) {
+                if let Some(text) = state.view.selected_text(doc) {
                     if !text.is_empty() {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                     }
@@ -562,8 +642,16 @@ impl AppView {
             return;
         }
         if ctrl && (key == "a" || key == "ф") {
+            let live_doc_id = self
+                .note_preview
+                .as_ref()
+                .and_then(|s| s.source_doc_id)
+                .filter(|&id| self.state.is_document_loaded(id));
             if let Some(state) = self.note_preview.as_mut() {
-                state.view.select_all(&state.doc);
+                let doc = live_doc_id
+                    .and_then(|id| self.state.documents.get(&id))
+                    .unwrap_or(&state.doc);
+                state.view.select_all(doc);
                 cx.notify();
             }
         }
@@ -590,24 +678,81 @@ impl AppView {
     ) {
         let layout = self.preview_layout_for(target, window);
         let typography = self.preview_typography(target);
-        let wrap_cols = {
-            let char_w = self.preview_char_width(target, cx).max(1.0);
-            ((layout.content_w / char_w).floor() as usize).max(8)
+        let preview_cell_w = self.preview_char_width(target, cx).max(1.0);
+        let wrap_cols = ((layout.content_w / preview_cell_w).floor() as usize).max(8);
+        // The preview paints through the same row renderer as the editor, so
+        // its rows must be wrapped by the same glyph widths and font families.
+        let wrap_shaper = crate::markdown::WrapShaper {
+            text_system: window.text_system().clone(),
+            editor_font: self.editor_font_family(),
+            code_font: self.code_font_family(),
+            max_width_px: layout.content_w,
+            base_cell_w: preview_cell_w,
+            scale_factor: window.scale_factor(),
         };
+        let live_doc_id = self
+            .preview_state(target)
+            .and_then(|s| s.source_doc_id)
+            .filter(|&id| self.state.is_document_loaded(id));
+        let table_font = self.table_font_family();
+        let table_char_w = Self::resolve_table_char_width(
+            window.text_system(),
+            &table_font,
+            &typography,
+            preview_cell_w,
+        );
+        if let Some(doc_id) = live_doc_id {
+            let state = match target {
+                PreviewTarget::Modal => self.note_preview.as_mut(),
+                PreviewTarget::Calendar => self.calendar_note_preview.as_mut(),
+                PreviewTarget::Explorer => self.explorer_note_preview.as_mut(),
+            };
+            let Some(state) = state else {
+                return;
+            };
+            let Some(doc) = self.state.documents.get_mut(&doc_id) else {
+                return;
+            };
+            let anchor_line = state
+                .view
+                .line_at_doc_y(doc.line_index.lines(), state.scroll_top);
+            ensure_preview_window(
+                &mut state.view,
+                &state.table_layouts,
+                doc,
+                wrap_cols,
+                &typography,
+                anchor_line,
+                wrap_shaper.clone(),
+                window.text_system(),
+                &table_font,
+                table_char_w,
+                preview_cell_w,
+                layout.content_w,
+            );
+            let max = Self::editor_max_scroll(state.view.total_height(), f64::from(layout.body_h));
+            state.scroll_top = state.scroll_top.clamp(0.0, max);
+            return;
+        }
         let Some(state) = self.preview_state_mut(target) else {
             return;
         };
         let anchor_line = state
             .view
             .line_at_doc_y(state.doc.line_index.lines(), state.scroll_top);
-        state.view.viewport.offset = anchor_line;
-        state.view.ensure_visual_cache_with_headings(
+        ensure_preview_window(
+            &mut state.view,
+            &state.table_layouts,
             &mut state.doc,
-            true,
             wrap_cols,
-            Some(&typography),
+            &typography,
             anchor_line,
-            true,
+            wrap_shaper,
+            window.text_system(),
+            &table_font,
+            table_char_w,
+            preview_cell_w,
+            layout.content_w,
         );
         let max = Self::editor_max_scroll(state.view.total_height(), f64::from(layout.body_h));
         state.scroll_top = state.scroll_top.clamp(0.0, max);
@@ -699,8 +844,71 @@ impl AppView {
 
 }
 
+/// Builds the preview card's row window and hands the row geometry the same
+/// per-column table budgets the card paints with. The budgets need the window
+/// range, which only exists after the first build, so a changed budget
+/// rebuilds the heights once in the same frame — otherwise a wrapped cell
+/// claims a one-line row and the text spills out of it.
+#[allow(clippy::too_many_arguments)]
+fn ensure_preview_window(
+    view: &mut EditorViewState,
+    table_layouts: &RefCell<HashMap<usize, (u64, Arc<super::TableLayout>)>>,
+    doc: &mut DocumentBuffer,
+    wrap_cols: usize,
+    typography: &crate::settings::EditorTypography,
+    anchor_line: usize,
+    wrap_shaper: crate::markdown::WrapShaper,
+    text_system: &gpui::WindowTextSystem,
+    table_font: &gpui::SharedString,
+    table_char_w: f32,
+    base_cell_w: f32,
+    content_w: f32,
+) {
+    view.viewport.offset = anchor_line;
+    view.wrap_shaper = Some(wrap_shaper);
+    view.ensure_visual_cache_with_headings(
+        doc,
+        true,
+        wrap_cols,
+        Some(typography),
+        anchor_line,
+        true,
+    );
+    // `table_room_px` is the room the window will paint with after this build.
+    let room = (wrap_cols as f32 * base_cell_w).max(160.0);
+    let (cols, overflow) = AppView::collect_table_cell_cols_for_range(
+        table_layouts,
+        text_system,
+        doc,
+        view.window.start_line,
+        view.window.end_line,
+        table_font,
+        &HashMap::new(),
+        table_char_w,
+        room,
+        content_w,
+        typography,
+    );
+    let cols_changed = view.set_table_cell_cols(cols);
+    let overflow_changed = view.set_table_h_overflow(overflow);
+    if cols_changed || overflow_changed {
+        view.ensure_visual_cache_with_headings(
+            doc,
+            true,
+            wrap_cols,
+            Some(typography),
+            anchor_line,
+            true,
+        );
+    }
+}
+
 mod interact;
+mod menu;
 mod render;
+pub(super) mod sync;
+
+pub(crate) use menu::{HeaderActions, HeaderMenuState};
 
 #[cfg(test)]
 mod tests;

@@ -362,6 +362,27 @@
     }
 
     #[test]
+    fn vibecodium_settings_links_parse_in_bare_angle_and_markdown_forms() {
+        let input = "настройки vibecodium://settings/editor.heading6, <vibecodium://settings/editor> и [H6](vibecodium://settings/editor.heading6)";
+        let spans = parse_inline_syntax_spans(input);
+        let links: Vec<(&str, &str)> = spans
+            .iter()
+            .filter_map(|span| match span {
+                SyntaxSpan::Link { text, url } => Some((text.as_str(), url.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                ("vibecodium://settings/editor.heading6", "vibecodium://settings/editor.heading6"),
+                ("vibecodium://settings/editor", "vibecodium://settings/editor"),
+                ("H6", "vibecodium://settings/editor.heading6"),
+            ]
+        );
+    }
+
+    #[test]
     fn bare_url_detection_skips_code_markdown_links_and_word_tails() {
         let input = "`https://code.io` nothttps://x.io, [https://label.io](https://target.io)";
         let spans = parse_inline_syntax_spans(input);
@@ -2570,4 +2591,190 @@
         assert_eq!(index.total(), 48.0);
         // A zero-height row is still a row: the index can be addressed by it.
         assert_eq!(index.top_of(2), 24.0);
+    }
+
+    /// A proportional font has no cell width: wrapping by `advance('x')`
+    /// columns lets long Cyrillic/uppercase lines run past the right edge and
+    /// get clipped. The shaped wrapper must break every row inside the pixel
+    /// budget it was given.
+    #[test]
+    fn shaped_wrap_fits_proportional_glyphs_into_the_pixel_budget() {
+        gpui::Application::new().run(|cx: &mut gpui::App| {
+            crate::fonts::register_embedded_fonts(cx);
+            let _ = cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+                let max_w = 420.0;
+                let font: gpui::SharedString = "Inter".into();
+                let typography = crate::settings::EditorTypography::reference();
+                let font_size = typography.base_font_size;
+                let shaper = WrapShaper {
+                    text_system: window.text_system().clone(),
+                    editor_font: font.clone(),
+                    code_font: font.clone(),
+                    max_width_px: max_w,
+                    base_cell_w: 7.7,
+                    scale_factor: 1.0,
+                };
+                let line = "Перенос строки должен происходить по настоящей ширине глифов, \
+                            а не по клеткам буквы x — иначе хвост строки вылезает за край \
+                            и обрезается контейнером строки.";
+                let kind = classify_line(line, None);
+                let ranges = wrap_line_ranges_shaped(
+                    line,
+                    &kind,
+                    false,
+                    &InlineReveal::None,
+                    &typography,
+                    &shaper,
+                );
+
+                let chars: Vec<char> = line.chars().collect();
+                assert!(ranges.len() > 1, "a long proportional line must wrap");
+                assert_eq!(ranges[0].0, 0);
+                assert_eq!(ranges[ranges.len() - 1].1, chars.len());
+                for pair in ranges.windows(2) {
+                    assert_eq!(pair[0].1, pair[1].0, "rows must cover the line exactly once");
+                }
+                for &(start, end) in &ranges {
+                    let text: String = chars[start..end].iter().collect();
+                    let run = gpui::TextRun {
+                        len: text.len(),
+                        font: gpui::font(font.clone()),
+                        color: Default::default(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let shaped = window.text_system().layout_line(&text, gpui::px(font_size), &[run], None);
+                    let width = f32::from(shaped.width);
+                    assert!(
+                        width <= max_w + 0.5,
+                        "row {text:?} is {width} px wide, over the {max_w} px budget"
+                    );
+                }
+
+                // Bullet list with bold Cyrillic and separate code font (`Segoe UI` 16px
+                // body + `Consolas` 14px code) at 175% DPI: every wrapped row including
+                // its prefix box must stay inside `max_width_px`.
+                let mut editor_cfg = crate::settings::EditorSettings::default();
+                editor_cfg.font.font_family = "Segoe UI".to_string();
+                editor_cfg.font.font_size_base = 16;
+                editor_cfg.code_font_family = Some("Consolas".to_string());
+                editor_cfg.code_font_size = Some(14);
+                let mixed_typography = crate::settings::EditorTypography::from_editor(&editor_cfg);
+                let mixed_max_w = 881.0;
+                let segoe_shaper = WrapShaper {
+                    text_system: window.text_system().clone(),
+                    editor_font: "Segoe UI".into(),
+                    code_font: "Consolas".into(),
+                    max_width_px: mixed_max_w,
+                    base_cell_w: f32::from(
+                        window
+                            .text_system()
+                            .advance(
+                                window.text_system().resolve_font(&gpui::font("Segoe UI")),
+                                gpui::px(16.0),
+                                'x',
+                            )
+                            .map(|s| s.width)
+                            .unwrap_or(gpui::px(7.3)),
+                    ),
+                    scale_factor: 1.75,
+                };
+                let bullet_line = "- Мы контролируем оба конца: не зависим от того, что примет стоковый RealVNC Viewer, и можем менять формат под задачу.";
+                let bullet_kind = classify_line(bullet_line, None);
+                let bullet_ranges = wrap_line_ranges_shaped(
+                    bullet_line,
+                    &bullet_kind,
+                    false,
+                    &InlineReveal::None,
+                    &mixed_typography,
+                    &segoe_shaper,
+                );
+                assert!(bullet_ranges.len() >= 2, "bullet line in Segoe UI 16px must wrap at 881px");
+                for (sub_idx, &(cs, ce)) in bullet_ranges.iter().enumerate() {
+                    let vr = VisualRow {
+                        line_idx: 0,
+                        sub_idx,
+                        is_last_sub: sub_idx + 1 == bullet_ranges.len(),
+                        char_start: cs,
+                        char_end: ce,
+                    };
+                    let painted = row_painted_text(
+                        bullet_line,
+                        &bullet_kind,
+                        &vr,
+                        false,
+                        &InlineReveal::None,
+                        &mixed_typography.headings,
+                    );
+                    let prefix = row_prefix_geometry(
+                        window.text_system(),
+                        bullet_line,
+                        &bullet_kind,
+                        sub_idx,
+                        false,
+                        &InlineReveal::None,
+                        &segoe_shaper.editor_font,
+                        mixed_typography.base_font_size,
+                        segoe_shaper.base_cell_w,
+                        segoe_shaper.scale_factor,
+                    );
+                    let p_cols = prefix.as_ref().map_or(0, |p| p.cols);
+                    let p_w = prefix.as_ref().map_or(0.0, |p| p.total_w);
+                    let (full_text, prefix_bytes, runs) =
+                        build_painted_runs(&painted.segments, p_cols, &segoe_shaper.editor_font);
+                    let shaped = window.text_system().layout_line(
+                        &full_text[prefix_bytes..],
+                        gpui::px(mixed_typography.base_font_size),
+                        &runs,
+                        None,
+                    );
+                    let row_w = p_w + f32::from(shaped.width);
+                    assert!(
+                        row_w <= mixed_max_w + 0.5,
+                        "Segoe UI bullet sub {sub_idx} is {row_w} px wide, over {mixed_max_w} px"
+                    );
+                }
+
+                // Code line must wrap against `Consolas` 14px, not `Segoe UI` 16px `'x'`.
+                let code_line = "const SAMPLE: &str = \"0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz\";";
+                let code_kind = classify_line(code_line, Some((CodeBlockKind::InsideCode, Some("rust"))));
+                let code_ranges = wrap_line_ranges_shaped(
+                    code_line,
+                    &code_kind,
+                    false,
+                    &InlineReveal::None,
+                    &mixed_typography,
+                    &segoe_shaper,
+                );
+                assert!(code_ranges.len() >= 2, "long code line must wrap under Consolas 14px at 881px");
+                let code_chars: Vec<char> = code_line.chars().collect();
+                for &(cs, ce) in &code_ranges {
+                    let slice: String = code_chars[cs..ce].iter().collect();
+                    let run = gpui::TextRun {
+                        len: slice.len(),
+                        font: gpui::font("Consolas"),
+                        color: Default::default(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let shaped = window.text_system().layout_line(&slice, gpui::px(14.0), &[run], None);
+                    let width = f32::from(shaped.width);
+                    assert!(
+                        width <= mixed_max_w + 0.5,
+                        "code sub {slice:?} is {width} px wide under Consolas 14px, over {mixed_max_w} px"
+                    );
+                }
+                cx.quit();
+                use gpui::AppContext;
+                struct DummyView;
+                impl gpui::Render for DummyView {
+                    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                        gpui::div()
+                    }
+                }
+                cx.new(|_| DummyView)
+            });
+        });
     }

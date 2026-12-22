@@ -119,6 +119,10 @@ fn cleanup_keeps_both_drafts_and_drops_an_outdated_accurate_model() {
     assert_eq!(missing_bytes(root, Tier::Accurate, false), 0);
     fs::remove_dir_all(root.join(ENGINE_FOLDER)).unwrap();
     tidy(root);
-    assert_eq!(installed(root, false), None);
-    assert_eq!(missing_bytes(root, Tier::Accurate, false), engine.archive.bytes, "models must stay when only the engine is removed");
+    if let Some(archive) = engine.archive.as_ref() {
+        assert_eq!(installed(root, false), None);
+        assert_eq!(missing_bytes(root, Tier::Accurate, false), archive.bytes, "models must stay when only the engine is removed");
+    } else {
+        assert_eq!(installed(root, false), Some(Tier::Accurate), "a bundled engine does not need the engine folder");
+    }
 }

@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D 圖譜模式",
-      "graph_3d_mode_desc": "以 3D 透視模式顯示筆記圖譜。拖曳空白處旋轉，右鍵或中鍵拖曳平移，可在右下角隨時切換 2D/3D。"
+      "graph_3d_mode_desc": "以 3D 透視模式顯示筆記圖譜。拖曳空白處旋轉，右鍵或中鍵拖曳平移，可在右下角隨時切換 2D/3D。",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "降價編輯器",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "隱藏空的連結分組",
           "desc": "在右側邊欄的合併面板中隱藏沒有條目的連結分組"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "將附件移至正確的資料夾",
     "no_matches": "沒有匹配項",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "沒有最近編輯過的文件",
+    "recent_edited_files": "最近編輯的",
+    "recent_edited_files_cleared": "最近編輯的文件清單被清除",
+    "recent_edited_only_off": "過濾器：所有最近的文件",
+    "recent_edited_only_on": "過濾器：最近編輯的文件"
   },
   "tabs": {
     "fold_tabs": "折疊標籤",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

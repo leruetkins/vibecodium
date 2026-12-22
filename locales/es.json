@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "Modo de grafo 3D",
-      "graph_3d_mode_desc": "Mostrar el grafo de notas en perspectiva 3D. Arrastra el fondo para rotar, botón derecho o central para desplazar."
+      "graph_3d_mode_desc": "Mostrar el grafo de notas en perspectiva 3D. Arrastra el fondo para rotar, botón derecho o central para desplazar.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Editor de rebajas",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Ocultar secciones de enlaces vacías",
           "desc": "Oculta las secciones de enlaces sin entradas en el panel combinado de la barra lateral derecha"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Mover el archivo adjunto a la carpeta adecuada",
     "no_matches": "No hay coincidencias",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "No hay archivos editados recientemente",
+    "recent_edited_files": "Editado recientemente",
+    "recent_edited_files_cleared": "Lista de archivos editados recientemente borrada",
+    "recent_edited_only_off": "Filtro: todos los archivos recientes",
+    "recent_edited_only_on": "Filtro: archivos editados recientemente"
   },
   "tabs": {
     "fold_tabs": "Pestañas plegables",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

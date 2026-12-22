@@ -432,6 +432,16 @@
     }
 
     #[test]
+    fn test_format_daily_time_heading() {
+        let now = sample_time();
+        assert_eq!(format_daily_time_text("HH:mm", now), "09:05");
+        assert_eq!(format_daily_time_text("  ", now), "09:05");
+        assert_eq!(format_daily_time_heading("HH:mm", now), "## 09:05");
+        assert_eq!(format_daily_time_heading("  ", now), "## 09:05");
+        assert_eq!(format_daily_time_heading("HH:mm:ss", now), "## 09:05:07");
+    }
+
+    #[test]
     fn test_editor_code_font_family_setting() {
         let mut config = AppConfig::default();
         assert_eq!(config.editor.code_font_family, None);

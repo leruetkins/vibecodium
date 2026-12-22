@@ -40,7 +40,9 @@ impl Default for SessionState {
             expanded_bookmark_groups: HashSet::new(),
             recent_files: crate::views::sidebar::recent_files::RecentFilesData::default(),
             recent_files_sort_order: crate::views::sidebar::recent_files::RecentFilesSortOrder::default(),
+            recent_files_edited_only: false,
             graph_scale: default_graph_scale(),
+            explorer_preview_header_actions: Default::default(),
         }
     }
 }

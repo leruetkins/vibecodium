@@ -376,6 +376,9 @@ impl AppState {
             // echoes and pointless re-reads with two cheap checks before any
             // read. Unknown hash ("not reconciled yet") must not block a
             // reload — the on-disk content is authoritative for a clean doc.
+            if let Some(doc) = self.documents.get_mut(&doc_id) {
+                doc.finish_disk_scan();
+            }
             let known_hash = self.documents.get(&doc_id).and_then(|d| d.disk_hash.clone());
             let known_stamp = self.documents.get(&doc_id).and_then(|d| d.disk_stamp);
             if let Some(stamp) = crate::save_manager::file_stamp(path) {
@@ -512,7 +515,12 @@ impl AppState {
             .chain(self.doc_meta.values().map(|m| m.path.clone()))
             .collect();
         if let Some(ws) = &self.workspace_path {
-            for item in &self.recent_files.recent_files {
+            for item in self
+                .recent_files
+                .recent_files
+                .iter()
+                .chain(&self.recent_files.recent_edited_files)
+            {
                 let p = Path::new(&item.path);
                 let abs = if p.is_absolute() { p.to_path_buf() } else { ws.join(p) };
                 tracked_paths.push(abs);

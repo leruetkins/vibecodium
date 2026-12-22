@@ -77,6 +77,14 @@ impl SyncService {
         self.shared.lock().memory.done
     }
 
+    pub fn errors(&self) -> Vec<crate::sync::SyncFailure> {
+        self.shared.lock().failures.clone()
+    }
+
+    pub fn log_path(&self, root: &Path) -> PathBuf {
+        self.shared.log_path(root)
+    }
+
     pub fn due(&self) -> Option<Instant> {
         let state = self.shared.lock();
         let waiting = state.vault.is_some()

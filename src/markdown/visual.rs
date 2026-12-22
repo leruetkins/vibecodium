@@ -303,6 +303,29 @@ pub fn build_visual_rows_canonical(
     source_mode: bool,
     is_table_row: impl Fn(usize) -> bool,
 ) -> Vec<VisualRow> {
+    build_visual_rows_canonical_shaped(
+        lines,
+        code_states,
+        word_wrap,
+        wrap_cols,
+        typography,
+        source_mode,
+        None,
+        is_table_row,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_visual_rows_canonical_shaped(
+    lines: &[&str],
+    code_states: &[Option<CodeBlockState>],
+    word_wrap: bool,
+    wrap_cols: usize,
+    typography: Option<&crate::settings::EditorTypography>,
+    source_mode: bool,
+    wrap_shaper: Option<&crate::markdown::WrapShaper>,
+    is_table_row: impl Fn(usize) -> bool,
+) -> Vec<VisualRow> {
     let mut visual_rows = Vec::new();
     let default_typography = crate::settings::EditorTypography::reference();
     let typography = typography.unwrap_or(&default_typography);
@@ -319,10 +342,20 @@ pub fn build_visual_rows_canonical(
             classify_line(line, state.map(|s| (s.kind, s.lang.as_deref())))
         };
         let ranges = if is_table_row(line_idx)
-            || !(word_wrap && wrap_cols > 0)
+            || !(word_wrap && (wrap_cols > 0 || wrap_shaper.is_some_and(|s| s.max_width_px > 0.0)))
             || line_never_wraps(&classified)
         {
             vec![(0, line.chars().count())]
+        } else if let Some(shaper) = wrap_shaper {
+            let reveal = if source_mode { InlineReveal::All } else { InlineReveal::None };
+            crate::markdown::wrap_line_ranges_shaped(
+                line,
+                &classified,
+                source_mode,
+                &reveal,
+                typography,
+                shaper,
+            )
         } else {
             let metrics = painted_line_metrics(
                 line,

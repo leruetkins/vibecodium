@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D 그래프 모드",
-      "graph_3d_mode_desc": "노트 그래프를 3D 원근 모드로 표시합니다. 빈 공간 드래그로 회전, 오른쪽/가운데 드래그로 이동하며 우측 하단에서 2D/3D를 전환할 수 있습니다."
+      "graph_3d_mode_desc": "노트 그래프를 3D 원근 모드로 표시합니다. 빈 공간 드래그로 회전, 오른쪽/가운데 드래그로 이동하며 우측 하단에서 2D/3D를 전환할 수 있습니다.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "마크다운 편집기",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "빈 링크 섹션 숨기기",
           "desc": "오른쪽 사이드바의 통합 패널에서 항목이 없는 링크 섹션을 숨깁니다"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "첨부 파일을 적절한 폴더로 이동",
     "no_matches": "일치하는 항목 없음",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "최근에 수정된 파일이 없습니다.",
+    "recent_edited_files": "최근에 편집됨",
+    "recent_edited_files_cleared": "최근 수정된 파일 목록이 삭제되었습니다.",
+    "recent_edited_only_off": "필터: 모든 최근 파일",
+    "recent_edited_only_on": "필터: 최근에 편집된 파일"
   },
   "tabs": {
     "fold_tabs": "접이식 탭",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

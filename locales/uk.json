@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D-режим графа",
-      "graph_3d_mode_desc": "Показувати граф нотаток у 3D-перспективі. Обертання — лівою кнопкою по фону, панорамування — правою або середньою; перемикач 2D/3D у правому нижньому куті."
+      "graph_3d_mode_desc": "Показувати граф нотаток у 3D-перспективі. Обертання — лівою кнопкою по фону, панорамування — правою або середньою; перемикач 2D/3D у правому нижньому куті.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Редактор розмітки",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Приховувати порожні розділи посилань",
           "desc": "Приховувати розділи посилань без записів в об'єднаному блоці правої панелі"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Перемістити вкладення у відповідну папку",
     "no_matches": "Немає збігів",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Немає нещодавно відредагованих файлів",
+    "recent_edited_files": "Нещодавно відредагований",
+    "recent_edited_files_cleared": "Список нещодавно відредагованих файлів очищено",
+    "recent_edited_only_off": "Фільтр: усі останні файли",
+    "recent_edited_only_on": "Фільтр: останні редаговані файли"
   },
   "tabs": {
     "fold_tabs": "Складні вкладки",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

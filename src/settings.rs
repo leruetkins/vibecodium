@@ -433,6 +433,9 @@ pub struct UiSettings {
     pub language: String,
     pub primary_color: String,
     pub sidebar_smart_scroll: bool,
+    /// Read-only preview card below the file tree: a single click previews a
+    /// note, a double click opens it in the editor.
+    pub explorer_preview: bool,
     pub swap_tab_bar_buttons: bool,
     /// Draw a hairline frame around the window while it is not maximized.
     pub window_border: bool,
@@ -463,6 +466,7 @@ impl Default for UiSettings {
             language: String::new(),
             primary_color: String::new(),
             sidebar_smart_scroll: false,
+            explorer_preview: false,
             swap_tab_bar_buttons: true,
             window_border: true,
             window_shadow: true,
@@ -927,6 +931,23 @@ pub fn daily_note_file_stem(format: &str, now: time::OffsetDateTime) -> String {
     }
 }
 
+/// Formats the current time using `time_format` (defaulting to `"HH:mm"` when empty).
+pub fn format_daily_time_text(time_format: &str, now: time::OffsetDateTime) -> String {
+    let fmt = if time_format.trim().is_empty() {
+        "HH:mm"
+    } else {
+        time_format.trim()
+    };
+    format_moment_datetime(fmt, now)
+}
+
+/// Formats a Markdown heading (`## <time>`) for an entry in today's daily note
+/// using the configured `time_format` (defaulting to `"HH:mm"` when empty).
+pub fn format_daily_time_heading(time_format: &str, now: time::OffsetDateTime) -> String {
+    let formatted = format_daily_time_text(time_format, now);
+    format!("## {formatted}")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ImagesSettings {
@@ -1016,6 +1037,9 @@ pub struct SyncSettings {
     /// workspace directory name.
     #[serde(default)]
     pub remote_folder: Option<String>,
+    /// Writes a detailed diagnostic log of every sync pass to a file.
+    #[serde(default)]
+    pub verbose_log: bool,
 }
 
 impl Default for SyncSettings {
@@ -1026,6 +1050,7 @@ impl Default for SyncSettings {
             history: true,
             interval: 300,
             remote_folder: None,
+            verbose_log: false,
         }
     }
 }
@@ -1287,6 +1312,23 @@ pub static SETTINGS: &[SettingDescriptor] = &[
         title_key: "settings.registry.ui.sidebarSmartScroll.title",
         desc_key: "settings.registry.ui.sidebarSmartScroll.desc",
         keywords: &["sidebar", "scroll", "сайдбар", "прокрутка", "проводник"],
+        aliases: &[],
+        setting_type: SettingType::Bool,
+    },
+    SettingDescriptor {
+        id: "ui.explorerPreview",
+        tab_id: "ui",
+        title_key: "settings.registry.ui.explorerPreview.title",
+        desc_key: "settings.registry.ui.explorerPreview.desc",
+        keywords: &[
+            "preview",
+            "explorer",
+            "files",
+            "превью",
+            "предпросмотр",
+            "проводник",
+            "файлы",
+        ],
         aliases: &[],
         setting_type: SettingType::Bool,
     },

@@ -1,7 +1,5 @@
-use super::capture::{self, Capture, Chosen, Feed, Signal, Source};
+use super::capture::{self, Capture, Chosen, DeviceId, Feed, Signal, Source};
 use crate::speech::Session;
-use cpal::DeviceId;
-use cpal::traits::DeviceTrait;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
@@ -67,11 +65,16 @@ impl<'a> Live<'a> {
             .collect()
     }
 
-    /// Updates peak meters or drops broken streams; returns `true` if a stream broke.
-    pub(super) fn record(&mut self, signal: &Signal) -> bool {
+    pub(super) fn hear(&mut self, signal: &Signal) {
+        if let Signal::Sound(feed, samples) = signal {
+            self.peaks[feed.lane] = samples.iter().fold(self.peaks[feed.lane], |peak, sample| peak.max(sample.abs()));
+        }
+    }
+
+    pub(super) fn feed(&mut self, signal: Signal, session: &mut Session) -> bool {
         match signal {
             Signal::Sound(feed, samples) => {
-                self.peaks[feed.lane] = samples.iter().fold(self.peaks[feed.lane], |peak, sample| peak.max(sample.abs()));
+                session.push(feed.lane, feed.index, &samples);
                 false
             }
             Signal::Broken(feed) => {
@@ -81,14 +84,6 @@ impl<'a> Live<'a> {
                 true
             }
         }
-    }
-
-    pub(super) fn take(&mut self, signal: Signal, session: &mut Session) -> bool {
-        let broken = self.record(&signal);
-        if let Signal::Sound(feed, samples) = signal {
-            session.push(feed.lane, feed.index, &samples);
-        }
-        broken
     }
 
     /// Reconciles live streams with connected devices: opens newly plugged
@@ -107,7 +102,7 @@ impl<'a> Live<'a> {
 
     fn sync(&mut self, lane: usize, source: Source) -> (Vec<(usize, u32)>, Option<String>) {
         let devices = capture::devices(source, self.chosen.of(source));
-        let ids: Vec<Option<DeviceId>> = devices.iter().map(|device| device.id().ok()).collect();
+        let ids: Vec<Option<DeviceId>> = devices.iter().map(capture::id).collect();
         let present = |id: &DeviceId| ids.iter().flatten().any(|known| known == id);
         let feeds = &mut self.lanes[lane];
         for slot in feeds.iter_mut() {
@@ -211,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn record_accumulates_peaks_before_session_attaches() {
+    fn hear_accumulates_peaks_before_session_attaches() {
         let (tx, _rx) = mpsc::channel();
         let sources = [Source::Microphone];
         let mut live = Live {
@@ -224,8 +219,8 @@ mod tests {
             told: Vec::new(),
             started: Instant::now(),
         };
-        assert!(!live.record(&Signal::Sound(Feed { lane: 0, index: 0 }, vec![-0.25, 0.05])));
+        live.hear(&Signal::Sound(Feed { lane: 0, index: 0 }, vec![-0.25, 0.05]));
         assert_eq!(live.peaks[0], 0.25);
-        assert!(live.record(&Signal::Broken(Feed { lane: 0, index: 0 })));
+        assert!(live.levels()[0].lost);
     }
 }

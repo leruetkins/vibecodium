@@ -60,6 +60,15 @@ impl EditorTypography {
         }
     }
 
+    /// Same metrics with a different table text size; the table row height
+    /// follows the size, so the compact preview cards can shrink table text
+    /// below the editor's configured minimum.
+    pub fn with_table_font_size(mut self, size: f32) -> Self {
+        self.table_font_size = size;
+        self.table_line_height = device_grid_row(size * 20.0 / REFERENCE_FONT_SIZE);
+        self
+    }
+
     /// Metrics every layout constant was tuned for: 14 px text in 24 px rows.
     ///
     /// Used where no configured typography is supplied (window builders without

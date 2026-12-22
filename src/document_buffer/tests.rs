@@ -348,6 +348,36 @@
     }
 
     #[test]
+    fn test_from_file_large_defers_disk_scan() {
+        let temp_dir = std::env::temp_dir().join(format!("test_deferred_scan_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let p = temp_dir.join("big.md");
+        let text = "line with ![[pic.png]] ref\n".repeat(120_000); // > 2 MB
+        std::fs::write(&p, &text).unwrap();
+
+        let mut doc = DocumentBuffer::from_file(DocumentId::new(), p.clone(), "big".into(), 1).unwrap();
+        assert!(doc.disk_hash.is_none(), "large open must not scan on the UI thread");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !doc.try_finish_disk_scan() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            doc.disk_hash.as_deref(),
+            Some(crate::save_manager::hash_rope(doc.rope()).as_str())
+        );
+        assert!(doc.attachment_refs.borrow().contains("pic.png"));
+
+        // Blocking half: a save/conflict check may need the result earlier.
+        let mut doc2 = DocumentBuffer::from_file(DocumentId::new(), p.clone(), "big".into(), 1).unwrap();
+        assert!(doc2.disk_hash.is_none());
+        doc2.finish_disk_scan();
+        assert!(doc2.disk_hash.is_some());
+        assert!(doc2.attachment_refs.borrow().contains("pic.png"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
     fn test_normalize_newlines() {
         use super::normalize_newlines;
         // No CR: borrowed as-is

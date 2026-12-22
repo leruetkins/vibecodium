@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D ग्राफ़ मोड",
-      "graph_3d_mode_desc": "नोट ग्राफ़ को 3D परिप्रेक्ष्य में दिखाएं। घुमाने के लिए खाली स्थान खींचें, पैन करने के लिए दायाँ या मध्य बटन खींचें।"
+      "graph_3d_mode_desc": "नोट ग्राफ़ को 3D परिप्रेक्ष्य में दिखाएं। घुमाने के लिए खाली स्थान खींचें, पैन करने के लिए दायाँ या मध्य बटन खींचें।",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "मार्कडाउन संपादक",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "खाली लिंक अनुभाग छिपाएँ",
           "desc": "दाएं साइडबार के संयुक्त पैनल में बिना प्रविष्टियों वाले लिंक अनुभागों को छिपाता है"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "अनुलग्नक को उचित फ़ोल्डर में ले जाएं",
     "no_matches": "कोई मेल नहीं",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "हाल ही में संपादित कोई फ़ाइल नहीं",
+    "recent_edited_files": "हाल ही में संपादित",
+    "recent_edited_files_cleared": "हाल ही में संपादित फ़ाइलों की सूची साफ़ की गई",
+    "recent_edited_only_off": "फ़िल्टर: सभी हाल की फ़ाइलें",
+    "recent_edited_only_on": "फ़िल्टर: हाल ही में संपादित फ़ाइलें"
   },
   "tabs": {
     "fold_tabs": "टैब मोड़ें",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

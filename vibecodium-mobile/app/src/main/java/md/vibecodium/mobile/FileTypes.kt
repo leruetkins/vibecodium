@@ -43,3 +43,9 @@ fun codeLanguageFor(path: String): String? {
 }
 
 fun isCodePath(path: String): Boolean = codeLanguageFor(path) != null
+
+/** Image extensions the preview card and the full-screen viewer can show. */
+val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+
+fun isImagePath(path: String): Boolean =
+    path.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS

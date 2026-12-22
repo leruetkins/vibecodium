@@ -9,6 +9,7 @@
 //! (see `search::cache`), and at most [`MAX_RESULTS`] hits surface.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -67,6 +68,22 @@ pub(crate) fn goto_scrollbar_style() -> ScrollbarStyle {
     }
 }
 
+/// Upper bound on matching lines listed for one file.
+pub(crate) const MAX_MATCHES_PER_FILE: usize = 200;
+
+/// One matching line inside a file, shown as its own row in search results.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GotoMatch {
+    /// 1-based line number in the note.
+    pub line: usize,
+    /// Byte offset of the first match in the note.
+    pub offset: usize,
+    /// Byte length of the first match in the note.
+    pub length: usize,
+    /// Context around the match on that line.
+    pub snippet: String,
+}
+
 /// A single knowledge-base hit.
 #[derive(Clone, Debug)]
 pub struct GotoResult {
@@ -75,6 +92,8 @@ pub struct GotoResult {
     pub snippet: String,
     pub match_count: usize,
     pub name_hit: bool,
+    /// Every matching line with its snippet (empty for name-only matches).
+    pub matches: Vec<GotoMatch>,
 }
 
 /// State of the Go to file dialog.
@@ -91,6 +110,10 @@ pub struct SearchDialogState {
     /// highlights with THIS query's terms, not the live input's.
     pub results_query: String,
     pub selected_ix: usize,
+    /// Collapsed result groups (file paths) whose occurrence cards are hidden.
+    pub collapsed: HashSet<PathBuf>,
+    /// Card under the pointer: `(result index, match index or None for the file header)`.
+    pub hovered_card: Option<(usize, Option<usize>)>,
     /// Window x of the input text box; measured via canvas for click mapping.
     pub box_origin_x: Rc<Cell<f32>>,
 }
@@ -262,6 +285,82 @@ impl AppView {
         self.select_note(path, true, window, cx);
     }
 
+    /// Opens a search hit at a specific match, selecting the matched text.
+    pub fn open_goto_match(
+        &mut self,
+        path: PathBuf,
+        offset: usize,
+        length: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(empty) = self.state.active_empty_tab.clone() {
+            self.state.open_tabs.retain(|p| p != &empty);
+            self.state.active_empty_tab = None;
+        }
+        self.close_search_dialog(window, cx);
+        self.select_note(path, true, window, cx);
+        self.jump_to_doc_range(offset, offset.saturating_add(length), cx);
+    }
+
+    /// Tracks the card under the pointer so only that card is highlighted,
+    /// while hovering any card also makes its file the Enter target.
+    fn set_goto_hovered_card(
+        &mut self,
+        hovered: bool,
+        card: (usize, Option<usize>),
+        cx: &mut Context<Self>,
+    ) {
+        if hovered {
+            let changed = self.search_dialog.hovered_card != Some(card)
+                || self.search_dialog.selected_ix != card.0;
+            self.search_dialog.hovered_card = Some(card);
+            self.search_dialog.selected_ix = card.0;
+            if changed {
+                cx.notify();
+            }
+        } else if self.search_dialog.hovered_card == Some(card) {
+            self.search_dialog.hovered_card = None;
+            cx.notify();
+        }
+    }
+
+    /// Toggles one file group's occurrence cards in the dialog.
+    fn toggle_goto_collapsed(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.search_dialog.collapsed.remove(&path) {
+            self.search_dialog.collapsed.insert(path);
+        }
+        cx.notify();
+    }
+
+    /// Collapses every result group with occurrences, or expands them all
+    /// when they are already collapsed.
+    fn toggle_all_goto_collapsed(&mut self, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = self
+            .search_dialog
+            .results
+            .iter()
+            .filter(|hit| !hit.matches.is_empty())
+            .map(|hit| hit.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let all_collapsed = paths
+            .iter()
+            .all(|path| self.search_dialog.collapsed.contains(path));
+        if all_collapsed {
+            for path in paths {
+                self.search_dialog.collapsed.remove(&path);
+            }
+        } else {
+            for path in paths {
+                self.search_dialog.collapsed.insert(path);
+            }
+        }
+        cx.notify();
+    }
+
     /// Creates a note named after the current query (`Shift+Enter`),
     /// replacing the active empty tab when there is one.
     pub fn create_note_from_goto(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -315,8 +414,9 @@ impl AppView {
             if len > 0 {
                 let delta = if key == "down" { 1isize } else { -1 };
                 let cur = self.search_dialog.selected_ix as isize;
-                self.search_dialog.selected_ix =
-                    (cur + delta).rem_euclid(len as isize) as usize;
+                let next = (cur + delta).rem_euclid(len as isize) as usize;
+                self.search_dialog.selected_ix = next;
+                self.search_dialog.hovered_card = Some((next, None));
                 cx.notify();
             }
             return;
@@ -639,6 +739,19 @@ impl AppView {
         // no reply lands, which is exactly the "is it doing anything" case.
         let search_pending =
             !is_query_empty && self.search_dialog.results_query.trim() != query.trim();
+        let collapsible_count = self
+            .search_dialog
+            .results
+            .iter()
+            .filter(|hit| !hit.matches.is_empty())
+            .count();
+        let all_collapsed = collapsible_count > 0
+            && self
+                .search_dialog
+                .results
+                .iter()
+                .filter(|hit| !hit.matches.is_empty())
+                .all(|hit| self.search_dialog.collapsed.contains(&hit.path));
         let pending_label = match self.state.search_worker.build_progress() {
             Some(pct) => format!("{} {}%", self.t("search.searching"), pct),
             None => self.t("search.searching").to_string(),
@@ -856,32 +969,66 @@ impl AppView {
                                                 .child(pending_label.clone()),
                                         )
                                     })
-                                    .when(!query.is_empty(), |h| {
-                                        h.child(
-                                            div()
-                                                .id("goto-clear")
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .w(px(24.0))
-                                                .h(px(24.0))
-                                                .rounded_md()
-                                                .cursor_pointer()
-                                                .hover(|b| b.bg(theme.bg_hover))
-                                                .child(icons::icon(icons::ICON_CLOSE, 12.0, theme.text_secondary))
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation();
-                                                })
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.search_dialog.query.clear();
-                                                    this.search_dialog.cursor_pos = 0;
-                                                    this.search_dialog.selection_anchor = None;
-                                                    this.run_goto_search();
-                                                    this.goto_blink.pause_and_show(BlinkTarget::GotoSearch, cx);
-                                                    cx.notify();
-                                                })),
-                                        )
-                                    }),
+                                    .when(
+                                        !query.is_empty() && !search_pending && collapsible_count > 0,
+                                        |h| {
+                                            h.child(
+                                                div()
+                                                    .id("goto-toggle-all")
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .w(px(24.0))
+                                                    .h(px(24.0))
+                                                    .rounded_md()
+                                                    .cursor_pointer()
+                                                    .hover(|b| b.bg(theme.bg_hover))
+                                                    .child(icons::icon(
+                                                        if all_collapsed {
+                                                            icons::ICON_CHEVRONS_UP_DOWN
+                                                        } else {
+                                                            icons::ICON_CHEVRONS_DOWN_UP
+                                                        },
+                                                        14.0,
+                                                        theme.text_muted,
+                                                    ))
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.toggle_all_goto_collapsed(cx);
+                                                    })),
+                                            )
+                                        },
+                                    )
+                                    .child(
+                                        div()
+                                            .id("goto-clear")
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(24.0))
+                                            .h(px(24.0))
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .hover(|b| b.bg(theme.bg_hover))
+                                            .child(icons::icon(icons::ICON_CLOSE, 12.0, theme.text_secondary))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                if this.search_dialog.query.is_empty() {
+                                                    this.close_search_dialog(window, cx);
+                                                    return;
+                                                }
+                                                this.search_dialog.query.clear();
+                                                this.search_dialog.cursor_pos = 0;
+                                                this.search_dialog.selection_anchor = None;
+                                                this.run_goto_search();
+                                                this.goto_blink.pause_and_show(BlinkTarget::GotoSearch, cx);
+                                                cx.notify();
+                                            })),
+                                    ),
                             )
                             // ---- Body ----
                             .child(if !has_workspace {
@@ -948,29 +1095,33 @@ impl AppView {
                                             .gap_1p5()
                                             .children(self.search_dialog.results.iter().enumerate().map(|(ix, hit)| {
                                         let is_selected = ix == selected_ix;
+                                        let hovered_card = self.search_dialog.hovered_card;
                                         let hit_path_click = hit.path.clone();
+                                        let hit_path_toggle = hit.path.clone();
+                                        let hit_path_match = hit.path.clone();
                                         let hit_title = hit.title.clone();
                                         let hit_snippet = hit.snippet.clone();
+                                        let hit_matches = hit.matches.clone();
                                         let hit_count = hit.match_count;
-                                        div()
+                                        let is_collapsed = self
+                                            .search_dialog
+                                            .collapsed
+                                            .contains(&hit.path);
+                                        let file_card = div()
                                             .id(SharedString::from(format!("goto-result-{}", ix)))
                                             .flex()
                                             .flex_col()
                                             .gap_1()
                                             .px_3()
                                             .py_2()
-                                            .mr(px(GOTO_ROW_SCROLLBAR_GAP))
                                             .rounded_lg()
                                             .border_1()
                                             .border_color(theme.border_subtle)
                                             .cursor_pointer()
-                                            .when(is_selected, |d| d.bg(theme.bg_hover))
+                                            .when(hovered_card == Some((ix, None)), |d| d.bg(theme.bg_hover))
                                             .hover(|h| h.bg(theme.bg_hover))
                                             .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
-                                                if *is_hovered && this.search_dialog.selected_ix != ix {
-                                                    this.search_dialog.selected_ix = ix;
-                                                    cx.notify();
-                                                }
+                                                this.set_goto_hovered_card(*is_hovered, (ix, None), cx);
                                             }))
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation();
@@ -985,6 +1136,47 @@ impl AppView {
                                                     .flex_row()
                                                     .items_center()
                                                     .gap_2()
+                                                    .when(!hit_matches.is_empty(), |row| {
+                                                        row.child(
+                                                            div()
+                                                                .id(SharedString::from(format!(
+                                                                    "goto-collapse-{}",
+                                                                    ix
+                                                                )))
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .w(px(18.0))
+                                                                .h(px(18.0))
+                                                                .rounded_sm()
+                                                                .cursor_pointer()
+                                                                .hover(|h| h.bg(theme.bg_hover))
+                                                                .child(icons::icon(
+                                                                    if is_collapsed {
+                                                                        icons::ICON_CHEVRON_RIGHT
+                                                                    } else {
+                                                                        icons::ICON_CHEVRON_DOWN
+                                                                    },
+                                                                    11.0,
+                                                                    theme.text_muted,
+                                                                ))
+                                                                .on_mouse_down(
+                                                                    MouseButton::Left,
+                                                                    |_, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                    },
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                        this.toggle_goto_collapsed(
+                                                                            hit_path_toggle.clone(),
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        )
+                                                    })
                                                     .child(icons::icon(icons::ICON_FILE_TEXT, 15.0, theme.text_secondary))
                                                     .child(
                                                         div()
@@ -1002,7 +1194,7 @@ impl AppView {
                                                             .child(self.format_match_count(hit_count)),
                                                     ),
                                             )
-                                            .when(!hit_snippet.is_empty(), |d| {
+                                            .when(hit_matches.is_empty() && !hit_snippet.is_empty(), |d| {
                                                 d.child(
                                                     div()
                                                         .pl(px(23.0))
@@ -1011,6 +1203,95 @@ impl AppView {
                                                         .line_height(px(18.0))
                                                         .child(highlight_terms(&hit_snippet, &terms, theme.text_secondary, is_selected, theme)),
                                                 )
+                                            });
+
+                                        div()
+                                            .id(SharedString::from(format!("goto-result-group-{}", ix)))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .mr(px(GOTO_ROW_SCROLLBAR_GAP))
+                                            .child(file_card)
+                                            .when(!is_collapsed && !hit_matches.is_empty(), |d| {
+                                                d.children(hit_matches.iter().enumerate().map(
+                                                    |(mi, found)| {
+                                                        let match_offset = found.offset;
+                                                        let match_length = found.length;
+                                                        let match_line = found.line;
+                                                        let match_snippet = found.snippet.clone();
+                                                        let match_path = hit_path_match.clone();
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "goto-match-{}-{}",
+                                                                ix, mi
+                                                            )))
+                                                            .flex()
+                                                            .flex_row()
+                                                            .items_start()
+                                                            .gap_2()
+                                                            .px_3()
+                                                            .py_1p5()
+                                                            .rounded_lg()
+                                                            .border_1()
+                                                            .border_color(theme.border_subtle)
+                                                            .cursor_pointer()
+                                                            .when(
+                                                                hovered_card == Some((ix, Some(mi))),
+                                                                |d| d.bg(theme.bg_hover),
+                                                            )
+                                                            .hover(|h| h.bg(theme.bg_hover))
+                                                            .on_hover(cx.listener(
+                                                                move |this, is_hovered: &bool, _, cx| {
+                                                                    this.set_goto_hovered_card(
+                                                                        *is_hovered,
+                                                                        (ix, Some(mi)),
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .on_mouse_down(
+                                                                MouseButton::Left,
+                                                                |_, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                },
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, window, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.open_goto_match(
+                                                                        match_path.clone(),
+                                                                        match_offset,
+                                                                        match_length,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .w(px(22.0))
+                                                                    .flex_shrink_0()
+                                                                    .text_xs()
+                                                                    .line_height(px(18.0))
+                                                                    .text_color(theme.text_muted)
+                                                                    .child(format!("{}:", match_line)),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .text_xs()
+                                                                    .line_height(px(18.0))
+                                                                    .child(highlight_terms(
+                                                                        &match_snippet,
+                                                                        &terms,
+                                                                        theme.text_secondary,
+                                                                        is_selected,
+                                                                        theme,
+                                                                    )),
+                                                            )
+                                                    },
+                                                ))
                                             })
                                     })),
                                     );

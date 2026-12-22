@@ -465,7 +465,7 @@ impl AppView {
                                 )),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select_leaf_tab(leaf_id, tab_idx, window, cx);
+                                this.select_leaf_tab_centered(leaf_id, tab_idx, window, cx);
                             })),
                     )
                     .child(
@@ -497,7 +497,7 @@ impl AppView {
                                 )),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select_leaf_tab(leaf_id, tab_idx, window, cx);
+                                this.select_leaf_tab_centered(leaf_id, tab_idx, window, cx);
                             })),
                     );
 
@@ -595,7 +595,7 @@ impl AppView {
                                     )),
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select_leaf_tab(leaf_id, tab_idx, window, cx);
+                                    this.select_leaf_tab_centered(leaf_id, tab_idx, window, cx);
                                 }))
                                 .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();

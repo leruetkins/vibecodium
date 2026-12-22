@@ -1,26 +1,20 @@
 use super::engine::Fine;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 enum Job {
     Terms(Vec<String>),
-    Phrase(usize, Vec<f32>),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Status {
-    Opening,
-    Ready,
-    Failed,
+    Phrase(u64, usize, Vec<f32>, String),
 }
 
 pub(super) struct Finals {
     jobs: Option<Sender<Job>>,
-    done: Receiver<(usize, String)>,
-    opened: Receiver<bool>,
-    status: Status,
+    done: Receiver<(u64, usize, String)>,
     worker: Option<JoinHandle<()>>,
     waiting: usize,
+    round: Arc<AtomicU64>,
 }
 
 impl Finals {
@@ -28,20 +22,21 @@ impl Finals {
     pub(super) fn start(open: impl FnOnce() -> Option<Fine> + Send + 'static) -> Result<Finals, String> {
         let (jobs, inbox) = mpsc::channel();
         let (finished, done) = mpsc::channel();
-        let (ready, opened) = mpsc::channel();
+        let round = Arc::new(AtomicU64::new(0));
+        let current = Arc::clone(&round);
         let worker = crate::dictation::threads::background("dictation-fine", move || {
-            let Some(mut fine) = open() else {
-                let _ = ready.send(false);
-                return;
-            };
-            if ready.send(true).is_err() {
-                return;
-            }
+            let mut fine = open();
             for job in inbox {
                 match job {
-                    Job::Terms(terms) => fine.set_terms(&terms),
-                    Job::Phrase(channel, audio) => {
-                        if finished.send((channel, fine.transcribe(&audio))).is_err() {
+                    Job::Terms(terms) => {
+                        if let Some(fine) = &mut fine {
+                            fine.set_terms(&terms);
+                        }
+                    }
+                    Job::Phrase(round, ..) if round != current.load(Ordering::Relaxed) => {}
+                    Job::Phrase(round, channel, audio, draft) => {
+                        let text = fine.as_ref().map_or(draft, |fine| fine.transcribe(&audio));
+                        if finished.send((round, channel, text)).is_err() {
                             return;
                         }
                     }
@@ -49,19 +44,7 @@ impl Finals {
             }
         })
         .map_err(|error| error.to_string())?;
-        Ok(Finals { jobs: Some(jobs), done, opened, status: Status::Opening, worker: Some(worker), waiting: 0 })
-    }
-
-    /// Returns `true` once background opening has failed; non-blocking so `Draft` can stream immediately.
-    pub(super) fn failed(&mut self) -> bool {
-        if self.status == Status::Opening {
-            match self.opened.try_recv() {
-                Ok(true) => self.status = Status::Ready,
-                Ok(false) | Err(TryRecvError::Disconnected) => self.status = Status::Failed,
-                Err(TryRecvError::Empty) => {}
-            }
-        }
-        self.status == Status::Failed
+        Ok(Finals { jobs: Some(jobs), done, worker: Some(worker), waiting: 0, round })
     }
 
     pub(super) fn terms(&self, terms: &[String]) {
@@ -70,22 +53,32 @@ impl Finals {
         }
     }
 
-    pub(super) fn transcribe(&mut self, channel: usize, audio: Vec<f32>) -> bool {
-        let sent = self.jobs.as_ref().is_some_and(|jobs| jobs.send(Job::Phrase(channel, audio)).is_ok());
+    pub(super) fn transcribe(&mut self, channel: usize, audio: Vec<f32>, draft: String) -> bool {
+        let round = self.round.load(Ordering::Relaxed);
+        let sent = self.jobs.as_ref().is_some_and(|jobs| jobs.send(Job::Phrase(round, channel, audio, draft)).is_ok());
         self.waiting += usize::from(sent);
         sent
     }
 
     pub(super) fn ready(&mut self) -> Vec<(usize, String)> {
-        let ready: Vec<_> = self.done.try_iter().collect();
+        let ready: Vec<_> = self.done.try_iter().filter_map(|done| self.current(done)).collect();
         self.waiting -= ready.len();
         ready
     }
 
     pub(super) fn rest(&mut self) -> Vec<(usize, String)> {
-        let rest: Vec<_> = self.done.iter().take(self.waiting).collect();
+        let rest: Vec<_> = self.done.iter().filter_map(|done| self.current(done)).take(self.waiting).collect();
         self.waiting = 0;
         rest
+    }
+
+    fn current(&self, (round, channel, text): (u64, usize, String)) -> Option<(usize, String)> {
+        (round == self.round.load(Ordering::Relaxed)).then_some((channel, text))
+    }
+
+    pub(super) fn discard(&mut self) {
+        self.round.fetch_add(1, Ordering::Relaxed);
+        self.waiting = 0;
     }
 }
 
@@ -100,27 +93,25 @@ impl Drop for Finals {
 
 #[cfg(test)]
 mod tests {
-    use super::Finals;
-    use std::sync::mpsc;
+    use super::*;
     use std::time::{Duration, Instant};
 
     #[test]
-    fn failed_is_non_blocking_while_opening_and_reports_failure() {
-        let (release, gate) = mpsc::channel::<()>();
-        let mut finals = Finals::start(move || {
-            let _ = gate.recv();
+    fn a_model_still_loading_is_not_waited_for_and_one_that_fails_gives_the_drafts_back() {
+        let started = Instant::now();
+        let mut finals = Finals::start(|| {
+            std::thread::sleep(Duration::from_millis(300));
             None
         })
         .unwrap();
-
-        assert!(!finals.failed());
-        release.send(()).unwrap();
-
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !finals.failed() {
-            assert!(Instant::now() < deadline, "Finals::failed did not observe background open failure");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        assert!(finals.transcribe(0, vec![0.0; 16], "one".into()));
+        assert!(finals.transcribe(1, vec![0.0; 16], "two".into()));
+        assert!(started.elapsed() < Duration::from_millis(200));
+        assert!(finals.ready().is_empty());
+        assert_eq!(finals.rest(), [(0, "one".to_owned()), (1, "two".to_owned())]);
+        finals.discard();
+        assert!(finals.transcribe(0, vec![0.0; 16], "three".into()));
+        finals.discard();
         assert!(finals.rest().is_empty());
     }
 }

@@ -28,6 +28,7 @@ impl Render for AppView {
             self.config.ui.window_shadow,
         );
         log_fps_tick();
+        let render_started = std::time::Instant::now();
         let reclaim_frames = self.pending_memory_reclaim.get();
         if reclaim_frames > 0 {
             let next = reclaim_frames - 1;
@@ -55,6 +56,24 @@ impl Render for AppView {
                 );
             }
         }
+        if self.explorer_preview_enabled {
+            // A tab switch (or any other active-note change) selects the note
+            // in the tree and shows it in the card.
+            self.follow_active_note_in_explorer_preview(cx);
+        }
+        if self.sidebar_mode == crate::views::sidebar::SidebarMode::Files
+            && !self.sidebar_collapsed
+            && self.explorer_preview_enabled
+        {
+            self.sync_explorer_preview();
+            if self.explorer_note_preview.is_some() {
+                self.prepare_note_preview_for(
+                    crate::views::app_view::note_preview::PreviewTarget::Explorer,
+                    window,
+                    cx,
+                );
+            }
+        }
 
         // Advance the optional wheel ease before anything else touches the
         // offset. One-shot writes below (restore/reveal) go through
@@ -77,8 +96,20 @@ impl Render for AppView {
             // against a not-yet-measured max and the restore is lost. The
             // slice below already reads from the pending target, and the
             // write is retried once the bounds are measured.
-            self.pending_editor_restore = Some(f64::from(self.initial_scroll_top));
-            self.need_reveal_cursor = true;
+            self.pending_editor_restore = Some(self.initial_scroll_top);
+            self.need_center_cursor = true;
+        }
+
+        // Sync inline properties prefix height before resolving anchor_doc_y or
+        // revealing/centering the caret, so frame geometry includes frontmatter.
+        let active_leaf_for_props = self.state.workspace.active_leaf;
+        let props_prefix_h = if self.properties_inline_scroll_enabled(Some(active_leaf_for_props)) {
+            f64::from(self.properties_scroll_prefix_for_leaf(Some(active_leaf_for_props)))
+        } else {
+            0.0
+        };
+        if let Some(view) = self.state.active_view_mut() {
+            view.properties_scroll_prefix_h.set(props_prefix_h);
         }
 
         // The line at the top of the viewport is what the editor window has to
@@ -193,12 +224,14 @@ impl Render for AppView {
         // Tables wrap their cells by the painted column budget of each column.
         // Measure them here, before the visual cache is ensured, so the row
         // heights of this very frame already include the wrapped lines.
-        let table_metrics = match (self.state.active_view(), self.state.active_document()) {
+        let active_leaf = Some(self.state.workspace.active_leaf);
+        let (table_metrics, wrap_shaper) = match (self.state.active_view(), self.state.active_document()) {
             (Some(view), Some(doc)) => {
                 let (_, _, max_v_scroll, _) =
-                    self.editor_scroll_metrics_for_leaf(None, true, view.total_height(), viewport_h);
-                let avail_w = self.avail_table_w_for_leaf(None, viewport_w, max_v_scroll > 1.0);
-                Some(Self::collect_table_cell_cols(
+                    self.editor_scroll_metrics_for_leaf(active_leaf, true, view.total_height(), viewport_h);
+                let show_v_scrollbar = max_v_scroll > 1.0;
+                let avail_w = self.avail_table_w_for_leaf(active_leaf, viewport_w, show_v_scrollbar);
+                let metrics = Self::collect_table_cell_cols(
                     &self.table_layouts,
                     window.text_system(),
                     doc,
@@ -209,25 +242,57 @@ impl Render for AppView {
                     table_char_w,
                     avail_w,
                     &typography,
-                ))
+                );
+                // Rows are wrapped by real glyph widths inside `line-content`,
+                // so the budget is the same width the painter gives that box.
+                let shaper = self.wrap_shaper_for_leaf(
+                    active_leaf,
+                    viewport_w,
+                    show_v_scrollbar,
+                    window.text_system(),
+                    line_char_width,
+                    window.scale_factor(),
+                );
+                (Some(metrics), Some(shaper))
             }
-            _ => None,
+            _ => (None, None),
         };
 
         let curr_scroll = self.current_scroll_top_f64();
         let mut new_active_scroll = None;
+        let mut ensure_phase = std::time::Duration::ZERO;
         if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
             if let Some((cols, overflow)) = table_metrics {
                 view.set_table_cell_cols(cols);
                 view.set_table_h_overflow(overflow);
+            }
+            if let Some(shaper) = wrap_shaper {
+                view.wrap_shaper = Some(shaper);
             }
             let anchor_line = view.viewport.offset;
             let old_line_top = view.doc_y_of_line(doc.line_index.lines(), anchor_line);
             let px_in_line = (curr_scroll - old_line_top).max(0.0);
             let old_above_h = view.above_h;
             let old_wrap_cols = view.window.wrap_cols;
+            let old_wrap_shaper = view.window.wrap_shaper.clone();
 
+            let ensure_started = std::time::Instant::now();
             view.ensure_visual_cache_with_headings(doc, self.word_wrap, wrap_cols, Some(&typography), anchor_line, self.ctrl_preview_selection || !self.edit_mode);
+            let ensure_elapsed = ensure_started.elapsed();
+            ensure_phase = ensure_elapsed;
+            if *crate::perf::WINDOW_TRACE_ENABLED
+                || (*crate::perf::PERF_LOG_ENABLED
+                    && ensure_elapsed >= std::time::Duration::from_millis(16))
+            {
+                eprintln!(
+                    "[editor_frame] scroll={:.1} anchor_line={} window={}..{} ensure={:?}",
+                    curr_scroll,
+                    anchor_line,
+                    view.window.start_line,
+                    view.window.end_line,
+                    ensure_elapsed,
+                );
+            }
 
             // Live-resize preview updates the dragged image row's height in the
             // visual index before scrolling or row painting runs, so the picture
@@ -253,12 +318,12 @@ impl Render for AppView {
             // change does.
             let new_line_top = view.doc_y_of_line(doc.line_index.lines(), anchor_line);
             if view.window.wrap_cols != old_wrap_cols
+                || view.window.wrap_shaper != old_wrap_shaper
                 || (view.above_h - old_above_h).abs() > 0.5
                 || (new_line_top - old_line_top).abs() > 0.5
             {
                 let first_v_idx = view.window.first_row_of_line(anchor_line).unwrap_or(0);
-                let line_local_y = view.window.height_index.top_of(first_v_idx);
-                let new_scroll_y = view.above_h + line_local_y + px_in_line;
+                let new_scroll_y = view.doc_y_of_local_v_idx(first_v_idx) + px_in_line;
                 new_active_scroll = Some(new_scroll_y);
             }
             if let Some(line) = self.pending_caption_reveal {
@@ -322,18 +387,42 @@ if let Some(new_scroll) = new_active_scroll {
                 }
             }
         }
-        // The cache above is freshly built, so this reveal is exact — and a
-        // no-op when the restored offset already shows the cursor.
-        if self.need_reveal_cursor {
-            self.need_reveal_cursor = false;
-            self.scroll_cursor_into_view();
-            self.scroll_cursor_horizontally_into_view(window.text_system(), window.scale_factor());
+        // Wait for any inline properties block to be measured during prepaint
+        // (while settle frames remain) before centering or revealing the caret,
+        // otherwise frontmatter pushes the line below the viewport right after
+        // `need_center_cursor`/`need_reveal_cursor` is cleared.
+        let wait_for_props = self.properties_inline_prefix_pending(Some(active_leaf_id))
+            && self.layout_settle_frames.get() > 0;
+        if !wait_for_props {
+            if self.need_center_cursor {
+                self.need_center_cursor = false;
+                self.need_reveal_cursor = false;
+                self.pending_editor_restore = None;
+                if self.apply_center_cursor_line_in_viewport(window) {
+                    self.layout_settle_frames.set(self.layout_settle_frames.get().max(1));
+                }
+                self.scroll_cursor_horizontally_into_view(window.text_system(), window.scale_factor());
+            } else if self.pending_editor_restore.is_none() && self.need_reveal_cursor {
+                self.need_reveal_cursor = false;
+                self.scroll_cursor_into_view();
+                self.scroll_cursor_horizontally_into_view(window.text_system(), window.scale_factor());
+            }
         }
+        self.ensure_checkpoint_watch(cx);
+        let setup_elapsed = render_started.elapsed();
 
         self.theme = Theme::from_ui(&self.config.ui, Some(window.appearance()));
         let cx = &*cx;
         let theme = &self.theme;
-        let active_path = self.selected_sidebar_folder.clone().or_else(|| self.state.active_document().map(|d| d.path.clone()));
+        let active_path = self
+            .selected_sidebar_folder
+            .clone()
+            .or_else(|| {
+                self.explorer_preview_enabled
+                    .then(|| self.explorer_preview_path().map(|p| p.to_path_buf()))
+                    .flatten()
+            })
+            .or_else(|| self.state.active_document().map(|d| d.path.clone()));
         let _is_editing = self.edit_mode;
 
         // Draw the frames the scrollbar needs to settle.
@@ -381,7 +470,7 @@ if let Some(new_scroll) = new_active_scroll {
         let active_frame = self.active_leaf_frame_metrics(window);
         let active_left_corner = active_frame.as_ref().is_some_and(|m| m.touches_left && m.in_titlebar);
         let active_right_corner = active_frame.as_ref().is_some_and(|m| m.touches_right && m.in_titlebar);
-        div()
+        let root = div()
             .flex()
             .flex_col()
             .relative()
@@ -435,6 +524,9 @@ if let Some(new_scroll) = new_active_scroll {
                     if this.resize_right_sidebar_to(event.position.x.into(), win_w, window.scale_factor()) {
                         cx.notify();
                     }
+                } else if this.is_resizing_explorer_preview {
+                    let win_h: f32 = window.viewport_size().height.into();
+                    this.drag_explorer_preview(event.position.y.into(), win_h, cx);
                 } else if let Some(ref drag) = this.split_drag_state.clone() {
                     let current_pos = match drag.direction {
                         crate::workspace::SplitDirection::Row => f32::from(event.position.x),
@@ -495,6 +587,14 @@ if let Some(new_scroll) = new_active_scroll {
                         window,
                         cx,
                     );
+                } else if this.explorer_preview_scrollbar_drag.active {
+                    let y: f32 = event.position.y.into();
+                    this.handle_note_preview_scrollbar_drag_in(
+                        crate::views::app_view::note_preview::PreviewTarget::Explorer,
+                        y,
+                        window,
+                        cx,
+                    );
                 } else if this.plugin_modal_middle_active {
                     let y: f32 = event.position.y.into();
                     this.on_plugin_modal_middle_mouse_move(y, cx);
@@ -511,6 +611,17 @@ if let Some(new_scroll) = new_active_scroll {
                 {
                     this.update_note_preview_selection(
                         crate::views::app_view::note_preview::PreviewTarget::Calendar,
+                        event,
+                        window,
+                        cx,
+                    );
+                } else if this
+                    .explorer_note_preview
+                    .as_ref()
+                    .is_some_and(|s| s.is_mouse_selecting)
+                {
+                    this.update_note_preview_selection(
+                        crate::views::app_view::note_preview::PreviewTarget::Explorer,
                         event,
                         window,
                         cx,
@@ -703,6 +814,7 @@ if let Some(new_scroll) = new_active_scroll {
                 }
                 this.is_resizing_sidebar = false;
                 this.is_resizing_right_sidebar = false;
+                this.is_resizing_explorer_preview = false;
                 this.split_drag_state = None;
                 this.hovered_split_divider = None;
                 this.is_mouse_selecting = false;
@@ -722,6 +834,11 @@ if let Some(new_scroll) = new_active_scroll {
                     cx,
                 );
                 this.calendar_preview_scrollbar_drag.end();
+                this.end_note_preview_selection(
+                    crate::views::app_view::note_preview::PreviewTarget::Explorer,
+                    cx,
+                );
+                this.explorer_preview_scrollbar_drag.end();
                 this.handshake_scrollbar_drag.end();
                 this.plugin_modal_scrollbar_drag.end();
                 this.sidebar_tree_drag = None;
@@ -769,6 +886,7 @@ if let Some(new_scroll) = new_active_scroll {
                 }
                 this.is_resizing_sidebar = false;
                 this.is_resizing_right_sidebar = false;
+                this.is_resizing_explorer_preview = false;
                 this.split_drag_state = None;
                 this.hovered_split_divider = None;
                 this.is_hovering_resizer = false;
@@ -790,6 +908,11 @@ if let Some(new_scroll) = new_active_scroll {
                     cx,
                 );
                 this.calendar_preview_scrollbar_drag.end();
+                this.end_note_preview_selection(
+                    crate::views::app_view::note_preview::PreviewTarget::Explorer,
+                    cx,
+                );
+                this.explorer_preview_scrollbar_drag.end();
                 this.handshake_scrollbar_drag.end();
                 this.plugin_modal_scrollbar_drag.end();
                 this.sidebar_tree_drag = None;
@@ -1542,6 +1665,39 @@ if let Some(new_scroll) = new_active_scroll {
                                                 .flex_row()
                                                 .items_center()
                                                 .gap_1()
+                                                .when(
+                                                    self.config.ui.explorer_preview,
+                                                    |row| {
+                                                        row.child(
+                                                            div()
+                                                                .id("btn-sidebar-preview-toggle")
+                                                                .p_1()
+                                                                .rounded_md()
+                                                                .cursor_pointer()
+                                                                .when(
+                                                                    self.explorer_preview_enabled,
+                                                                    |d| d.bg(theme.bg_hover),
+                                                                )
+                                                                .hover(|h| h.bg(theme.bg_hover))
+                                                                .child(icons::icon(
+                                                                    icons::ICON_EYE,
+                                                                    14.0,
+                                                                    if self.explorer_preview_enabled {
+                                                                        theme.accent
+                                                                    } else {
+                                                                        theme.text_muted
+                                                                    },
+                                                                ))
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.toggle_explorer_preview(
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        )
+                                                    },
+                                                )
                                                 .child(
                                                     div()
                                                         .id("btn-new-folder")
@@ -1607,43 +1763,8 @@ if let Some(new_scroll) = new_active_scroll {
                                             (self.t("sidebar.bookmarks_title"), Some(actions))
                                         }
                                         crate::views::sidebar::SidebarMode::RecentFiles => {
-                                            let sort_icon = match self.recent_files_sort_order {
-                                                crate::views::sidebar::recent_files::RecentFilesSortOrder::RecentAsc
-                                                | crate::views::sidebar::recent_files::RecentFilesSortOrder::AlphabeticalDesc => {
-                                                    icons::ICON_SORT_DESC
-                                                }
-                                                _ => icons::ICON_SORT_ASC,
-                                            };
-                                            let actions = div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_1()
-                                                .child(
-                                                    div()
-                                                        .id("btn-recent-sort")
-                                                        .p_1()
-                                                        .rounded_md()
-                                                        .cursor_pointer()
-                                                        .hover(|h| h.bg(theme.bg_hover))
-                                                        .child(icons::icon(sort_icon, 14.0, theme.text_muted))
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.toggle_recent_files_sort(cx);
-                                                        })),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id("btn-recent-clear-all")
-                                                        .p_1()
-                                                        .rounded_md()
-                                                        .cursor_pointer()
-                                                        .hover(|h| h.bg(theme.bg_hover))
-                                                        .child(icons::icon(icons::ICON_TRASH_2, 14.0, theme.text_muted))
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.clear_all_recent_files(cx);
-                                                        })),
-                                                );
-                                            (self.t("sidebar.recent_files"), Some(actions))
+                                            let (title, actions) = self.render_recent_files_header(theme, cx);
+                                            (title, Some(actions))
                                         }
                                         crate::views::sidebar::SidebarMode::Search => {
                                             // Same action row as the other sections:
@@ -1701,11 +1822,15 @@ if let Some(new_scroll) = new_active_scroll {
                                             .flex_row()
                                             .items_center()
                                             .justify_between()
+                                            .gap_1()
                                             .min_h(px(28.0))
                                             .px_2()
                                             .py_1()
                                             .child(
                                                 div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(theme.text_muted)
@@ -1728,6 +1853,14 @@ if let Some(new_scroll) = new_active_scroll {
                                             window,
                                             cx,
                                         ))
+                                        // Preview card below the tree, like the calendar's.
+                                        // It stays visible without a note so the toggle
+                                        // always opens the pane.
+                                        .when(self.explorer_preview_enabled, |d| {
+                                            d.child(self.render_explorer_note_preview(
+                                                theme, window, cx,
+                                            ))
+                                        })
                                 },
                             )
                             .when(
@@ -2141,7 +2274,7 @@ if let Some(new_scroll) = new_active_scroll {
                                     .child(item.text)
                             }))
                             .child(self.render_note_width_slider(theme, cx))
-                            .child("120 FPS"),
+                            .child(format!("{} FPS", crate::perf::live_fps())),
                     ),
             )
             // ================= TABS POPUP (Obsidian-style switcher) =================
@@ -2208,6 +2341,10 @@ if let Some(new_scroll) = new_active_scroll {
             // ================= FILE CONTEXT MENU =================
             .when(self.file_context_menu.is_open, |d| {
                 d.child(self.render_file_context_menu(theme, window, cx))
+            })
+            // ================= EXPLORER PREVIEW HEADER MENU =================
+            .when(self.explorer_preview_header_menu.is_open, |d| {
+                d.child(self.render_explorer_preview_header_menu(theme, window, cx))
             })
             // ================= SIDEBAR FILE-TREE DRAG GHOST =================
             .when_some(self.render_sidebar_drag_ghost(theme), |d, ghost| {
@@ -2580,6 +2717,19 @@ if let Some(new_scroll) = new_active_scroll {
                     d = d.child(stripe);
                 }
                 d
-            })
+            });
+        let render_elapsed = render_started.elapsed();
+        if *crate::perf::WINDOW_TRACE_ENABLED
+            || (*crate::perf::PERF_LOG_ENABLED && render_elapsed >= std::time::Duration::from_millis(16))
+        {
+            eprintln!(
+                "[app_render] total={:?} setup={:?} ensure={:?} tree={:?}",
+                render_elapsed,
+                setup_elapsed,
+                ensure_phase,
+                render_elapsed.saturating_sub(setup_elapsed),
+            );
+        }
+        root
     }
 }

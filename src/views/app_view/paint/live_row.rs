@@ -290,7 +290,7 @@ pub(crate) fn render_live_styled_row(
 
     let row_key = format!("{}-{}-{}", id_prefix, line_idx, sub_idx);
     let scale = window.scale_factor();
-    let prefix_layout = crate::views::app_view::row_shape::row_prefix_geometry(
+    let prefix_layout = crate::markdown::row_prefix_geometry(
         window.text_system(),
         line,
         classified,
@@ -711,10 +711,11 @@ pub(crate) fn render_live_styled_row(
             let callout_col = callout_block.and_then(|_| bar_cols.first().copied());
             let bar_top_rounded = callout_block.map_or(false, |block| block.first) && sub_idx == 0;
             let bar_bottom_rounded = callout_block.map_or(false, |block| block.last) && is_last_sub;
-            // The line being edited reveals its raw `>` markers; the wide callout
-            // bar would sit on top of them and hide them, so it steps aside while
-            // that line is active and comes back when the caret leaves.
-            let bars = if callout_block.is_some() && is_active_line {
+            // The line being edited reveals its raw `>` markers; any quote or
+            // callout bar would sit on top of them and collide with the caret,
+            // so all vertical bars step aside while that line is active and come
+            // back when the caret leaves.
+            let bars = if is_active_line {
                 Vec::new()
             } else {
                 bar_cols

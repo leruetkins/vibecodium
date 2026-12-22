@@ -11,6 +11,12 @@ impl AppView {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let central_started = std::time::Instant::now();
+        let mut header_elapsed = std::time::Duration::ZERO;
+        let mut rows_elapsed = std::time::Duration::ZERO;
+        let mut diag_visible = (0usize, 0usize, 0usize);
+        let mut diag_items = 0usize;
+        let mut diag_state = (false, 0.0f64, 0.0f64, 0usize, 0usize, 0usize);
         let editor_font = self.editor_font_family();
         let code_font = self.code_font_family();
         let table_font = self.table_font_family();
@@ -98,6 +104,15 @@ impl AppView {
             }
             _ => None,
         };
+        let inline_props_scroll = self.properties_inline_scroll_enabled(leaf_id);
+        if let Some((view, _)) = current_view_and_doc {
+            let prefix_h = if inline_props_scroll {
+                f64::from(self.properties_scroll_prefix_for_leaf(leaf_id))
+            } else {
+                0.0
+            };
+            view.properties_scroll_prefix_h.set(prefix_h);
+        }
 
         if let Some((view, doc)) = current_view_and_doc {
             const NOTE_EDGE_PAD: f32 = 32.0;
@@ -233,8 +248,29 @@ impl AppView {
             let theme_scrollbar = theme.clone();
 
             let total_content_h = view.total_height();
-            let (slice_h, viewport_h, max_scroll_content, track_top_y) =
+            let (mut slice_h, mut viewport_h, mut max_scroll_content, mut track_top_y) =
                 self.editor_scroll_metrics_for_leaf(leaf_id, is_leaf_active, total_content_h, window_h);
+            // Inactive panes have no tracked scroll handle: their click mapping
+            // used the estimated track top, which differs from the real layout
+            // (title box etc.) and made a clicked scrollbar jump below the
+            // pointer. Use the measured track bounds from the previous frame.
+            if !is_leaf_active {
+                if let Some(bounds) = leaf_id.and_then(|lid| {
+                    self.tab_drop_layout
+                        .borrow()
+                        .scrollbar_track_bounds
+                        .get(&lid)
+                        .copied()
+                }) {
+                    let h = f32::from(bounds.size.height);
+                    if h > 50.0 {
+                        viewport_h = h;
+                        slice_h = h;
+                        track_top_y = f32::from(bounds.origin.y);
+                        max_scroll_content = Self::editor_max_scroll(total_content_h, f64::from(h));
+                    }
+                }
+            }
             if is_leaf_active {
                 self.last_editor_h.set(viewport_h);
             }
@@ -247,7 +283,7 @@ impl AppView {
                     target
                 } else if self.is_resizing_any() && view.window.covers_line(view.viewport.offset) {
                     let first_v_idx = view.window.first_row_of_line(view.viewport.offset).unwrap_or(0);
-                    let line_y = view.above_h + view.window.height_index.top_of(first_v_idx);
+                    let line_y = view.doc_y_of_local_v_idx(first_v_idx);
                     let curr = self.current_scroll_top_f64();
                     if (curr - line_y).abs() > (view.window.total_height() * 0.4).max(500.0) {
                         line_y
@@ -377,12 +413,14 @@ impl AppView {
                 None,
             );
 
-            let cursor_x = if title_text.is_empty() {
-                0.0
+            let title_caret_device_w = (2.0 * pixel_scale).round().max(1.0);
+            let (cursor_x, title_caret_w) = if title_text.is_empty() {
+                (0.0, crate::snap::device_thickness(title_caret_device_w, pixel_scale))
             } else {
                 let byte_index: usize = title_chars[..cursor_pos].iter().map(|c| c.len_utf8()).sum();
-                crate::snap::snap_x(
+                crate::snap::centered_caret(
                     f32::from(shaped.x_for_index(byte_index)),
+                    title_caret_device_w,
                     pixel_scale,
                 )
             };
@@ -599,7 +637,7 @@ impl AppView {
                             .absolute()
                             .left(px(cursor_x))
                             .top_0()
-                            .w(px(2.0))
+                            .w(px(title_caret_w))
                             .h(px(title_line_h))
                             .bg(title_color)
                             .rounded_xs(),
@@ -844,7 +882,13 @@ impl AppView {
                 if is_leaf_active && self.current_scroll_top_f64() > 0.0 {
                     self.set_editor_scroll_top_f64(0.0);
                 }
-                (0..visual_rows_arc.len(), 0.0)
+                // The editor rows still start below the inline properties
+                // block even when the whole note fits the viewport and no
+                // scrollbar appears.
+                (
+                    0..visual_rows_arc.len(),
+                    view.properties_scroll_prefix_h.get(),
+                )
             } else {
                 let raw_scroll_y = leaf_scroll_top;
                 let true_max = max_scroll_content
@@ -858,7 +902,7 @@ impl AppView {
                 if is_leaf_active && !self.is_resizing_any() && (raw_scroll_y - scroll_y).abs() > 0.5 {
                     self.set_editor_scroll_top_f64(scroll_y);
                 }
-                let local_scroll = scroll_y - view.above_h;
+                let local_scroll = scroll_y - view.properties_scroll_prefix_h.get() - view.above_h;
                 let vr = height_index_arc.visible_range(
                     local_scroll,
                     f64::from(slice_h),
@@ -868,6 +912,16 @@ impl AppView {
                 let shift = crate::snap::snap_x(shift as f32, pixel_scale) as f64;
                 (vr, shift)
             };
+            header_elapsed = central_started.elapsed();
+            diag_visible = (visible_range.start, visible_range.end, visible_range.len());
+            diag_state = (
+                show_scrollbar,
+                leaf_scroll_top,
+                view.above_h,
+                view.window.start_line,
+                view.window.end_line,
+                visual_rows_arc.len(),
+            );
 
             let (slice_first_line, slice_line_starts) = {
                 let lo = visible_range.start.saturating_sub(1);
@@ -1097,6 +1151,7 @@ impl AppView {
             let avail_text_w = self.avail_table_w_for_leaf(leaf_id, window_w, show_scrollbar);
 
             for v_idx in visible_range {
+                let row_started = std::time::Instant::now();
                 let v = &visual_rows_arc[v_idx];
                 if !self.source_mode
                     && view
@@ -1317,7 +1372,7 @@ impl AppView {
                 };
                 let row_layout: Arc<RowShapedLayout> = if let Some(tbl) = grid_tbl {
                     let cursor_col = if is_active_line && v.line_idx == cursor_line { Some(active_col_in_row) } else { None };
-                    Arc::new(shape_table_row(window.text_system(), line, tbl, v.line_idx, cursor_col, table_layout.as_ref().unwrap(), &typography.headings, &table_font, table_char_w))
+                    Self::get_or_shape_table_row(&self.row_shape_cache, window.text_system(), line, tbl, v.line_idx, cursor_col, table_layout.as_ref().unwrap(), &typography.headings, &table_font, table_char_w)
                 } else {
                     Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &effective_classified, v, is_active_line, &reveal, &typography, row_font, row_char_w, pixel_scale)
                 };
@@ -1369,7 +1424,7 @@ impl AppView {
                     row_layout.clone()
                 } else if is_active_line {
                     if let Some(tbl) = grid_tbl {
-                        Arc::new(shape_table_row(window.text_system(), line, tbl, v.line_idx, None, table_layout.as_ref().unwrap(), &typography.headings, &table_font, table_char_w))
+                        Self::get_or_shape_table_row(&self.row_shape_cache, window.text_system(), line, tbl, v.line_idx, None, table_layout.as_ref().unwrap(), &typography.headings, &table_font, table_char_w)
                     } else {
                         // The preview variant (markers hidden) is hashed as a fully
                         // hidden reveal — a separate cache entry.
@@ -2135,7 +2190,7 @@ impl AppView {
 
                 // Document Y of this row's top, so a click inside a wrapped
                 // table cell can resolve the sub-line it landed on.
-                let row_doc_top = view.above_h + height_index_arc.top_of(v_idx);
+                let row_doc_top = view.doc_y_of_local_v_idx(v_idx);
                 let row_edge_top = grid_tbl.map_or(0.0, |tbl| {
                     if v_line_idx == tbl.first_line {
                         crate::markdown::TABLE_EDGE_MARGIN
@@ -2803,6 +2858,53 @@ impl AppView {
                                     .children(grammar_layer)
                                     .children(whitespace_layer)
                                     .children(eol_marker)
+                                    // Paint the caret above selection/code backdrops but behind the
+                                    // glyphs: keeping its full 2 px width centered on the boundary
+                                    // never hides thin punctuation (!, ,, .).
+                                    .when(is_caret_row && ((!caret_is_inactive && is_editor_focused && self.editor_blink.visible()) || caret_is_inactive), |s| {
+                                        let cursor_col = row_layout.column_for_line_char(v_char_start + caret_col_in_row);
+                                        let (caret_logical_w, caret_bg) = if caret_is_inactive {
+                                            let mut c = theme.text_muted;
+                                            c.a = 0.6;
+                                            (1.5, c)
+                                        } else {
+                                            (2.0, theme.accent)
+                                        };
+                                        let caret_device_w = (caret_logical_w * pixel_scale).round().max(1.0);
+                                        let (cursor_x, caret_w) = crate::snap::centered_caret(
+                                            row_layout.x_for_column(cursor_col),
+                                            caret_device_w,
+                                            pixel_scale,
+                                        );
+                                        let (caret_top, caret_h) = if image_text_band {
+                                            (0.0, h_metrics_row_h)
+                                        } else if let Some(tbl) = grid_tbl {
+                                            // The caret sits on the wrapped sub-line the
+                                            // cursor char belongs to, inside the row's
+                                            // content box.
+                                            let edge = if v_line_idx == tbl.first_line {
+                                                crate::markdown::TABLE_EDGE_MARGIN
+                                            } else {
+                                                0.0
+                                            };
+                                            let line_top = row_layout.top_for_column(
+                                                row_layout.column_for_line_char(v_char_start + caret_col_in_row),
+                                            );
+                                            (edge + line_top, typography.table_line_height)
+                                        } else {
+                                            (0.0, row_h)
+                                        };
+                                        s.child(
+                                            div()
+                                                .absolute()
+                                                .left(px(cursor_x))
+                                                .top(px(caret_top))
+                                                .h(px(caret_h))
+                                                .w(px(caret_w))
+                                                .bg(caret_bg)
+                                                .rounded_xs(),
+                                        )
+                                    })
                             .child(
                                 // The row content is full-width on purpose. An
                                 // auto-width wrapper inside the line box makes a
@@ -2967,49 +3069,7 @@ impl AppView {
                             // container with the glyphs, so its columns line up
                             // with the painted text rather than the row box.
                             .children(preview_underlines)
-                            .when(raw_btn.is_some(), |s| s.child(raw_btn.unwrap()))
-                            .when(is_caret_row && ((!caret_is_inactive && is_editor_focused && self.editor_blink.visible()) || caret_is_inactive), |s| {
-                                let cursor_col = row_layout.column_for_line_char(v_char_start + caret_col_in_row);
-                                let cursor_x = crate::snap::snap_x(
-                                    row_layout.x_for_column(cursor_col),
-                                    pixel_scale,
-                                );
-                                let (caret_w, caret_bg) = if caret_is_inactive {
-                                    let mut c = theme.text_muted;
-                                    c.a = 0.6;
-                                    (1.5, c)
-                                } else {
-                                    (2.0, theme.accent)
-                                };
-                                let (caret_top, caret_h) = if image_text_band {
-                                    (0.0, h_metrics_row_h)
-                                } else if let Some(tbl) = grid_tbl {
-                                    // The caret sits on the wrapped sub-line the
-                                    // cursor char belongs to, inside the row's
-                                    // content box.
-                                    let edge = if v_line_idx == tbl.first_line {
-                                        crate::markdown::TABLE_EDGE_MARGIN
-                                    } else {
-                                        0.0
-                                    };
-                                    let line_top = row_layout.top_for_column(
-                                        row_layout.column_for_line_char(v_char_start + caret_col_in_row),
-                                    );
-                                    (edge + line_top, typography.table_line_height)
-                                } else {
-                                    (0.0, row_h)
-                                };
-                                s.child(
-                                    div()
-                                        .absolute()
-                                        .left(px(cursor_x))
-                                        .top(px(caret_top))
-                                        .h(px(caret_h))
-                                        .w(px(caret_w))
-                                        .bg(caret_bg)
-                                        .rounded_xs(),
-                                )
-                            }),
+                            .when(raw_btn.is_some(), |s| s.child(raw_btn.unwrap())),
                             )
                             .when(add_row_btn.is_some(), |s| s.child(add_row_btn.unwrap()))
                             .when(table_h_scrollbar.is_some(), |s| s.child(table_h_scrollbar.unwrap()))
@@ -3144,7 +3204,17 @@ impl AppView {
                     );
 
                 items.push(row_div);
+                let row_elapsed = row_started.elapsed();
+                if row_elapsed >= std::time::Duration::from_millis(1) {
+                    let preview: String = line.chars().take(80).collect();
+                    eprintln!(
+                        "[row_slow] v_idx={} line={} elapsed={:?} text={:?}",
+                        v_idx, v.line_idx, row_elapsed, preview,
+                    );
+                }
             }
+            rows_elapsed = central_started.elapsed();
+            diag_items = items.len();
 
             let pad_left = NOTE_EDGE_PAD + note_margin_left;
             let pad_right = if !self.word_wrap {
@@ -3152,6 +3222,9 @@ impl AppView {
             } else {
                 NOTE_EDGE_PAD + note_margin_right
             };
+            let row_pad_r = if self.word_wrap { 8.0 } else { 0.0 };
+            let props_pad_left = pad_left + 8.0 + line_number_width;
+            let props_pad_right = pad_right + row_pad_r;
             let mut editor_list = div()
                 .id(gpui::ElementId::from(("note-editor-list", lid_tag)))
                 .flex()
@@ -3160,7 +3233,28 @@ impl AppView {
                 .size_full()
                 .pl(px(pad_left))
                 .pr(px(pad_right))
-                .pt_0();
+                .pt_0()
+                .cursor(gpui::CursorStyle::IBeam);
+
+            // Record the real text viewport bounds for this pane. An inactive
+            // split has no tracked scroll handle, so a click on its text needs
+            // the painted rows origin to resolve the document Y under the
+            // pointer before the pane becomes active.
+            let rows_bounds_layout = self.tab_drop_layout.clone();
+            editor_list = editor_list.child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        if let Some(lid) = leaf_id {
+                            rows_bounds_layout
+                                .borrow_mut()
+                                .record_editor_rows_bounds(lid, bounds);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
 
             if is_leaf_active {
                 editor_list = editor_list
@@ -3190,7 +3284,62 @@ impl AppView {
                         this.handle_editor_wheel(event, max_scroll_content, cx);
                     }));
             } else {
+                let click_layout = self.tab_drop_layout.clone();
                 editor_list = editor_list
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if this.is_resizing_any() {
+                            return;
+                        }
+                        let Some(lid) = leaf_id else { return; };
+                        cx.stop_propagation();
+                        let click_x: f32 = event.position.x.into();
+                        let click_y: f32 = event.position.y.into();
+                        let rows_top_y = {
+                            let layout = click_layout.borrow();
+                            layout
+                                .editor_rows_bounds
+                                .get(&lid)
+                                .or_else(|| layout.scrollbar_track_bounds.get(&lid))
+                                .map(|bounds| f32::from(bounds.origin.y))
+                        }
+                        .unwrap_or_else(|| this.editor_rows_top_y());
+                        let painted_scroll_top = this
+                            .state
+                            .leaves
+                            .get(&lid)
+                            .and_then(|leaf| leaf.active_tab())
+                            .and_then(|tab| this.state.views.get(&tab.id))
+                            .map(|view| view.scroll_top)
+                            .unwrap_or(0.0);
+                        let ctrl_held = event.modifiers.control || event.modifiers.platform;
+                        this.close_editor_context_menu(cx);
+                        this.commit_active_property_edit(cx);
+                        this.close_property_menu(cx);
+                        this.commit_title_rename(window, cx);
+                        this.ctrl_preview_selection = ctrl_held;
+                        this.switch_to_leaf(lid, window, cx);
+                        // The click resolved the target against the painted
+                        // background frame; let it win over the switch's saved
+                        // scroll restore and place the caret immediately.
+                        this.pending_editor_restore = None;
+                        this.need_center_cursor = false;
+                        this.set_editor_scroll_top_f64(painted_scroll_top);
+                        window.focus(&this.focus_handle);
+                        this.is_mouse_selecting = true;
+                        this.mouse_down_pos = Some((click_x, click_y));
+                        this.mouse_drag_started = false;
+                        this.handle_editor_mouse_down_at(
+                            click_x,
+                            click_y,
+                            event.modifiers.shift,
+                            event.modifiers.alt,
+                            event.click_count,
+                            rows_top_y,
+                            painted_scroll_top,
+                            window,
+                            cx,
+                        );
+                    }))
                     .on_scroll_wheel(cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
                         if this.is_resizing_any() {
                             return;
@@ -3246,6 +3395,40 @@ impl AppView {
 
             editor_container = editor_container.child(editor_list);
 
+            let props_prefix_h = view.properties_scroll_prefix_h.get();
+            if inline_props_scroll
+                && (props_prefix_h <= 0.0 || scroll_y_current < props_prefix_h + 0.5)
+            {
+                // Snap the properties block to the same device-pixel grid as the
+                // body rows (`slice_shift` is snapped too): otherwise its text
+                // moves on sub-pixel positions during smooth scrolling and
+                // looks jittery/blurry next to the crisp document text.
+                let props_h = props_prefix_h as f32;
+                let props_top =
+                    crate::snap::snap_x(props_h - scroll_y_current as f32, pixel_scale) - props_h;
+                let props_overlay = div()
+                    .id(gpui::ElementId::from(("note-properties-scroll-overlay", lid_tag)))
+                    .absolute()
+                    .top(px(props_top))
+                    .left_0()
+                    .right_0()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .child(self.render_properties_panel(
+                        doc,
+                        lid_tag,
+                        props_pad_left,
+                        props_pad_right,
+                        0.0,
+                        is_leaf_active,
+                        theme,
+                        window,
+                        cx,
+                    ));
+                editor_container = editor_container.child(props_overlay);
+            }
+
             if show_scrollbar {
                 let is_resizing = self.is_resizing_any();
                 let mut scrollbar_track = div()
@@ -3264,6 +3447,22 @@ impl AppView {
                     .when(wide_scrollbar, |d| {
                         d.bg(theme_scrollbar.bg_sidebar)
                     });
+
+                let bounds_layout = self.tab_drop_layout.clone();
+                scrollbar_track = scrollbar_track.child(
+                    gpui::canvas(
+                        move |bounds, _, _| {
+                            if let Some(lid) = leaf_id {
+                                bounds_layout
+                                    .borrow_mut()
+                                    .record_scrollbar_track_bounds(lid, bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
 
                 if is_leaf_active {
                     scrollbar_track = scrollbar_track
@@ -3299,12 +3498,28 @@ impl AppView {
                         }));
                 } else if let Some(lid) = leaf_id {
                     scrollbar_track = scrollbar_track
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             if this.is_resizing_any() {
                                 return;
                             }
                             cx.stop_propagation();
+                            let click_y: f32 = event.position.y.into();
                             this.switch_to_leaf(lid, window, cx);
+                            // The click both activates this pane and starts the
+                            // drag; drop the switch's restore target so the
+                            // track click position wins.
+                            this.pending_editor_restore = None;
+                            this.need_center_cursor = false;
+                            let click_rel_y = f64::from((click_y - track_top_y).max(0.0));
+                            let thumb_h_f64 = f64::from(thumb_h);
+                            let track_scrollable = (f64::from(viewport_h) - thumb_h_f64).max(1.0);
+                            let target = (click_rel_y - thumb_h_f64 / 2.0).clamp(0.0, track_scrollable);
+                            let target_scroll_y = (target / track_scrollable) * max_scroll_content;
+                            this.set_editor_scroll_top_f64(target_scroll_y);
+                            this.is_dragging_scrollbar = true;
+                            this.scrollbar_drag_start_y = click_y;
+                            this.scrollbar_drag_start_scroll_y = target_scroll_y;
+                            cx.notify();
                         }))
                         .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| {
                             if this.is_resizing_any() {
@@ -3354,6 +3569,22 @@ impl AppView {
                             this.is_dragging_scrollbar = true;
                             this.scrollbar_drag_start_y = event.position.y.into();
                             this.scrollbar_drag_start_scroll_y = scroll_y_current;
+                            cx.notify();
+                        }));
+                } else if let Some(lid) = leaf_id {
+                    scrollbar_thumb = scrollbar_thumb
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            if this.is_resizing_any() {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            let click_y: f32 = event.position.y.into();
+                            this.switch_to_leaf(lid, window, cx);
+                            this.pending_editor_restore = None;
+                            this.need_center_cursor = false;
+                            this.is_dragging_scrollbar = true;
+                            this.scrollbar_drag_start_y = click_y;
+                            this.scrollbar_drag_start_scroll_y = this.current_scroll_top_f64();
                             cx.notify();
                         }));
                 }
@@ -3408,7 +3639,6 @@ impl AppView {
                 editor_container = editor_container.child(scrollbar_track);
             }
 
-            let row_pad_r = if self.word_wrap { 8.0 } else { 0.0 };
             let max_scroll_x = if !self.word_wrap {
                 (max_visible_row_w - avail_text_w).max(0.0).max(raw_scroll_x)
             } else {
@@ -3577,8 +3807,6 @@ impl AppView {
                 let has_properties = self
                     .cached_frontmatter(doc)
                     .is_some_and(|block| !block.properties.is_empty());
-                let props_pad_left = pad_left + 8.0 + line_number_width;
-                let props_pad_right = pad_right + row_pad_r;
                 if has_properties && (sidebar_mode || props_in_sidebar) {
                     note_body = note_body.child(self.render_properties_sidebar_hint(
                         lid_tag,
@@ -3590,7 +3818,7 @@ impl AppView {
                         theme,
                         cx,
                     ));
-                } else if !sidebar_mode && !props_in_sidebar {
+                } else if !sidebar_mode && !props_in_sidebar && !inline_props_scroll {
                     note_body = note_body.child(self.render_properties_panel(
                         doc,
                         lid_tag,
@@ -3691,6 +3919,28 @@ impl AppView {
             );
         }
 
+        let central_elapsed = central_started.elapsed();
+        if *crate::perf::WINDOW_TRACE_ENABLED
+            || (*crate::perf::PERF_LOG_ENABLED && central_elapsed >= std::time::Duration::from_millis(16))
+        {
+            eprintln!(
+                "[central_editor] total={:?} header={:?} rows={:?} tail={:?} visible={}..{}({}) items={} scrollbar={} scroll={:.1} above_h={:.1} window={}..{} window_rows={}",
+                central_elapsed,
+                header_elapsed,
+                rows_elapsed,
+                central_elapsed.saturating_sub(rows_elapsed),
+                diag_visible.0,
+                diag_visible.1,
+                diag_visible.2,
+                diag_items,
+                diag_state.0,
+                diag_state.1,
+                diag_state.2,
+                diag_state.3,
+                diag_state.4,
+                diag_state.5,
+            );
+        }
         editor_root
     }
 }

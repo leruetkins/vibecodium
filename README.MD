@@ -2,7 +2,9 @@
 
 Vibecodium is a fast native note-taking editor with open-source code, built in Rust using GPUI.
 
-![Vibecodium screenshot](vibecodium.png)
+<p align="center">
+  <img src="vibecodium.png" alt="Vibecodium" width="320">
+</p>
 
 The project is designed as a high-performance, memory-efficient alternative to Obsidian for working with Markdown files, personal knowledge bases, and large text documents.
 

@@ -14,7 +14,7 @@ impl AppView {
     pub(crate) fn open_empty_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_title_rename_internal();
         self.flush_active_note_now(cx);
-        let current_scroll = self.current_scroll_top();
+        let current_scroll = self.current_scroll_top_f64();
         self.state
             .snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         self.state.open_empty_tab();
@@ -34,7 +34,7 @@ impl AppView {
     ) {
         self.commit_title_rename_internal();
         self.flush_active_note_now(cx);
-        let current_scroll = self.current_scroll_top();
+        let current_scroll = self.current_scroll_top_f64();
         self.state
             .snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         let sidebar_offset_y: f32 = self.sidebar_scroll_handle.offset().y.into();

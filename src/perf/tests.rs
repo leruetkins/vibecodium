@@ -559,3 +559,115 @@ fn measure_key_repeat(doc: &mut crate::document_buffer::DocumentBuffer, count: u
         println!("Windowed visual cache & table build time: {:?}", cache_dur);
         println!("Total time to first frame: {:?}", open_dur + cache_dur);
     }
+
+
+/// Reproducible measurement for huge notes: a scrollbar jump places the editor
+/// window far from the current one, which forces the lazy code-fence checkpoint
+/// scan to cover the skipped lines and rebuilds the 6000-line window. This
+/// prints the cost of opening the file, a cold jump to the end, and a
+/// simulated bottom-to-top drag (window rebuild per pointer position).
+///
+/// `VIBECODIUM_BENCH_LARGE_FILE` overrides the path; otherwise the 1 GB
+/// `D:\Naben\Vibecodium\markdown-test.md` sample is used when present.
+/// Run in release:
+/// `cargo test --release --bin vibecodium benchmark_large_file_scrollbar_jump -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore]
+fn benchmark_large_file_scrollbar_jump() {
+    use gpui::AppContext;
+    let path = std::env::var_os("VIBECODIUM_BENCH_LARGE_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"D:\Naben\Vibecodium\markdown-test.md"));
+    if !path.is_file() {
+        println!("[bench] missing {}", path.display());
+        return;
+    }
+    let path_for_run = path.clone();
+    gpui::Application::new().run(move |cx: &mut gpui::App| {
+        let path = path_for_run.clone();
+        crate::fonts::register_embedded_fonts(cx);
+        struct DummyView;
+        impl gpui::Render for DummyView {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                gpui::div()
+            }
+        }
+        let _ = cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+            let id = crate::document_buffer::DocumentId::new();
+            let t_open = Instant::now();
+            let mut doc = crate::document_buffer::DocumentBuffer::from_file(
+                id,
+                path,
+                "benchmark-large-file".into(),
+                1,
+            )
+            .unwrap();
+            let open_elapsed = t_open.elapsed();
+            let lines_total = doc.line_index.lines();
+            println!(
+                "[bench] open {:?} bytes={} lines={}",
+                open_elapsed,
+                doc.len(),
+                lines_total
+            );
+
+            let typography = crate::settings::EditorTypography::reference();
+            let font: gpui::SharedString = "Inter".into();
+            let shaper = crate::markdown::WrapShaper {
+                text_system: window.text_system().clone(),
+                editor_font: font.clone(),
+                code_font: font.clone(),
+                max_width_px: 1000.0,
+                base_cell_w: 7.7,
+                scale_factor: 1.0,
+            };
+            let tab_id = crate::workspace::TabId::new();
+            let mut view = crate::workspace::EditorViewState::new(tab_id, id);
+            view.wrap_shaper = Some(shaper);
+
+            let frames = 60usize;
+            let mut total = std::time::Duration::ZERO;
+            let mut max = std::time::Duration::ZERO;
+            let drag_started = Instant::now();
+            for i in (0..frames).rev() {
+                let frac = i as f64 / (frames - 1) as f64;
+                let anchor = ((lines_total as f64) * frac)
+                    .min((lines_total.saturating_sub(1)) as f64) as usize;
+                view.viewport.offset = anchor;
+                let t = Instant::now();
+                view.ensure_visual_cache_with_headings(
+                    &mut doc,
+                    true,
+                    130,
+                    Some(&typography),
+                    anchor,
+                    false,
+                );
+                let elapsed = t.elapsed();
+                total += elapsed;
+                max = max.max(elapsed);
+            }
+            println!(
+                "[bench] {frames} drag frames: wall={:?} ensure_sum={:?} max={:?} scanned_lines={}",
+                drag_started.elapsed(),
+                total,
+                max,
+                doc.code_checkpoints.scanned_lines()
+            );
+            doc.ensure_checkpoints(lines_total);
+            let wait_started = Instant::now();
+            while doc.code_checkpoints.scanned_lines() < lines_total && wait_started.elapsed() < std::time::Duration::from_secs(20) {
+                doc.poll_code_checkpoints();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            println!(
+                "[bench] background scan tail: {:?} scanned={}/{}",
+                wait_started.elapsed(),
+                doc.code_checkpoints.scanned_lines(),
+                lines_total
+            );
+            cx.quit();
+            cx.new(|_| DummyView)
+        });
+    });
+}

@@ -1,4 +1,4 @@
-use super::parser::{extract_links, relative_key, LinkKind};
+use super::parser::{extract_links, extract_links_reader, relative_key, LinkKind};
 use super::repository::{IndexedLink, Repository};
 use super::WikiIndex;
 use std::path::PathBuf;
@@ -22,6 +22,15 @@ fn parser_reports_utf16_offsets() {
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].byte_offset, "👁 [[".len());
     assert_eq!(links[0].offset_utf16, 5);
+}
+
+#[test]
+fn parser_reader_matches_in_memory_parse() {
+    let text = "👁 [[Note]]\r\n[md](a.md#H) and `[[inline]]`\n```\n[[fenced]]\n```\n[[Last|Alias]]";
+    let from_text = extract_links(text);
+    let from_reader = extract_links_reader(text.as_bytes()).unwrap();
+    assert_eq!(from_text, from_reader);
+    assert_eq!(from_text.len(), 3, "{from_text:?}");
 }
 
 #[test]

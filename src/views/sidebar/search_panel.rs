@@ -244,6 +244,34 @@ impl AppView {
         }
     }
 
+    /// Collapses every result group with occurrences, or expands them all
+    /// when they are already collapsed.
+    fn toggle_all_search_collapsed(&mut self, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = self
+            .sidebar_search
+            .results
+            .iter()
+            .filter(|hit| !hit.matches.is_empty())
+            .map(|hit| hit.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let all_collapsed = paths
+            .iter()
+            .all(|path| self.sidebar_search.collapsed.contains(path));
+        if all_collapsed {
+            for path in paths {
+                self.sidebar_search.collapsed.remove(&path);
+            }
+        } else {
+            for path in paths {
+                self.sidebar_search.collapsed.insert(path);
+            }
+        }
+        cx.notify();
+    }
+
     /// Records the current query in history (most recent first, deduped).
     ///
     /// Called both on `Enter` and when a hit is opened with the mouse, so
@@ -261,6 +289,28 @@ impl AppView {
 
     /// Opens a panel hit, replacing an active empty tab like Go to file does.
     pub fn open_panel_result(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_panel_file(path, window, cx);
+    }
+
+    /// Opens a panel hit at a specific match, selecting the matched text.
+    pub fn open_panel_match(
+        &mut self,
+        path: PathBuf,
+        offset: usize,
+        length: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_panel_file(path, window, cx);
+        self.jump_to_doc_range(offset, offset.saturating_add(length), cx);
+    }
+
+    fn open_panel_file(
         &mut self,
         path: PathBuf,
         window: &mut Window,
@@ -635,6 +685,19 @@ impl AppView {
         // percent, not a reply-frozen one) so it can't read as new results.
         let search_pending = !trimmed.is_empty()
             && self.sidebar_search.results_query.trim() != trimmed;
+        let collapsible_count = self
+            .sidebar_search
+            .results
+            .iter()
+            .filter(|hit| !hit.matches.is_empty())
+            .count();
+        let all_collapsed = collapsible_count > 0
+            && self
+                .sidebar_search
+                .results
+                .iter()
+                .filter(|hit| !hit.matches.is_empty())
+                .all(|hit| self.sidebar_search.collapsed.contains(&hit.path));
         let pending_label = match self.state.search_worker.build_progress() {
             Some(pct) => format!("{} {}%", self.t("search.searching"), pct),
             None => self.t("search.searching").to_string(),
@@ -1071,18 +1134,49 @@ impl AppView {
                     .child(
                         div()
                             .id("search-panel-found")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .px_1()
-                            .text_xs()
-                            .text_color(theme.text_muted)
-                            .child(if search_pending {
-                                // While a newer query is in flight the count
-                                // belongs to the old query — replace the
-                                // whole line with the searching state.
-                                pending_label.clone()
-                            } else {
-                                self.t_fmt(
-                                    "search.found",
-                                    &[&self.sidebar_search.results.len().to_string()],
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .child(if search_pending {
+                                        // While a newer query is in flight the count
+                                        // belongs to the old query — replace the
+                                        // whole line with the searching state.
+                                        pending_label.clone()
+                                    } else {
+                                        self.t_fmt(
+                                            "search.found",
+                                            &[&self.sidebar_search.results.len().to_string()],
+                                        )
+                                    }),
+                            )
+                            .when(!search_pending && collapsible_count > 0, |row| {
+                                row.child(
+                                    div()
+                                        .id("search-panel-toggle-all")
+                                        .p_0p5()
+                                        .rounded_md()
+                                        .cursor_pointer()
+                                        .hover(|h| h.bg(theme.bg_hover))
+                                        .child(icons::icon(
+                                            if all_collapsed {
+                                                icons::ICON_CHEVRONS_UP_DOWN
+                                            } else {
+                                                icons::ICON_CHEVRONS_DOWN_UP
+                                            },
+                                            14.0,
+                                            theme.text_muted,
+                                        ))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_all_search_collapsed(cx);
+                                        })),
                                 )
                             }),
                     )
@@ -1146,8 +1240,10 @@ impl AppView {
                                                 self.sidebar_search.selected_ix == Some(ix);
                                             let hit_path = hit.path.clone();
                                             let hit_path_open = hit.path.clone();
+                                            let hit_path_match = hit.path.clone();
                                             let hit_title = hit.title.clone();
                                             let hit_snippet = hit.snippet.clone();
+                                            let hit_matches = hit.matches.clone();
                                             let hit_count = hit.match_count;
                                             let is_collapsed = self
                                                 .sidebar_search
@@ -1158,21 +1254,15 @@ impl AppView {
                                             } else {
                                                 icons::ICON_CHEVRON_DOWN
                                             };
-                                            // One bordered card per file, like the
-                                            // Go to file dialog: header row plus
-                                            // excerpt inside a single frame.
-                                            div()
+                                            // The file header is its own card; every
+                                            // matching line below it is a separate card.
+                                            let file_card = div()
                                                 .id(SharedString::from(format!("search-panel-hit-{}", ix)))
                                                 .flex()
                                                 .flex_col()
                                                 .gap_1()
                                                 .px_2()
                                                 .py_2()
-                                                .mr(px(if results_have_scrollbar {
-                                                    4.0
-                                                } else {
-                                                    0.0
-                                                }))
                                                 .rounded_lg()
                                                 .border_1()
                                                 .border_color(theme.border_subtle)
@@ -1191,11 +1281,11 @@ impl AppView {
                                                     },
                                                 ))
                                                 .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_1p5()
+                                                    div()
+                                                        .flex()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap_1p5()
                                                         .child(
                                                             div()
                                                                 .id(SharedString::from(format!(
@@ -1270,7 +1360,9 @@ impl AppView {
                                                         ),
                                                 )
                                                 .when(
-                                                    !is_collapsed && !hit_snippet.is_empty(),
+                                                    !is_collapsed
+                                                        && hit_matches.is_empty()
+                                                        && !hit_snippet.is_empty(),
                                                     |d| {
                                                         d.child(
                                                             div()
@@ -1289,6 +1381,91 @@ impl AppView {
                                                                     ),
                                                                 ),
                                                         )
+                                                    },
+                                                );
+
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1p5()
+                                                .mr(px(if results_have_scrollbar {
+                                                    4.0
+                                                } else {
+                                                    0.0
+                                                }))
+                                                .child(file_card)
+                                                .when(
+                                                    !is_collapsed && !hit_matches.is_empty(),
+                                                    |d| {
+                                                        d.children(hit_matches.iter().enumerate().map(
+                                                            |(mi, found)| {
+                                                                let match_offset = found.offset;
+                                                                let match_length = found.length;
+                                                                let match_line = found.line;
+                                                                let match_snippet = found.snippet.clone();
+                                                                let match_path = hit_path_match.clone();
+                                                                div()
+                                                                    .id(SharedString::from(format!(
+                                                                        "search-panel-match-{}-{}",
+                                                                        ix, mi
+                                                                    )))
+                                                                    .flex()
+                                                                    .flex_row()
+                                                                    .items_start()
+                                                                    .gap_1p5()
+                                                                    .px_2()
+                                                                    .py_1p5()
+                                                                    .rounded_lg()
+                                                                    .border_1()
+                                                                    .border_color(theme.border_subtle)
+                                                                    .bg(theme.bg_card)
+                                                                    .cursor_pointer()
+                                                                    .when(is_selected, |d| d.bg(theme.bg_hover))
+                                                                    .hover(|h| h.bg(theme.bg_hover))
+                                                                    .on_mouse_down(
+                                                                        MouseButton::Left,
+                                                                        |_, _, cx| {
+                                                                            cx.stop_propagation();
+                                                                        },
+                                                                    )
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, window, cx| {
+                                                                            cx.stop_propagation();
+                                                                            this.open_panel_match(
+                                                                                match_path.clone(),
+                                                                                match_offset,
+                                                                                match_length,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child(
+                                                                        div()
+                                                                            .w(px(26.0))
+                                                                            .flex_shrink_0()
+                                                                            .text_xs()
+                                                                            .line_height(px(18.0))
+                                                                            .text_color(theme.text_muted)
+                                                                            .child(format!("{}:", match_line)),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .flex_1()
+                                                                            .min_w_0()
+                                                                            .text_xs()
+                                                                            .line_height(px(18.0))
+                                                                            .child(highlight_terms_cased(
+                                                                                &match_snippet,
+                                                                                &terms,
+                                                                                theme.text_secondary,
+                                                                                is_selected,
+                                                                                cs,
+                                                                                theme,
+                                                                            )),
+                                                                    )
+                                                            },
+                                                        ))
                                                     },
                                                 )
                                         },

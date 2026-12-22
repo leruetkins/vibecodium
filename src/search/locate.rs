@@ -22,6 +22,7 @@ use crate::search::pages::PageStream;
 /// page; the count is informational — result counts come from the index
 /// postings, which cover the whole file. `Ok(None)` — nothing matched (or
 /// cancelled).
+#[cfg(test)]
 pub(crate) fn check_pages(
     path: &Path,
     targets: &[u32],
@@ -50,6 +51,44 @@ pub(crate) fn check_pages(
         ordinal += 1;
     }
     Ok(None)
+}
+
+/// Visits every listed target page in one sequential pass, reporting the
+/// page's 0-based line base and byte base so page-local matches can be
+/// translated into whole-file positions. The callback returns `false` to stop
+/// early (for example once the per-file match cap is reached).
+pub(crate) fn visit_pages(
+    path: &Path,
+    targets: &[u32],
+    cancel: &Cancel,
+    visit: &mut dyn FnMut(&str, usize, usize) -> bool,
+) -> io::Result<()> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let mut stream = PageStream::open(path)?;
+    let mut ordinal = 0u32;
+    let mut next = 0usize;
+    let mut line_base = 0usize;
+    let mut byte_base = 0usize;
+    while let Some(page) = stream.next_page()? {
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        if next < targets.len() && ordinal == targets[next] {
+            next += 1;
+            if !visit(&page, line_base, byte_base) {
+                return Ok(());
+            }
+            if next >= targets.len() {
+                return Ok(());
+            }
+        }
+        line_base += page.matches('\n').count();
+        byte_base += page.len();
+        ordinal += 1;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

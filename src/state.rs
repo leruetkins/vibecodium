@@ -134,7 +134,7 @@ pub struct NoteSettings {
     #[serde(default)]
     pub selection_anchor: Option<usize>,
     #[serde(default)]
-    pub scroll_top: f32,
+    pub scroll_top: f64,
     #[serde(default = "default_true")]
     pub edit_mode: bool,
     #[serde(default = "default_true")]
@@ -219,9 +219,15 @@ pub struct SessionState {
     /// Sort order of the recent files sidebar list.
     #[serde(default)]
     pub recent_files_sort_order: crate::views::sidebar::recent_files::RecentFilesSortOrder,
+    /// Whether the recent files sidebar panel shows only recently edited files.
+    #[serde(default)]
+    pub recent_files_edited_only: bool,
     /// Last zoom scale of the Graph View, restored on reopen / relaunch.
     #[serde(default = "default_graph_scale")]
     pub graph_scale: f32,
+    /// Action icons placed into the explorer preview header.
+    #[serde(default)]
+    pub(crate) explorer_preview_header_actions: crate::views::app_view::note_preview::HeaderActions,
 }
 
 
@@ -440,6 +446,11 @@ pub struct AppState {
     /// than the debounce window is confirmed as deleted (atomic saves of other
     /// programs make the file disappear briefly and it must be cancelled).
     pub pending_file_deletions: HashMap<PathBuf, std::time::Instant>,
+    /// Document currently mirrored in a sidebar preview card (calendar or
+    /// file explorer), plus incremental edits dispatched to it since the last
+    /// preview sync.
+    pub sidebar_preview_doc_id: Option<DocumentId>,
+    pub sidebar_preview_edits: Vec<(DocumentId, u64, NoteEditEvent)>,
 }
 
 const DEFAULT_WELCOME_NOTE: &str = "# Welcome to Vibecodium (GPUI Live Preview)\n\nYour fast, distraction-free markdown knowledge base with **true Obsidian Live Preview**!\n\n## Inline Live Preview Demo\n- Click any line or block to edit raw markdown inline\n- Move cursor away (or click another line) to see rendered styling\n- Regular text and code blocks are fully selectable across the entire page with `Ctrl+A`\n\n### Interactive Features\n- [x] Zero Electron / Chromium overhead (~40 MB RAM, 120 FPS)\n- [x] Full document continuous text selection\n- [x] Dedicated Obsidian-style code blocks with syntax styling\n- [ ] Auto-saving and instant search\n\n```rust\nfn main() {\n    println!(\"Hello from Vibecodium GPUI Live Preview!\");\n}\n```\n\n> Regular text and code blocks are cleanly organized with seamless Live Preview transitions.\n";
@@ -613,6 +624,8 @@ impl AppState {
             wiki_index: crate::search::wiki::WikiIndex::spawn(None),
             sync,
             pending_file_deletions: HashMap::new(),
+            sidebar_preview_doc_id: None,
+            sidebar_preview_edits: Vec::new(),
         };
 
         // Initialize active leaf in leaves map

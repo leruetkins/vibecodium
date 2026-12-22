@@ -281,3 +281,57 @@ fn find_term_ranges(text: &str, terms: &[String]) -> Vec<(usize, usize)> {
         );
         assert!(hits.is_empty());
     }
+
+    #[test]
+    fn matches_list_every_matching_line() {
+        let dir = tmp_dir("matches");
+        let content = "alpha first line\nnothing here\nsecond alpha and alpha again\n";
+        let f = write_tmp(&dir, "a.md", content);
+        let hits = search_plain(&[f.clone()], "alpha", 50);
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        assert_eq!(hit.matches.len(), 2);
+        assert_eq!(hit.matches[0].line, 1);
+        assert_eq!(hit.matches[1].line, 3);
+        for found in &hit.matches {
+            assert_eq!(
+                &content[found.offset..found.offset + found.length],
+                "alpha",
+                "offset/length must address the first match"
+            );
+            assert!(found.snippet.contains("alpha"));
+        }
+    }
+
+    #[test]
+    fn matches_fall_back_to_term_lines_when_spread_over_lines() {
+        let dir = tmp_dir("matches_spread");
+        let content = "alpha only\nbeta only\n";
+        let f = write_tmp(&dir, "a.md", content);
+        let hits = search_plain(&[f.clone()], "alpha beta", 50);
+        assert_eq!(hits.len(), 1);
+        let lines: Vec<usize> = hits[0].matches.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![1, 2]);
+    }
+
+    #[test]
+    fn line_op_lists_every_matching_line() {
+        let dir = tmp_dir("matches_line");
+        let content = "alpha beta\nnothing\nalpha beta again\n";
+        let f = write_tmp(&dir, "a.md", content);
+        let hits = search_opts(&[f.clone()], "line: alpha beta", false, None);
+        assert_eq!(hits.len(), 1);
+        let lines: Vec<usize> = hits[0].matches.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![1, 3]);
+    }
+
+    #[test]
+    fn tag_op_lists_every_tagged_line() {
+        let dir = tmp_dir("matches_tag");
+        let content = "#rust one\nnothing\n#rust two\n";
+        let f = write_tmp(&dir, "a.md", content);
+        let hits = search_opts(&[f.clone()], "tag: rust", false, None);
+        assert_eq!(hits.len(), 1);
+        let lines: Vec<usize> = hits[0].matches.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![1, 3]);
+    }

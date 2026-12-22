@@ -54,9 +54,56 @@ impl AppView {
         cx.notify();
     }
 
+    /// Selects the byte range of a search hit and reveals it in the active editor.
+    pub(crate) fn jump_to_doc_range(&mut self, start: usize, end: usize, cx: &mut Context<Self>) {
+        self.pending_editor_restore = None;
+        self.need_center_cursor = false;
+        self.need_reveal_cursor = false;
+        if !self.state.active_set_selection_range(start, end.max(start)) {
+            self.state.active_set_cursor_offset(start);
+        }
+        let target = self
+            .state
+            .active_view_and_doc()
+            .map(|(view, doc)| view.line_col(doc));
+        self.refresh_view_after_cursor_move();
+        if let Some((line, col)) = target {
+            self.scroll_visual_row_to_top(line, col);
+        }
+        cx.notify();
+    }
+
+    /// Handles `vibecodium://...` app links in-process without spawning an external OS roundtrip.
+    pub(crate) fn handle_vibecodium_url(&mut self, url: &str, cx: &mut Context<Self>) -> bool {
+        let Some(action) = crate::ipc::parse_vibecodium_url(url) else {
+            return false;
+        };
+        match action {
+            crate::ipc::VibecodiumAction::OpenSettings { tab, setting_id } => {
+                let settings_tab = tab
+                    .as_deref()
+                    .map(crate::views::settings_view::SettingsTab::from_id);
+                self.open_settings_with_id(settings_tab, setting_id, cx);
+            }
+            crate::ipc::VibecodiumAction::OpenFile(path) => {
+                self.state.open_note(path.clone());
+                self.apply_note_settings_for_path(&path);
+                cx.notify();
+            }
+            crate::ipc::VibecodiumAction::FocusApp => {
+                cx.notify();
+            }
+        }
+        true
+    }
+
     pub(crate) fn handle_link_click(&mut self, raw_url: &str, window: &mut Window, cx: &mut Context<Self>) {
         let clean = crate::markdown::clean_link_url(raw_url);
         if clean.is_empty() {
+            return;
+        }
+
+        if self.handle_vibecodium_url(&clean, cx) {
             return;
         }
 
@@ -242,7 +289,7 @@ impl AppView {
         }
         let is_closing_active = self.state.active_document().map(|d| d.path == path).unwrap_or(false);
         if is_closing_active {
-            let current_scroll = self.current_scroll_top();
+            let current_scroll = self.current_scroll_top_f64();
             self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         }
         self.state.close_tab(path);
@@ -257,7 +304,7 @@ impl AppView {
     pub(super) fn navigate_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_title_rename_internal();
         self.flush_active_note_now(cx);
-        let current_scroll = self.current_scroll_top();
+        let current_scroll = self.current_scroll_top_f64();
         self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         if let Some(target) = self.state.navigate_back() {
             self.apply_note_settings_for_path(&target);
@@ -270,7 +317,7 @@ impl AppView {
     pub(super) fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_title_rename_internal();
         self.flush_active_note_now(cx);
-        let current_scroll = self.current_scroll_top();
+        let current_scroll = self.current_scroll_top_f64();
         self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         if let Some(target) = self.state.navigate_forward() {
             self.apply_note_settings_for_path(&target);
@@ -280,8 +327,16 @@ impl AppView {
         }
     }
 
+    /// Footer refresh button: rebuilds the file tree first and, when sync is
+    /// enabled for this workspace, starts a sync pass only after the new tree
+    /// has been applied.
     pub(super) fn reload_files(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.reload_file_tree_async(cx);
+        let sync_after = self
+            .state
+            .workspace_path
+            .as_ref()
+            .is_some_and(|root| self.state.sync_settings_for(root).enabled);
+        self.reload_file_tree_async_then(sync_after, cx);
     }
 
     /// Walks the vault on a background thread and swaps the finished tree in
@@ -293,6 +348,10 @@ impl AppView {
     /// rescans) goes through this. Handlers that immediately open/navigate a
     /// path they just created keep the synchronous `reload_file_tree`.
     pub fn reload_file_tree_async(&mut self, cx: &mut Context<Self>) {
+        self.reload_file_tree_async_then(false, cx);
+    }
+
+    fn reload_file_tree_async_then(&mut self, sync_after: bool, cx: &mut Context<Self>) {
         let Some(ws) = self.state.workspace_path.clone() else {
             return;
         };
@@ -306,6 +365,9 @@ impl AppView {
             let _ = entity.update(&mut async_cx, |this, cx| {
                 this.state.apply_file_tree(tree);
                 this.state.publish_snapshot();
+                if sync_after {
+                    this.state.sync.request(std::time::Duration::ZERO);
+                }
                 cx.notify();
             });
         }).detach();

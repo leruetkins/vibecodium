@@ -205,6 +205,12 @@ impl AppView {
             return;
         }
 
+        // Escape closes the preview header menu if open
+        if keystroke.key == "escape" && self.explorer_preview_header_menu.is_open {
+            self.close_explorer_preview_header_menu(cx);
+            return;
+        }
+
         // Escape closes more options context menu if open
         if keystroke.key == "escape" && self.more_options_menu.is_open {
             self.close_more_options_menu(cx);
@@ -1522,7 +1528,7 @@ impl AppView {
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.edit_mode = !this.edit_mode;
-                                let current_scroll = this.current_scroll_top();
+                                let current_scroll = this.current_scroll_top_f64();
                                 this.state.snapshot_active_note_settings(current_scroll, this.edit_mode, this.word_wrap, this.source_mode);
                                 if this.edit_mode {
                                     this.reset_editor_cursor_blink(cx);

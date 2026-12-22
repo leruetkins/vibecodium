@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::time::Instant;
 
 use crate::document_buffer::{
@@ -61,6 +62,9 @@ pub struct ViewCache {
     pub est_rows_per_line: f64,
     pub est_row_h: f64,
     pub visual_cache_dirty: bool,
+    /// The current window was built before the background fence scan reached
+    /// its first line; it is rebuilt once the checkpoint becomes available.
+    pub checkpoint_pending: bool,
     /// Editor metrics the current window heights were built with. Same-line
     /// edits recompute row heights against this snapshot instead of a rebuild;
     /// kept in sync by every full rebuild.
@@ -91,6 +95,17 @@ pub struct ViewCache {
     /// Tables (first lines) wider than the available text area, which paint a
     /// horizontal scrollbar beneath their `+` strip and reserve extra height.
     pub table_h_overflow: std::collections::HashSet<usize>,
+    /// Font and pixel-width metrics the editor wraps its lines against.
+    ///
+    /// Published by the render side (the only place a `WindowTextSystem` is
+    /// reachable) from `avail_table_w_for_leaf`. `None` keeps the legacy
+    /// `advance('x')` cell approximation.
+    pub wrap_shaper: Option<crate::markdown::WrapShaper>,
+    /// Height of the inline properties block drawn at the top of the editor's
+    /// scroll content. It is not part of the document, but document-Y helpers
+    /// and scroll offsets include it so clicks, scrollbar and caret reveal all
+    /// share one content coordinate space.
+    pub properties_scroll_prefix_h: Cell<f64>,
 }
 
 

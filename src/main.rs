@@ -160,21 +160,9 @@ fn main() {
                                             let _ = app.update(cx, |this, cx| {
                                                 match action {
                                                     crate::ipc::VibecodiumAction::OpenSettings { tab, setting_id } => {
-                                                        let settings_tab = tab.as_deref().map(|t| match t {
-                                                            "ui" => crate::views::settings_view::SettingsTab::Ui,
-                                                            "editor" => crate::views::settings_view::SettingsTab::Editor,
-                                                            "dictation" => crate::views::settings_view::SettingsTab::Dictation,
-                                                            "reader" => crate::views::settings_view::SettingsTab::Reader,
-                                                            "search" => crate::views::settings_view::SettingsTab::Search,
-                                                            "templates" => crate::views::settings_view::SettingsTab::Templates,
-                                                            "files" => crate::views::settings_view::SettingsTab::Files,
-                                                            "trash" => crate::views::settings_view::SettingsTab::Trash,
-                                                            "system" => crate::views::settings_view::SettingsTab::System,
-                                                            "shortcuts" => crate::views::settings_view::SettingsTab::Shortcuts,
-                                                            "core-plugins" => crate::views::settings_view::SettingsTab::CorePlugins,
-                                                            "community-plugins" => crate::views::settings_view::SettingsTab::CommunityPlugins,
-                                                            other => crate::views::settings_view::SettingsTab::PluginSettings(other.to_string()),
-                                                        });
+                                                        let settings_tab = tab
+                                                            .as_deref()
+                                                            .map(crate::views::settings_view::SettingsTab::from_id);
                                                         this.open_settings_with_id(settings_tab, setting_id, cx);
                                                     }
                                                     crate::ipc::VibecodiumAction::OpenFile(path) => {
@@ -199,6 +187,10 @@ fn main() {
                                         this.poll_search_replies(cx);
                                         this.poll_wiki_index(cx);
                                         this.poll_sync_status(cx);
+                                        this.poll_code_checkpoints(cx);
+                                        this.poll_caption_numbers(cx);
+                                        this.poll_calendar_clock(cx);
+                                        this.state.poll_document_scans();
                                     });
                                 }
                             });

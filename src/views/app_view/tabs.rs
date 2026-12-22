@@ -40,15 +40,36 @@ impl AppView {
         // published budgets: measuring them again would only hash its tables.
         let word_wrap = self.word_wrap;
         let text_system = window.text_system().clone();
+        let scale_factor = window.scale_factor();
         let viewport_h: f32 = window.viewport_size().height.into();
         let leaf_info: Vec<_> = leaf_info
             .into_iter()
             .map(|(leaf_id, tab_id, doc_id, wrap_cols)| {
+                // The wrap budget depends on the pane's own width and on whether
+                // its vertical scrollbar takes a track, so it is published for
+                // every background pane, rebuilt or not.
+                let shaper = self.state.views.get(&tab_id).map(|view| {
+                    let (_, _, max_v_scroll, _) = self.editor_scroll_metrics_for_leaf(
+                        Some(leaf_id),
+                        false,
+                        view.total_height(),
+                        viewport_h,
+                    );
+                    self.wrap_shaper_for_leaf(
+                        Some(leaf_id),
+                        viewport_w,
+                        max_v_scroll > 1.0,
+                        &text_system,
+                        line_char_width,
+                        scale_factor,
+                    )
+                });
                 let cols = (|| {
                     let doc = self.state.documents.get(&doc_id)?;
                     let view = self.state.views.get(&tab_id)?;
                     let needs_build = view.window.is_empty()
                         || view.visual_cache_dirty
+                        || view.window.wrap_shaper.as_ref() != shaper.as_ref()
                         || view.window.should_move_to(
                             view.viewport.offset,
                             doc.line_index.lines(),
@@ -59,24 +80,19 @@ impl AppView {
                     if !needs_build {
                         return None;
                     }
-                    let (start, end) = if !view.window.is_empty()
-                        && view.window.start_line < view.window.end_line
-                    {
-                        (view.window.start_line, view.window.end_line)
-                    } else {
-                        crate::editor_window::EditorWindow::bounds_for(
-                            view.viewport.offset,
-                            doc.line_index.lines(),
-                        )
-                    };
+                    let (start, end) = crate::editor_window::EditorWindow::bounds_for(
+                        view.viewport.offset,
+                        doc.line_index.lines(),
+                    );
                     let (_, _, max_v_scroll, _) = self.editor_scroll_metrics_for_leaf(
                         Some(leaf_id),
                         false,
                         view.total_height(),
                         viewport_h,
                     );
+                    let show_v_scrollbar = max_v_scroll > 1.0;
                     let avail_w =
-                        self.avail_table_w_for_leaf(Some(leaf_id), viewport_w, max_v_scroll > 1.0);
+                        self.avail_table_w_for_leaf(Some(leaf_id), viewport_w, show_v_scrollbar);
                     Some(Self::collect_table_cell_cols_for_range(
                         &self.table_layouts,
                         &text_system,
@@ -91,7 +107,7 @@ impl AppView {
                         &typography,
                     ))
                 })();
-                (leaf_id, tab_id, doc_id, wrap_cols, cols)
+                (leaf_id, tab_id, doc_id, wrap_cols, cols, shaper)
             })
             .collect();
 
@@ -103,30 +119,33 @@ impl AppView {
             ..
         } = self.state;
 
-        for (_leaf_id, tab_id, doc_id, wrap_cols, table_cols) in leaf_info {
+        for (_leaf_id, tab_id, doc_id, wrap_cols, table_cols, shaper) in leaf_info {
             let doc = match documents.get_mut(&doc_id) {
                 Some(d) => d,
                 None => continue,
             };
 
-            let line_index = &doc.line_index;
-            let mut checkpoints = doc.code_checkpoints.clone();
-
-            let lines_total = line_index.lines();
+            let lines_total = doc.line_index.lines();
             let view = views.entry(tab_id).or_insert_with(|| crate::workspace::EditorViewState::new(tab_id, doc_id));
             if let Some((cols, overflow)) = table_cols {
                 view.set_table_cell_cols(cols);
                 view.set_table_h_overflow(overflow);
             }
+            let shaper_changed = view.window.wrap_shaper.as_ref() != shaper.as_ref();
+            if let Some(shaper) = shaper {
+                view.wrap_shaper = Some(shaper);
+            }
 
             if view.window.is_empty()
                 || view.visual_cache_dirty
+                || shaper_changed
                 || view.window.should_move_to(view.viewport.offset, lines_total, word_wrap, wrap_cols)
             {
                 let anchor_line = view.viewport.offset;
                 let (start, end) = crate::editor_window::EditorWindow::bounds_for(anchor_line, lines_total);
-                checkpoints.ensure_rope(doc.rope(), start + 1);
-                let initial = checkpoints.state_at_rope(doc.rope(), start).unwrap_or_default();
+                doc.ensure_checkpoints(start + 1);
+                let known_initial = doc.checkpoint_state_at(start);
+                view.checkpoint_pending = known_initial.is_none();
                 let start_byte = doc.line_start_byte(start);
                 let end_byte = doc.line_end_byte(end.saturating_sub(1)).max(start_byte);
                 let slice = doc.slice_to_string(start_byte..end_byte);
@@ -141,9 +160,10 @@ impl AppView {
                     word_wrap,
                     wrap_cols,
                     Some(&typography),
+                    view.wrap_shaper.as_ref(),
                     false,
                     &view.collapsed_code_blocks,
-                    initial,
+                    known_initial,
                     |line, line_text| {
                         // A background pane never reveals a cell: its grid is
                         // painted with markup hidden, so no cell is active.
@@ -183,15 +203,17 @@ impl AppView {
                 // rebuild here shifts the estimates and the caret jitters.
                 view.above_h = view.above_lines as f64 * rows_per_line * row_h;
                 view.below_h = view.below_lines as f64 * rows_per_line * row_h;
-                let wrap_changed = view.window.wrap_cols != wrap_cols;
                 view.window = new_window;
                 view.typography_cache = typography.clone();
                 view.visual_cache_dirty = false;
-                if wrap_changed {
-                    if let Some(first_v_idx) = view.window.first_row_of_line(view.viewport.offset) {
-                        let line_local_y = view.window.height_index.top_of(first_v_idx);
-                        view.scroll_top = view.above_h + line_local_y + view.viewport.px_in_line as f64;
-                    }
+                // Re-anchor the background pane on the same line/pixel after
+                // any rebuild (wrap/shaper change, cleared paint, scan state):
+                // the estimates above are recomputed from the new window, so
+                // leaving `scroll_top` untouched would shift the old position
+                // and can even push it outside the window (blank pane).
+                if let Some(first_v_idx) = view.window.first_row_of_line(anchor_line) {
+                    view.scroll_top =
+                        view.doc_y_of_local_v_idx(first_v_idx) + f64::from(view.viewport.px_in_line);
                 }
             } else if !view.line_paints.is_empty() {
                 // A background pane is painted with markup hidden, so the
@@ -228,6 +250,43 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         self.select_leaf_tab_internal(leaf_id, tab_index, false, true, window, cx);
+    }
+
+    /// Tab-click activation: selects the tab and visually centers its active
+    /// line in the viewport when possible.
+    pub fn select_leaf_tab_centered(
+        &mut self,
+        leaf_id: crate::workspace::LeafId,
+        tab_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same_tab = self.state.workspace.active_leaf == leaf_id
+            && self
+                .state
+                .leaves
+                .get(&leaf_id)
+                .is_some_and(|l| l.active_tab_index == tab_index);
+        self.select_leaf_tab(leaf_id, tab_index, window, cx);
+        if !same_tab {
+            self.clear_properties_heights_for_leaf(Some(leaf_id));
+        }
+        let props_prefix_h = if self.properties_inline_scroll_enabled(Some(leaf_id)) {
+            f64::from(self.properties_scroll_prefix_for_leaf(Some(leaf_id)))
+        } else {
+            0.0
+        };
+        if let Some(view) = self.state.active_view_mut() {
+            view.properties_scroll_prefix_h.set(props_prefix_h);
+        }
+        // Always center on tab click (including re-clicking the active tab).
+        self.center_cursor_line_in_viewport(window, cx);
+        // If an incoming note has never had its expanded properties block
+        // measured yet, re-center once prepaint records the real height.
+        if !same_tab && self.properties_inline_prefix_pending(Some(leaf_id)) {
+            self.need_center_cursor = true;
+            self.pending_editor_restore = None;
+        }
     }
 
     pub fn select_leaf_tab_forced(
@@ -291,6 +350,12 @@ impl AppView {
                     self.selected_sidebar_folder = None;
                     self.state.reveal_path_in_tree(&doc_path);
                     self.need_scroll_sidebar_to_active.set(true);
+                    if self.explorer_preview_enabled {
+                        // The card may show a note single-clicked for
+                        // preview; focusing the active tab brings it back.
+                        self.explorer_preview_active_path = Some(doc_path.clone());
+                        self.show_explorer_preview(doc_path, cx);
+                    }
                     cx.notify();
                 }
             }
@@ -309,9 +374,8 @@ impl AppView {
 
         // 1. Snapshot outgoing note settings & view state ONLY if switching away from a different tab
         if !same_tab {
-            let current_scroll = self.current_scroll_top();
-            self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
             let current_scroll_f64 = self.current_scroll_top_f64();
+            self.state.snapshot_active_note_settings(current_scroll_f64, self.edit_mode, self.word_wrap, self.source_mode);
             let typography = self.editor_typography();
             if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
                 let lines_total = doc.line_index.lines();
@@ -358,10 +422,28 @@ impl AppView {
                     crate::workspace::TabContent::Document { id } => {
                         let doc_id = *id;
                         let viewport_w: f32 = window.viewport_size().width.into();
+                        let viewport_h: f32 = window.viewport_size().height.into();
                         let line_char_width = self.editor_char_width(cx);
                         let target_wrap_cols = self.compute_wrap_cols_for_leaf(Some(leaf_id), viewport_w, line_char_width);
                         self.last_wrap_cols = target_wrap_cols;
                         let typography = self.editor_typography();
+                        let show_v_scrollbar = self.state.views.get(&tab.id).is_some_and(|view| {
+                            let (_, _, max_v_scroll, _) = self.editor_scroll_metrics_for_leaf(
+                                Some(leaf_id),
+                                true,
+                                view.total_height(),
+                                viewport_h,
+                            );
+                            max_v_scroll > 1.0
+                        });
+                        let shaper = self.wrap_shaper_for_leaf(
+                            Some(leaf_id),
+                            viewport_w,
+                            show_v_scrollbar,
+                            window.text_system(),
+                            line_char_width,
+                            window.scale_factor(),
+                        );
 
                         let mut activated_doc_path = None;
                         if let Some(doc) = self.state.documents.get_mut(&doc_id) {
@@ -370,9 +452,11 @@ impl AppView {
 
                             let restore_y = {
                                 let view = self.state.views.entry(tab.id).or_insert_with(|| crate::workspace::EditorViewState::new(tab.id, doc_id));
+                                let prev_shaper = view.window.wrap_shaper.clone();
+                                view.wrap_shaper = Some(shaper);
 
                                 view.ensure_visual_cache_with_headings(doc, self.word_wrap, target_wrap_cols, Some(&typography), view.viewport.offset, self.ctrl_preview_selection || !self.edit_mode);
-                                if view.window.wrap_cols == target_wrap_cols {
+                                if view.window.wrap_cols == target_wrap_cols && view.window.wrap_shaper == prev_shaper {
                                     view.scroll_top
                                 } else {
                                     let line_top = view.doc_y_of_line(lines_total, view.viewport.offset);
@@ -387,6 +471,7 @@ impl AppView {
 
                             self.set_editor_scroll_top_f64(restore_y);
                             self.pending_editor_restore = Some(restore_y);
+                            self.need_center_cursor = false;
                             self.need_reveal_cursor = false;
                             self.layout_settle_frames.set(SCROLL_SETTLE_FRAMES);
 
@@ -441,6 +526,7 @@ impl AppView {
             self.need_scroll_sidebar_to_active.set(true);
         }
 
+        self.ensure_checkpoint_watch(cx);
         window.focus(&self.focus_handle);
         cx.notify();
     }
@@ -506,6 +592,13 @@ impl AppView {
         }
 
         let was_active_tab = self.state.leaves.get(&leaf_id).map(|l| l.active_tab_index == tab_index).unwrap_or(false);
+        let is_global_active_tab = was_active_tab && leaf_id == self.state.workspace.active_leaf;
+        if is_global_active_tab {
+            let current_scroll = self.current_scroll_top_f64();
+            self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
+        } else {
+            self.state.snapshot_inactive_tab_note_settings(leaf_id, tab_index);
+        }
 
         if self.state.finish_close_leaf_tab(leaf_id, tab_index).is_err() {
             return;
@@ -519,6 +612,7 @@ impl AppView {
         } else {
             self.select_leaf_tab_internal(active, active_idx, false, false, window, cx);
         }
+        self.state.queue_session_state_save(false);
         self.layout_settle_frames.set(SCROLL_SETTLE_FRAMES);
         cx.notify();
     }

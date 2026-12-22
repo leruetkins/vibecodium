@@ -1,4 +1,7 @@
 use super::*;
+// The prefix box of list/task/quote rows is measured in `markdown` so the row
+// builder that wraps lines and the painter that draws them share one geometry.
+use crate::markdown::row_prefix_geometry;
 
 #[derive(Clone)]
 pub(crate) struct RowShapedLayout {
@@ -308,6 +311,7 @@ pub(crate) struct BlockAnchorLayout<'a> {
     pub typography: &'a crate::settings::EditorTypography,
     pub word_wrap: bool,
     pub wrap_cols: usize,
+    pub wrap_shaper: Option<&'a crate::markdown::WrapShaper>,
     /// The line will be painted revealed (editing, no preview selection).
     pub reveal_markup: bool,
     pub reveal_all: bool,
@@ -330,23 +334,34 @@ pub(crate) fn block_anchor_point(
         crate::markdown::InlineReveal::None
     };
     let headings = &layout.typography.headings;
-    let metrics = crate::markdown::painted_line_metrics(
-        line,
-        classified,
-        layout.reveal_markup,
-        &reveal,
-        headings,
-    );
     let char_count = line.chars().count();
     let ranges = if layout.word_wrap
-        && layout.wrap_cols > 0
+        && (layout.wrap_cols > 0 || layout.wrap_shaper.is_some_and(|s| s.max_width_px > 0.0))
         && !crate::markdown::line_never_wraps(classified)
     {
-        crate::markdown::wrap_line_ranges_painted(
-            line,
-            &metrics,
-            crate::markdown::wrap_cols_for_line(classified, layout.typography, layout.wrap_cols),
-        )
+        if let Some(shaper) = layout.wrap_shaper {
+            crate::markdown::wrap_line_ranges_shaped(
+                line,
+                classified,
+                layout.reveal_markup,
+                &reveal,
+                layout.typography,
+                shaper,
+            )
+        } else {
+            let metrics = crate::markdown::painted_line_metrics(
+                line,
+                classified,
+                layout.reveal_markup,
+                &reveal,
+                headings,
+            );
+            crate::markdown::wrap_line_ranges_painted(
+                line,
+                &metrics,
+                crate::markdown::wrap_cols_for_line(classified, layout.typography, layout.wrap_cols),
+            )
+        }
     } else {
         vec![(0, char_count)]
     };
@@ -378,264 +393,6 @@ pub(crate) fn block_anchor_point(
         line: line_idx,
         sub: row.sub_idx,
         col,
-    }
-}
-
-/// Measured geometry of a row's fixed-width block prefix (`BulletList`,
-/// `NumberedList`, `Task`, `Quote`/callout). Both `shape_row` and
-/// `render_live_styled_row` read this so proportional fonts (`Inter`, `Segoe UI`)
-/// align the content start, prefix columns, and quote bars identically.
-pub(crate) struct RowPrefixLayout {
-    pub cols: usize,
-    pub indent_w: f32,
-    pub list_w: f32,
-    pub total_w: f32,
-    pub xs: Vec<f32>,
-}
-
-fn shape_prefix_text(
-    text_system: &gpui::WindowTextSystem,
-    text: &str,
-    font_family: &SharedString,
-    font_size: f32,
-    bold: bool,
-) -> (f32, Vec<f32>) {
-    if text.is_empty() {
-        return (0.0, Vec::new());
-    }
-    let run = gpui::TextRun {
-        len: text.len(),
-        font: gpui::Font {
-            family: font_family.clone(),
-            weight: if bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL },
-            style: gpui::FontStyle::Normal,
-            features: Default::default(),
-            fallbacks: None,
-        },
-        color: rgba(0x000000ff).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let shaped = text_system.layout_line(text, px(font_size), &[run], None);
-    let xs = text
-        .char_indices()
-        .map(|(byte, _)| f32::from(shaped.x_for_index(byte)))
-        .collect();
-    (f32::from(shaped.width), xs)
-}
-
-fn push_cell_xs(xs: &mut Vec<f32>, start_x: f32, count: usize, cell_w: f32, max_x: f32) {
-    for k in 0..count {
-        xs.push((start_x + k as f32 * cell_w).min(max_x));
-    }
-}
-
-fn continuation_prefix_layout(cols: usize, cell_w: f32, scale_factor: f32) -> Option<RowPrefixLayout> {
-    if cols == 0 {
-        return None;
-    }
-    let total_w = crate::snap::snap_x(cols as f32 * cell_w, scale_factor);
-    let mut xs = Vec::with_capacity(cols + 1);
-    push_cell_xs(&mut xs, 0.0, cols, cell_w, total_w);
-    xs.push(total_w);
-    Some(RowPrefixLayout {
-        cols,
-        indent_w: total_w,
-        list_w: 0.0,
-        total_w,
-        xs,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn row_prefix_geometry(
-    text_system: &gpui::WindowTextSystem,
-    line: &str,
-    classified: &crate::markdown::LineKind<'_>,
-    sub_idx: usize,
-    is_active_line: bool,
-    reveal: &crate::markdown::InlineReveal,
-    font_family: &SharedString,
-    font_size: f32,
-    cell_w: f32,
-    scale_factor: f32,
-) -> Option<RowPrefixLayout> {
-    if line.is_empty() {
-        return None;
-    }
-    match classified {
-        crate::markdown::LineKind::BulletList { .. } => {
-            let trimmed = line.trim_start();
-            let indent = &line[..line.len() - trimmed.len()];
-            let indent_chars = indent.chars().count();
-            let bullet = if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
-                &trimmed[..2]
-            } else {
-                ""
-            };
-            let bullet_chars = bullet.chars().count();
-            if sub_idx > 0 {
-                return continuation_prefix_layout(indent_chars + 2, cell_w, scale_factor);
-            }
-            let cols = indent_chars + bullet_chars;
-            if cols == 0 {
-                return None;
-            }
-            let show_raw = crate::markdown::bullet_marker_range(line)
-                .map_or(false, |(a, b)| reveal.shows(a, b));
-            let bullet_text = crate::markdown::bullet_paint_text(bullet, show_raw);
-            let shows_dot = bullet_text != bullet;
-            let raw_indent_w = indent_chars as f32 * cell_w;
-            let indent_w = crate::snap::snap_x(raw_indent_w, scale_factor);
-            let mut xs = Vec::with_capacity(cols + 1);
-            push_cell_xs(&mut xs, 0.0, indent_chars, cell_w, indent_w);
-            let total_w = if shows_dot || bullet_text.is_empty() {
-                let total_w = crate::snap::snap_x(raw_indent_w + bullet_chars as f32 * cell_w, scale_factor);
-                push_cell_xs(&mut xs, indent_w, bullet_chars, cell_w, total_w);
-                total_w
-            } else {
-                let (shaped_w, rel_xs) = shape_prefix_text(text_system, bullet_text, font_family, font_size, true);
-                let total_w = crate::snap::snap_x(
-                    raw_indent_w + (bullet_chars as f32 * cell_w).max(shaped_w),
-                    scale_factor,
-                );
-                for rel_x in rel_xs {
-                    xs.push((indent_w + rel_x).min(total_w));
-                }
-                total_w
-            };
-            let indent_w = indent_w.min(total_w);
-            xs.push(total_w);
-            Some(RowPrefixLayout { cols, indent_w, list_w: 0.0, total_w, xs })
-        }
-        crate::markdown::LineKind::NumberedList { num, .. } => {
-            let trimmed = line.trim_start();
-            let indent_chars = line[..line.len() - trimmed.len()].chars().count();
-            let num_prefix_len = num.len() + 2;
-            let num_part = if trimmed.len() >= num_prefix_len { &trimmed[..num_prefix_len] } else { "" };
-            let num_chars = num_part.chars().count();
-            let cols = indent_chars + num_chars;
-            if cols == 0 {
-                return None;
-            }
-            if sub_idx > 0 {
-                return continuation_prefix_layout(cols, cell_w, scale_factor);
-            }
-            let raw_indent_w = indent_chars as f32 * cell_w;
-            let (shaped_w, rel_xs) = shape_prefix_text(text_system, num_part, font_family, font_size, true);
-            let total_w = crate::snap::snap_x(
-                raw_indent_w + (num_chars as f32 * cell_w).max(shaped_w),
-                scale_factor,
-            );
-            let indent_w = crate::snap::snap_x(raw_indent_w, scale_factor).min(total_w);
-            let mut xs = Vec::with_capacity(cols + 1);
-            push_cell_xs(&mut xs, 0.0, indent_chars, cell_w, indent_w);
-            for rel_x in rel_xs {
-                xs.push((indent_w + rel_x).min(total_w));
-            }
-            xs.push(total_w);
-            Some(RowPrefixLayout { cols, indent_w, list_w: 0.0, total_w, xs })
-        }
-        crate::markdown::LineKind::Task { .. } => {
-            let task = crate::markdown::task_prefix(line)?;
-            let cols = task.chars;
-            if cols == 0 {
-                return None;
-            }
-            if sub_idx > 0 {
-                return continuation_prefix_layout(cols, cell_w, scale_factor);
-            }
-            let indent_chars = task.indent_chars;
-            let raw_indent_w = indent_chars as f32 * cell_w;
-            let indent_w = crate::snap::snap_x(raw_indent_w, scale_factor);
-            let mut xs = Vec::with_capacity(cols + 1);
-            push_cell_xs(&mut xs, 0.0, indent_chars, cell_w, indent_w);
-            let show_raw = reveal.shows(0, task.chars);
-            let (list_w, total_w) = if show_raw {
-                let raw_marker = &line[task.indent_bytes..task.bytes];
-                let marker_cols = cols.saturating_sub(indent_chars);
-                let (shaped_w, rel_xs) = shape_prefix_text(text_system, raw_marker, font_family, font_size, true);
-                let total_w = crate::snap::snap_x(
-                    raw_indent_w + (marker_cols as f32 * cell_w).max(shaped_w),
-                    scale_factor,
-                );
-                for rel_x in rel_xs {
-                    xs.push((indent_w + rel_x).min(total_w));
-                }
-                (0.0, total_w)
-            } else {
-                let list_chars = task.list_chars();
-                let box_chars = task.checkbox.chars().count();
-                let space_after = usize::from(task.space_after);
-                let (raw_list_w, list_w, list_rel_xs) = if task.ordered {
-                    let (shaped_w, rel_xs) = shape_prefix_text(text_system, task.list_marker, font_family, font_size, true);
-                    let rw = (list_chars as f32 * cell_w).max(shaped_w);
-                    let w = crate::snap::snap_x(rw, scale_factor);
-                    (rw, w, Some(rel_xs))
-                } else {
-                    let rw = list_chars as f32 * cell_w;
-                    (rw, crate::snap::snap_x(rw, scale_factor), None)
-                };
-                let after_list_x = indent_w + list_w;
-                if let Some(rel_xs) = list_rel_xs {
-                    for rel_x in rel_xs {
-                        xs.push((indent_w + rel_x).min(after_list_x));
-                    }
-                } else {
-                    push_cell_xs(&mut xs, indent_w, list_chars, cell_w, after_list_x);
-                }
-                let total_w = crate::snap::snap_x(
-                    raw_indent_w + raw_list_w + (box_chars + space_after) as f32 * cell_w,
-                    scale_factor,
-                );
-                push_cell_xs(&mut xs, after_list_x, box_chars + space_after, cell_w, total_w);
-                (list_w, total_w)
-            };
-            let indent_w = indent_w.min(total_w);
-            let list_w = list_w.min((total_w - indent_w).max(0.0));
-            xs.push(total_w);
-            Some(RowPrefixLayout { cols, indent_w, list_w, total_w, xs })
-        }
-        crate::markdown::LineKind::Quote(_) => {
-            let quote = crate::markdown::quote_prefix(line);
-            let callout = crate::markdown::callout_prefix(line);
-            let prefix_chars = quote.map_or(0, |q| q.chars);
-            if sub_idx > 0 {
-                let icon_cells = if callout.is_some() { crate::markdown::CALLOUT_ICON_CELLS } else { 0 };
-                return continuation_prefix_layout(prefix_chars + icon_cells, cell_w, scale_factor);
-            }
-            if is_active_line {
-                let marker = callout.map_or_else(
-                    || quote.map_or("", |q| &line[..q.bytes]),
-                    |c| &line[..c.bytes],
-                );
-                let cols = marker.chars().count();
-                if cols == 0 {
-                    return None;
-                }
-                let (shaped_w, rel_xs) = shape_prefix_text(text_system, marker, font_family, font_size, false);
-                let total_w = crate::snap::snap_x((cols as f32 * cell_w).max(shaped_w), scale_factor);
-                let mut xs = Vec::with_capacity(cols + 1);
-                for rel_x in rel_xs {
-                    xs.push(rel_x.min(total_w));
-                }
-                xs.push(total_w);
-                Some(RowPrefixLayout { cols, indent_w: total_w, list_w: 0.0, total_w, xs })
-            } else if callout.is_some() {
-                let cols = prefix_chars + crate::markdown::CALLOUT_ICON_CELLS;
-                let total_w = crate::snap::snap_x(cols as f32 * cell_w, scale_factor);
-                let indent_w = crate::snap::snap_x(prefix_chars as f32 * cell_w, scale_factor).min(total_w);
-                let mut xs = Vec::with_capacity(cols + 1);
-                push_cell_xs(&mut xs, 0.0, prefix_chars, cell_w, indent_w);
-                push_cell_xs(&mut xs, indent_w, crate::markdown::CALLOUT_ICON_CELLS, cell_w, total_w);
-                xs.push(total_w);
-                Some(RowPrefixLayout { cols, indent_w, list_w: 0.0, total_w, xs })
-            } else {
-                continuation_prefix_layout(prefix_chars, cell_w, scale_factor)
-            }
-        }
-        _ => None,
     }
 }
 
@@ -687,61 +444,8 @@ pub(crate) fn shape_row(
         _ => (0, 0.0, Vec::new()),
     };
 
-    let mut text = String::new();
-    let mut runs = Vec::new();
-    let color = rgba(0x000000ff).into();
-    let mut prefix_bytes = 0usize;
-    let mut chars_seen = 0usize;
-    for segment in &painted.segments {
-        let weight = if segment.bold {
-            gpui::FontWeight::BOLD
-        } else {
-            gpui::FontWeight::NORMAL
-        };
-        let style = if segment.italic {
-            gpui::FontStyle::Italic
-        } else {
-            gpui::FontStyle::Normal
-        };
-        let seg_chars = segment.text.chars().count();
-        text.push_str(&segment.text);
-        if chars_seen + seg_chars <= prefix_cols {
-            prefix_bytes += segment.text.len();
-        } else {
-            let content_byte_start = if chars_seen < prefix_cols {
-                let skip = prefix_cols - chars_seen;
-                let off = segment
-                    .text
-                    .char_indices()
-                    .nth(skip)
-                    .map(|(b, _)| b)
-                    .unwrap_or(segment.text.len());
-                prefix_bytes += off;
-                off
-            } else {
-                0
-            };
-            let content_len = segment.text.len() - content_byte_start;
-            if content_len > 0 {
-                runs.push(gpui::TextRun {
-                    len: content_len,
-                    font: gpui::Font {
-                        family: font_family.clone(),
-                        weight,
-                        style,
-                        features: Default::default(),
-                        fallbacks: None,
-                    },
-                    color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                });
-            }
-        }
-        chars_seen += seg_chars;
-    }
-
+    let (text, prefix_bytes, runs) =
+        crate::markdown::build_painted_runs(&painted.segments, prefix_cols, font_family);
     let text: SharedString = text.into();
     let layout = text_system.layout_line(&text[prefix_bytes..], px(font_size), &runs, None);
     let continuation_cols = if v.sub_idx == 0 {

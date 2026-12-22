@@ -84,10 +84,18 @@ impl Track {
         self.draft.restart();
     }
 
+    /// Drops the unfinished phrase and its queued accurate-model work.
+    pub(super) fn discard(&mut self) {
+        self.pending.clear();
+        self.carry.clear();
+        self.audio.clear();
+        self.draft.restart();
+    }
+
     fn close(&mut self, fine: &mut Option<Finals>, cut: usize, heard: String, channel: usize, out: &mut Vec<(usize, Update)>) {
         if !heard.is_empty() {
             let phrase = || self.audio[onset(&self.audio[..cut])..cut].to_vec();
-            if fine.as_mut().is_some_and(|fine| fine.transcribe(channel, phrase())) {
+            if fine.as_mut().is_some_and(|fine| fine.transcribe(channel, phrase(), heard.clone())) {
                 self.pending.push_back(heard);
             } else {
                 out.push((channel, Update::Final(polish(&heard))));
@@ -99,19 +107,6 @@ impl Track {
     pub(super) fn settle(&mut self, text: String, channel: usize, out: &mut Vec<(usize, Update)>) {
         self.pending.pop_front();
         out.push((channel, Update::Final(text.trim().to_owned())));
-        let shown = self.shown();
-        if !shown.is_empty() {
-            out.push((channel, Update::Draft(shown)));
-        }
-    }
-
-    pub(super) fn flush_pending(&mut self, channel: usize, out: &mut Vec<(usize, Update)>) {
-        if self.pending.is_empty() {
-            return;
-        }
-        while let Some(heard) = self.pending.pop_front() {
-            out.push((channel, Update::Final(polish(&heard))));
-        }
         let shown = self.shown();
         if !shown.is_empty() {
             out.push((channel, Update::Draft(shown)));

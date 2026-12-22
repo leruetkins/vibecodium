@@ -177,6 +177,19 @@ fn clamp_sidebar_scroll_top(raw: f32, max_offset: f32) -> f32 {
     }
 }
 
+/// Cached flattened sidebar list.
+///
+/// Flattening clones a `String` and a `PathBuf` per row, so rebuilding it on
+/// every frame made the whole window's redraw cost scale with vault size even
+/// when the sidebar itself did not change (scrolling a note, hovering
+/// properties, etc.). The key covers every input that can change the list.
+#[derive(Default)]
+pub(crate) struct SidebarRowsCache {
+    key: Option<u64>,
+    rows: Vec<SidebarRow>,
+    selected_row_index: Option<usize>,
+}
+
 /// One flattened line of the sidebar file tree.
 ///
 /// Built by [`AppView::flatten_sidebar_tree`] and turned into an element by
@@ -305,16 +318,28 @@ impl AppView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let mut sidebar_rows: Vec<SidebarRow> = Vec::new();
-        let mut selected_row_index: Option<usize> = None;
-        self.flatten_sidebar_tree(
-            &self.state.file_tree,
-            0,
-            active_path,
-            false,
-            &mut sidebar_rows,
-            &mut selected_row_index,
-        );
+        let cache_key = self.sidebar_rows_cache_key(active_path);
+        {
+            let mut cache = self.sidebar_rows_cache.borrow_mut();
+            if cache.key != Some(cache_key) {
+                let mut rows = Vec::new();
+                let mut selected = None;
+                self.flatten_sidebar_tree(
+                    &self.state.file_tree,
+                    0,
+                    active_path,
+                    false,
+                    &mut rows,
+                    &mut selected,
+                );
+                cache.rows = rows;
+                cache.selected_row_index = selected;
+                cache.key = Some(cache_key);
+            }
+        }
+        let sidebar_cache = self.sidebar_rows_cache.borrow();
+        let sidebar_rows = &sidebar_cache.rows;
+        let selected_row_index = sidebar_cache.selected_row_index;
 
         // Uniform row height turns the geometry into a plain stride:
         // row `i` spans [i * SIDEBAR_ROW_H, (i + 1) * SIDEBAR_ROW_H).
@@ -776,6 +801,32 @@ impl AppView {
         };
         geometry.apply_drag(&self.sidebar_scroll_handle, &self.sidebar_scrollbar_drag, pointer_y);
         cx.notify();
+    }
+
+    /// Signature of every input that influences the flattened tree. Hashing
+    /// the expanded/collapsed sets is cheaper than rebuilding rows and avoids
+    /// adding mutation counters at every toggle site.
+    fn sidebar_rows_cache_key(&self, active_path: Option<&PathBuf>) -> u64 {
+        use std::hash::{Hash, Hasher};
+
+        fn set_hash(set: &std::collections::HashSet<PathBuf>) -> u64 {
+            let mut acc = set.len() as u64;
+            for path in set {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                path.hash(&mut h);
+                acc ^= h.finish();
+            }
+            acc
+        }
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.state.file_tree_version.hash(&mut hasher);
+        self.state.search_query.hash(&mut hasher);
+        self.state.search_collapsed_query.hash(&mut hasher);
+        active_path.hash(&mut hasher);
+        set_hash(&self.state.expanded_folders).hash(&mut hasher);
+        set_hash(&self.state.search_collapsed_folders).hash(&mut hasher);
+        hasher.finish()
     }
 
     /// Flattens the file tree into a list of rows, honouring collapsed folders and the
@@ -1466,11 +1517,55 @@ impl AppView {
                     self.render_bookmark_rename_input(theme, window, cx)
                 } else {
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(px(SIDEBAR_LABEL_FONT_SIZE))
                         .truncate()
                         .child(label)
                         .into_any_element()
                 })
+                // The previewed note is the selected row; its "open in the
+                // editor" action lives here instead of inside the card.
+                .when(
+                    !is_renaming
+                        && row.is_selected
+                        && self.explorer_preview_enabled
+                        && self
+                            .explorer_note_preview
+                            .as_ref()
+                            .is_some_and(|state| state.path == row.path),
+                    |row_el| {
+                        let path = row.path.clone();
+                        row_el.child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "fil-open-{}",
+                                    row.path.to_string_lossy()
+                                )))
+                                .flex_shrink_0()
+                                .p_0p5()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .hover(|h| h.bg(theme.bg_hover))
+                                // Clicking the action must not arm the row drag.
+                                .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
+                                    cx.stop_propagation();
+                                }))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    // Do not center the tree on the opened note:
+                                    // with the preview card open the row is
+                                    // already in view and recentering shifts
+                                    // the whole list.
+                                    this.select_note(path.clone(), false, window, cx);
+                                }))
+                                .child(icons::icon(
+                                    icons::ICON_EXTERNAL_LINK,
+                                    12.0,
+                                    theme.text_muted,
+                                )),
+                        )
+                    },
+                )
                 .on_mouse_down(MouseButton::Left, cx.listener({
                     let path = row.path.clone();
                     move |this, event: &MouseDownEvent, _, cx| {
@@ -1515,14 +1610,21 @@ impl AppView {
                 }))
                 .on_mouse_up(MouseButton::Left, cx.listener({
                     let path = row.path.clone();
-                    move |this, _, window, cx| {
+                    move |this, event: &gpui::MouseUpEvent, window, cx| {
                         let Some(drag) = this.sidebar_tree_drag.take() else {
                             return;
                         };
                         if drag.is_dragging {
                             this.execute_sidebar_tree_move(drag, cx);
                         } else if drag.source_path == path {
-                            this.select_note(path.clone(), false, window, cx);
+                            // In preview mode a single click replaces the card
+                            // below the tree; the second click of a double click
+                            // opens the note in the editor.
+                            if this.explorer_preview_enabled && event.click_count <= 1 {
+                                this.show_explorer_preview(path.clone(), cx);
+                            } else {
+                                this.select_note(path.clone(), false, window, cx);
+                            }
                         }
                     }
                 }))

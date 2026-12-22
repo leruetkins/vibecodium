@@ -43,6 +43,13 @@ interface VaultRepository {
 
     suspend fun listNotes(): List<NoteItem>
     suspend fun readNote(path: String): String
+    /**
+     * Reads a note by path, treating [preferredUri] as a fast hint for SAF
+     * vaults. Providers whose document ids mirror paths can open the file
+     * directly instead of walking the whole tree for a stale or missing URI.
+     */
+    suspend fun readNotePreferPath(path: String, preferredUri: String?): String =
+        preferredUri?.let { uri -> readDocument(uri) } ?: readNote(path)
     suspend fun writeNote(path: String, text: String)
     suspend fun createNote(path: String, text: String): NoteItem
     suspend fun createFolder(path: String)
@@ -446,14 +453,21 @@ private class FileVaultRepository(
  * the resulting path→document map serves every later open/read/write.
  */
 private class SafVaultRepository(
-    context: Context,
-    treeUri: Uri,
+    private val context: Context,
+    private val treeUri: Uri,
     private val searchSnapshot: File? = null,
 ) : VaultRepository {
     private val resolver = context.contentResolver
-    private val root: DocumentFile = DocumentFile.fromTreeUri(context, treeUri)
-        ?: throw IllegalStateException("The selected folder is no longer accessible")
-    private val treeBase: Uri = root.uri
+    private val treeBase: Uri = DocumentsContract.buildDocumentUriUsingTree(
+        treeUri,
+        DocumentsContract.getTreeDocumentId(treeUri),
+    )
+    // Only the rare folder-creation fallback needs the DocumentFile wrapper;
+    // building it lazily keeps the startup path free of provider queries.
+    private val root: DocumentFile by lazy {
+        DocumentFile.fromTreeUri(context, treeUri)
+            ?: throw IllegalStateException("The selected folder is no longer accessible")
+    }
 
     @Volatile
     private var searchIndexOrNull: SearchIndex? = null
@@ -476,7 +490,9 @@ private class SafVaultRepository(
             .also { scanPoolOrNull = it }
     }
 
-    override val name: String = root.name?.takeIf { it.isNotBlank() } ?: "Vault"
+    override val name: String by lazy {
+        root.name?.takeIf { it.isNotBlank() } ?: "Vault"
+    }
     override val isScoped: Boolean = true
 
     override suspend fun listNotes(): List<NoteItem> = withContext(Dispatchers.IO) {
@@ -485,7 +501,43 @@ private class SafVaultRepository(
             .map { noteItem(it.path, it.path.substringAfterLast('/')) }
     }
 
+    /**
+     * Builds the document URI for a relative path directly when the provider
+     * uses path-shaped document ids (Android's external-storage provider does).
+     * Returns null for other providers, which keep using the saved URI/index.
+     */
+    private fun directDocumentUri(path: String): Uri? {
+        if (treeUri.authority != "com.android.externalstorage.documents") return null
+        val relative = path.trimStart('/')
+        if (relative.isEmpty()) return null
+        val treeId = runCatching { DocumentsContract.getTreeDocumentId(treeBase) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val documentId = if (treeId.endsWith(':')) "$treeId$relative" else "$treeId/$relative"
+        return runCatching {
+            DocumentsContract.buildDocumentUriUsingTree(treeBase, documentId)
+        }.getOrNull()
+    }
+
     override suspend fun readNote(path: String): String = withContext(Dispatchers.IO) {
+        directDocumentUri(path)?.let { uri ->
+            runCatching { readText(uri) }.getOrNull()?.let { return@withContext it }
+        }
+        val file = fileFor(path) ?: error("Not found: $path")
+        readText(file.uri(path))
+    }
+
+    override suspend fun readNotePreferPath(
+        path: String,
+        preferredUri: String?,
+    ): String = withContext(Dispatchers.IO) {
+        directDocumentUri(path)?.let { uri ->
+            runCatching { readText(uri) }.getOrNull()?.let { return@withContext it }
+        }
+        preferredUri?.let { saved ->
+            runCatching { readText(Uri.parse(saved)) }.getOrNull()?.let { return@withContext it }
+        }
         val file = fileFor(path) ?: error("Not found: $path")
         readText(file.uri(path))
     }
@@ -749,9 +801,10 @@ private class SafVaultRepository(
         }
     }
 
-    override fun uriFor(path: String): String? = synchronized(indexLock) {
-        index?.files?.get(path)?.uri
-    }
+    override fun uriFor(path: String): String? =
+        synchronized(indexLock) {
+            index?.files?.get(path)?.uri
+        } ?: directDocumentUri(path)?.toString()
 
     override suspend fun readDocument(uri: String): String? = withContext(Dispatchers.IO) {
         runCatching { readText(Uri.parse(uri)) }.getOrNull()

@@ -7,8 +7,8 @@ use std::io::Read;
 
 use crate::markdown::{
     callout_blocks, classify_line, list_block_guide_columns, table_row_wrap_lines,
-    visual_row_height, wrap_cols_for_line, wrap_line_ranges, CodeScanner, InlineReveal,
-    TableRowVisualKind, VisualRow, TABLE_EDGE_MARGIN,
+    visual_row_height, wrap_line_ranges_shaped, CodeScanner, InlineReveal,
+    TableRowVisualKind, VisualRow, WrapShaper, TABLE_EDGE_MARGIN,
 };
 use crate::table::{split_row, TableIndex};
 use crate::views::app_view::{
@@ -363,7 +363,14 @@ impl PluginCatalogView {
         let window_w: f32 = window.bounds().size.width.into();
         let details_w = (window_w - 361.0).max(240.0);
         let content_w = (details_w - 104.0).max(160.0);
-        let wrap_cols = ((content_w / char_w).floor() as usize).max(8);
+        let wrap_shaper = WrapShaper {
+            text_system: window.text_system().clone(),
+            editor_font: font.clone(),
+            code_font: code_font.clone(),
+            max_width_px: content_w,
+            base_cell_w: char_w,
+            scale_factor: scale,
+        };
 
         let lines: Vec<String> = text.lines().map(|line| line.to_string()).collect();
         if lines.is_empty() {
@@ -513,12 +520,14 @@ impl PluginCatalogView {
                 )
             } else {
                 let row_h = visual_row_height(line, Some(typography), false, None, code_state);
-                let line_wrap_cols = if is_code_line {
-                    wrap_cols_for_line(&classified, typography, wrap_cols)
-                } else {
-                    wrap_cols
-                };
-                let ranges = wrap_line_ranges(line, line_wrap_cols);
+                let ranges = wrap_line_ranges_shaped(
+                    line,
+                    &classified,
+                    false,
+                    &InlineReveal::None,
+                    typography,
+                    &wrap_shaper,
+                );
                 let sub_count = ranges.len();
                 let plans = ranges
                     .iter()

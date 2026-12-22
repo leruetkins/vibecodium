@@ -157,10 +157,13 @@ impl Scene {
         self.quads.sort_by_key(|quad| quad.order);
         self.paths.sort_by_key(|path| path.order);
         self.underlines.sort_by_key(|underline| underline.order);
+        // Group by texture page as well as order: `tile_id` is local to a
+        // texture, so sorting by it alone interleaves pages and turns one
+        // text batch into a separate draw call per glyph/page change.
         self.monochrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id, sprite.tile.tile_id));
         self.polychrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id, sprite.tile.tile_id));
         self.surfaces.sort_by_key(|surface| surface.order);
     }
 

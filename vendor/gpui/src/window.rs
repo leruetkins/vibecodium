@@ -1416,8 +1416,11 @@ impl Window {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DispatchEventResult {
+/// Outcome of dispatching an input event through the window.
+pub struct DispatchEventResult {
+    /// Whether the event may continue propagating.
     pub propagate: bool,
+    /// Whether the default action was prevented by a handler.
     pub default_prevented: bool,
 }
 
@@ -2082,6 +2085,7 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        let draw_started = std::time::Instant::now();
         self.invalidate_entities();
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
@@ -2149,6 +2153,9 @@ impl Window {
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
+        if std::env::var_os("VIBECODIUM_PERF_DRAW").is_some() {
+            eprintln!("[gpui_draw] total={:?}", draw_started.elapsed());
+        }
 
         ArenaClearNeeded
     }
@@ -2178,7 +2185,11 @@ impl Window {
 
     #[profiling::function]
     fn present(&self) {
+        let present_started = std::time::Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
+        if std::env::var_os("VIBECODIUM_PERF_DRAW").is_some() {
+            eprintln!("[gpui_present] total={:?}", present_started.elapsed());
+        }
         self.needs_present.set(false);
         profiling::finish_frame!();
     }
@@ -2207,7 +2218,9 @@ impl Window {
 
         // Layout all root elements.
         let mut root_element = self.root.as_ref().unwrap().clone().into_any();
+        let prepaint_started = std::time::Instant::now();
         root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
+        let prepaint_elapsed = prepaint_started.elapsed();
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
@@ -2239,7 +2252,15 @@ impl Window {
 
         // Now actually paint the elements.
         self.invalidator.set_phase(DrawPhase::Paint);
+        let paint_started = std::time::Instant::now();
         root_element.paint(self, cx);
+        let paint_elapsed = paint_started.elapsed();
+        if std::env::var_os("VIBECODIUM_PERF_DRAW").is_some() {
+            eprintln!(
+                "[gpui_roots] prepaint={:?} paint={:?}",
+                prepaint_elapsed, paint_elapsed
+            );
+        }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector(inspector_element, cx);

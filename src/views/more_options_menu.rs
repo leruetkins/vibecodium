@@ -376,7 +376,7 @@ impl AppView {
                                 }
                                 this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
-                                let current_scroll = this.current_scroll_top();
+                                let current_scroll = this.current_scroll_top_f64();
                                 this.state.snapshot_active_note_settings(current_scroll, this.edit_mode, this.word_wrap, this.source_mode);
                                 this.close_more_options_menu(cx);
                                 cx.notify();
@@ -402,7 +402,7 @@ impl AppView {
                                 this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
                                 this.table_layouts.borrow_mut().clear();
-                                let current_scroll = this.current_scroll_top();
+                                let current_scroll = this.current_scroll_top_f64();
                                 this.state.snapshot_active_note_settings(current_scroll, this.edit_mode, this.word_wrap, this.source_mode);
                                 this.reset_editor_cursor_blink(cx);
                                 this.close_more_options_menu(cx);
@@ -431,7 +431,7 @@ impl AppView {
                                 this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
                                 this.table_layouts.borrow_mut().clear();
-                                let current_scroll = this.current_scroll_top();
+                                let current_scroll = this.current_scroll_top_f64();
                                 this.state.snapshot_active_note_settings(current_scroll, this.edit_mode, this.word_wrap, this.source_mode);
                                 this.reset_editor_cursor_blink(cx);
                                 this.close_more_options_menu(cx);
@@ -458,7 +458,7 @@ impl AppView {
                                 this.clamp_cursor_past_hidden_frontmatter();
                                 this.row_shape_cache.borrow_mut().clear();
                                 this.table_layouts.borrow_mut().clear();
-                                let current_scroll = this.current_scroll_top();
+                                let current_scroll = this.current_scroll_top_f64();
                                 this.state.snapshot_active_note_settings(current_scroll, this.edit_mode, this.word_wrap, this.source_mode);
                                 this.reset_editor_cursor_blink(cx);
                                 this.close_more_options_menu(cx);
@@ -1170,7 +1170,7 @@ impl AppView {
                                     if let Some(ref path) = p {
                                         this.split_tab_right(path, window, cx);
                                         this.edit_mode = false;
-                                        let current_scroll = this.current_scroll_top();
+                                        let current_scroll = this.current_scroll_top_f64();
                                         this.state.snapshot_active_note_settings(current_scroll, this.edit_mode, this.word_wrap, this.source_mode);
                                     }
                                     this.close_more_options_menu(cx);

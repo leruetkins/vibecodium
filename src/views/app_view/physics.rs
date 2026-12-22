@@ -4,8 +4,8 @@
 /// alive, an isolated notch keeps a mid-length one. Off by default
 /// (`editor.wheelSmoothScroll`): with the flag off every notch applies
 /// instantly and the text stops dead.
-pub(super) const WHEEL_GLIDE_MIN_SECS: f32 = 0.05;
-pub(super) const WHEEL_GLIDE_MAX_SECS: f32 = 0.20;
+pub(super) const WHEEL_GLIDE_MIN_SECS: f32 = 0.04;
+pub(super) const WHEEL_GLIDE_MAX_SECS: f32 = 0.14;
 
 /// Fixed thumb height (px) of the Zed-style wide scrollbar lane: a position
 /// marker that never resizes with the document.
@@ -41,13 +41,20 @@ impl WheelEase {
             velocity * f64::from(duration_secs) / span
         };
         let norm = (1.0 + slope * slope).sqrt();
+        // Fast-start ease-out: a fresh notch must move visibly on the very
+        // next frame (old (0.25, 0.0) curve moved only ~10% in 16 ms, which
+        // read as input lag); the tail still settles smoothly on the target.
         const VELOCITY_WEIGHT: f64 = 0.25;
+        const CURVE_X: f64 = 0.12;
+        const CURVE_Y: f64 = 0.70;
+        let x1 = (CURVE_X / norm).max(0.03);
+        let y1 = (CURVE_Y + VELOCITY_WEIGHT * slope / norm).clamp(0.05, 1.0);
         WheelEase {
             start: from,
             target: to,
             t0: std::time::Instant::now(),
             duration_secs,
-            curve: (VELOCITY_WEIGHT / norm, VELOCITY_WEIGHT * slope / norm),
+            curve: (x1, y1),
         }
     }
 

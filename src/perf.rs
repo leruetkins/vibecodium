@@ -1,4 +1,34 @@
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// Smoothed live frame rate for the status bar (hundredths of FPS).
+/// Starts at 60 so the label is sane before the first continuous frames.
+static LIVE_FPS_X100: AtomicU32 = AtomicU32::new(6000);
+static LIVE_LAST_FRAME: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Records the start of a rendered frame for the live FPS readout. Gaps over
+/// 250 ms are idle periods (caret blink / no work) and do not drag the value
+/// down; only continuous frame cadence (scrolling, typing, animations) moves it.
+pub fn record_frame(now: Instant) {
+    if let Ok(mut last) = LIVE_LAST_FRAME.lock() {
+        if let Some(prev) = *last {
+            let ms = now.duration_since(prev).as_secs_f32() * 1000.0;
+            if ms > 0.5 && ms < 250.0 {
+                let inst = 1000.0 / ms;
+                let prev_fps = LIVE_FPS_X100.load(Relaxed) as f32 / 100.0;
+                let next = prev_fps + (inst - prev_fps) * 0.18;
+                LIVE_FPS_X100.store((next * 100.0).round().max(100.0) as u32, Relaxed);
+            }
+        }
+        *last = Some(now);
+    }
+}
+
+/// Rounded live FPS for the status bar.
+pub fn live_fps() -> u32 {
+    (LIVE_FPS_X100.load(Relaxed) + 50) / 100
+}
 
 #[derive(Default)]
 pub struct PerfCounters {
@@ -96,6 +126,21 @@ impl PerfCounters {
 pub static PERF_LOG_ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
     cfg!(debug_assertions) || std::env::var_os("VIBECODIUM_PERF").is_some()
 });
+
+/// Per-phase trace of editor window rebuilds (checkpoint scan, slice copy,
+/// table scan, visual-row build) and scrollbar drag events. Gated separately
+/// because a scrollbar drag emits one event per pointer move.
+pub static WINDOW_TRACE_ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var_os("VIBECODIUM_PERF_WINDOW").is_some()
+});
+
+/// Whether a window rebuild should be logged: always in the detailed trace,
+/// otherwise only when it takes longer than one 60 Hz frame (so debug builds
+/// surface freezes without spamming every ordinary rebuild).
+pub fn log_window_rebuild(elapsed: std::time::Duration) -> bool {
+    *WINDOW_TRACE_ENABLED
+        || (*PERF_LOG_ENABLED && elapsed >= std::time::Duration::from_millis(16))
+}
 
 pub static LAST_LOG_INSTANT: std::sync::OnceLock<std::sync::Mutex<std::time::Instant>> = std::sync::OnceLock::new();
 

@@ -135,3 +135,39 @@
         // Never thinner than one device pixel.
         assert!((device_thickness(0.2, 2.0) * 2.0 - 1.0).abs() < 0.0001);
     }
+
+    /// A caret placed with its left edge on a glyph boundary pushes its full
+    /// width into the following glyph and buries thin punctuation (`!`, `,`).
+    /// Centering a fixed device-pixel caret keeps both edges on the pixel grid
+    /// and clamps column 0 so it is never clipped.
+    #[test]
+    fn centered_caret_straddles_the_boundary_on_the_device_grid() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let (left0, w0) = centered_caret(0.0, 2.0, scale);
+            assert_eq!(left0, 0.0);
+            assert!((w0 * scale - 2.0).abs() < 0.0001);
+
+            for i in 10..60 {
+                let x = i as f32 * 0.43;
+                let (left, w) = centered_caret(x, 2.0, scale);
+                assert!((w * scale - 2.0).abs() < 0.0001);
+                let device_left = left * scale;
+                assert!(
+                    (device_left - device_left.round()).abs() < 0.0001,
+                    "caret left {left} off device grid at x={x} @{scale}x"
+                );
+                let center = left + w * 0.5;
+                assert!(
+                    (center - x).abs() <= 0.5 / scale + 0.0001,
+                    "caret center {center} drifted from {x} @{scale}x"
+                );
+            }
+        }
+        // At 175% DPI on `ноду!` (boundary at 67 phys px, `!` ink at 68..71),
+        // keeping the full 2-logical-px (4-device-px) caret centered puts it on
+        // [65..69) — straddling the boundary symmetrically instead of covering
+        // 3 px of `!` as [67..71) did.
+        let (left, w) = centered_caret(67.0 / 1.75, (2.0_f32 * 1.75).round(), 1.75);
+        assert!((left * 1.75 - 65.0).abs() < 0.0001);
+        assert!(((left + w) * 1.75 - 69.0).abs() < 0.0001);
+    }

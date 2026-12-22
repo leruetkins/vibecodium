@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D-grafiekmodus",
-      "graph_3d_mode_desc": "Toon de notitiegrafiek in 3D-perspectief. Sleep de achtergrond om te draaien, rechts- of middenslepen om te pannen."
+      "graph_3d_mode_desc": "Toon de notitiegrafiek in 3D-perspectief. Sleep de achtergrond om te draaien, rechts- of middenslepen om te pannen.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Markdown-editor",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Lege linksecties verbergen",
           "desc": "Verbergt linksecties zonder items in het gecombineerde paneel van de rechterzijbalk"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Verplaats de bijlage naar de juiste map",
     "no_matches": "Geen overeenkomsten",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Geen recent bewerkte bestanden",
+    "recent_edited_files": "Recent bewerkt",
+    "recent_edited_files_cleared": "Recent bewerkte bestandenlijst gewist",
+    "recent_edited_only_off": "Filter: alle recente bestanden",
+    "recent_edited_only_on": "Filter: recent bewerkte bestanden"
   },
   "tabs": {
     "fold_tabs": "Vouw tabbladen",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

@@ -16,6 +16,7 @@ data class DictationUiState(
     val error: String? = null,
     val targetPath: String? = null,
     val targetTitle: String? = null,
+    val stopping: Boolean = false,
 ) {
     val active: Boolean get() = phase != DictationPhase.Off
 }
@@ -29,6 +30,7 @@ sealed interface DictationProgress {
 /** Installed tier and download state for the settings screen. */
 data class DictationStatus(
     val supported: Boolean = true,
+    val playbackSupported: Boolean = false,
     val ready: Boolean = false,
     val installed: String? = null,
     val progress: DictationProgress = DictationProgress.Idle,

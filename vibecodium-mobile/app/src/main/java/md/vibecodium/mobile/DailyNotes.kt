@@ -1,7 +1,10 @@
 package md.vibecodium.mobile
 
+import java.time.DayOfWeek
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.TextStyle
+import java.time.temporal.WeekFields
 import java.util.Locale
 
 /**
@@ -38,22 +41,275 @@ fun expandDailyNoteFormat(format: String, now: LocalDateTime): String {
     return out.toString()
 }
 
-private fun dailyNoteTokenValue(token: String, now: LocalDateTime): String? = when (token) {
-    "YYYY" -> String.format(Locale.ROOT, "%04d", now.year)
-    "YY" -> String.format(Locale.ROOT, "%02d", Math.floorMod(now.year, 100))
-    "MM" -> String.format(Locale.ROOT, "%02d", now.monthValue)
-    "M" -> now.monthValue.toString()
-    "MMMM" -> now.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-    "MMM" -> now.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
-    "DD" -> String.format(Locale.ROOT, "%02d", now.dayOfMonth)
-    "D" -> now.dayOfMonth.toString()
-    "HH" -> String.format(Locale.ROOT, "%02d", now.hour)
-    "H" -> now.hour.toString()
-    "mm" -> String.format(Locale.ROOT, "%02d", now.minute)
-    "m" -> now.minute.toString()
-    "ss" -> String.format(Locale.ROOT, "%02d", now.second)
-    "s" -> now.second.toString()
-    else -> null
+private fun dailyNoteTokenValue(token: String, now: LocalDateTime): String? {
+    val hour12 = when (val h = now.hour % 12) {
+        0 -> 12
+        else -> h
+    }
+    val weekdaySunday0 = now.dayOfWeek.value % 7
+    val isoWeek = now.get(WeekFields.ISO.weekOfWeekBasedYear())
+    return when (token) {
+        "YYYY" -> String.format(Locale.ROOT, "%04d", now.year)
+        "YY" -> String.format(Locale.ROOT, "%02d", Math.floorMod(now.year, 100))
+        "MM" -> String.format(Locale.ROOT, "%02d", now.monthValue)
+        "M" -> now.monthValue.toString()
+        "MMMM" -> now.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        "MMM" -> now.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+        "DD" -> String.format(Locale.ROOT, "%02d", now.dayOfMonth)
+        "D" -> now.dayOfMonth.toString()
+        "Do" -> {
+            val d = now.dayOfMonth
+            val suffix = if (d % 100 in 11..13) {
+                "th"
+            } else {
+                when (d % 10) {
+                    1 -> "st"
+                    2 -> "nd"
+                    3 -> "rd"
+                    else -> "th"
+                }
+            }
+            "$d$suffix"
+        }
+        "dddd" -> now.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        "ddd" -> now.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+        "dd" -> when (now.dayOfWeek) {
+            DayOfWeek.SUNDAY -> "Su"
+            DayOfWeek.MONDAY -> "Mo"
+            DayOfWeek.TUESDAY -> "Tu"
+            DayOfWeek.WEDNESDAY -> "We"
+            DayOfWeek.THURSDAY -> "Th"
+            DayOfWeek.FRIDAY -> "Fr"
+            DayOfWeek.SATURDAY -> "Sa"
+        }
+        "d" -> weekdaySunday0.toString()
+        "WW" -> String.format(Locale.ROOT, "%02d", isoWeek)
+        "W" -> isoWeek.toString()
+        "HH" -> String.format(Locale.ROOT, "%02d", now.hour)
+        "H" -> now.hour.toString()
+        "hh" -> String.format(Locale.ROOT, "%02d", hour12)
+        "h" -> hour12.toString()
+        "mm" -> String.format(Locale.ROOT, "%02d", now.minute)
+        "m" -> now.minute.toString()
+        "ss" -> String.format(Locale.ROOT, "%02d", now.second)
+        "s" -> now.second.toString()
+        "A" -> if (now.hour < 12) "AM" else "PM"
+        "a" -> if (now.hour < 12) "am" else "pm"
+        "X" -> now.atZone(ZoneId.systemDefault()).toEpochSecond().toString()
+        "x" -> now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli().toString()
+        else -> null
+    }
+}
+
+private val MOMENT_TOKENS = listOf(
+    "YYYY", "MMMM", "dddd", "MMM", "ddd", "YY", "MM", "DD", "Do", "dd", "WW", "HH", "hh",
+    "mm", "ss", "M", "D", "d", "W", "H", "h", "m", "s", "A", "a", "X", "x",
+)
+
+/**
+ * Formats [dt] using Moment.js-style format tokens (used by Obsidian template
+ * placeholders like `{{date:DD.MM.YYYY}}` and `{{time:hh:mm A}}`), supporting
+ * `[...]` bracket-escaped literals.
+ */
+fun formatMomentDateTime(format: String, dt: LocalDateTime): String {
+    if ("{{" in format) return expandDailyNoteFormat(format, dt)
+    val out = StringBuilder(format.length)
+    var rest = format
+    while (rest.isNotEmpty()) {
+        if (rest.startsWith("[")) {
+            val close = rest.indexOf(']', startIndex = 1)
+            if (close > 0) {
+                out.append(rest, 1, close)
+                rest = rest.substring(close + 1)
+                continue
+            }
+        }
+        val tok = MOMENT_TOKENS.firstOrNull { rest.startsWith(it) }
+        if (tok != null) {
+            val value = dailyNoteTokenValue(tok, dt)
+            if (value != null) {
+                out.append(value)
+                rest = rest.substring(tok.length)
+                continue
+            }
+        }
+        out.append(rest[0])
+        rest = rest.substring(1)
+    }
+    return out.toString()
+}
+
+/** Formats the current time using [timeFormat] (defaulting to `"HH:mm"` when blank). */
+fun formatDailyTimeText(timeFormat: String, now: LocalDateTime): String {
+    val fmt = timeFormat.trim().ifEmpty { "HH:mm" }
+    return formatMomentDateTime(fmt, now)
+}
+
+/** Formats a Markdown heading (`## <time>`) for an entry in today's daily note. */
+fun formatDailyTimeHeading(timeFormat: String, now: LocalDateTime): String =
+    "## ${formatDailyTimeText(timeFormat, now)}"
+
+private fun shiftTemplateDateTime(dt: LocalDateTime, amount: Long, unit: Char): LocalDateTime? =
+    when (unit) {
+        'd', 'D' -> dt.plusDays(amount)
+        'w', 'W' -> dt.plusWeeks(amount)
+        'h', 'H' -> dt.plusHours(amount)
+        'm' -> dt.plusMinutes(amount)
+        's', 'S' -> dt.plusSeconds(amount)
+        'M' -> dt.plusMonths(amount)
+        'y', 'Y' -> dt.plusYears(amount)
+        else -> null
+    }
+
+private fun parseRelativeDateExpr(key: String, base: String): Pair<Long, Char>? {
+    if (key.length <= base.length || !key.startsWith(base, ignoreCase = true)) return null
+    val expr = key.substring(base.length).trim()
+    if (!expr.startsWith('+') && !expr.startsWith('-')) return null
+    val unit = expr.lastOrNull() ?: return null
+    val amount = expr.dropLast(1).trim().toLongOrNull() ?: return null
+    return amount to unit
+}
+
+/**
+ * Expands Obsidian-style template variables in [raw] in a single pass,
+ * mirroring `aquilum-gpui/src/settings.rs::expand_template_content`.
+ */
+fun expandTemplateContent(
+    raw: String,
+    title: String,
+    folder: String,
+    now: LocalDateTime,
+    dateFormat: String = "YYYY-MM-DD",
+    timeFormat: String = "HH:mm",
+): String {
+    val defaultDateFmt = dateFormat.trim().ifEmpty { "YYYY-MM-DD" }
+    val defaultTimeFmt = timeFormat.trim().ifEmpty { "HH:mm" }
+    val out = StringBuilder(raw.length)
+    var rest = raw
+    while (true) {
+        val start = rest.indexOf("{{")
+        if (start < 0) {
+            out.append(rest)
+            break
+        }
+        out.append(rest, 0, start)
+        val after = rest.substring(start + 2)
+        val end = after.indexOf("}}")
+        if (end < 0) {
+            out.append(rest, start, rest.length)
+            break
+        }
+        val rawToken = after.substring(0, end)
+        val inner = rawToken.trim()
+        val replacement: String? = when {
+            inner.equals("title", ignoreCase = true) -> title
+            inner.equals("folder", ignoreCase = true) -> folder
+            else -> {
+                val colon = inner.indexOf(':')
+                val key = if (colon >= 0) inner.substring(0, colon).trim() else inner
+                val customFmt = if (colon >= 0) inner.substring(colon + 1).trim().ifEmpty { null } else null
+                val fmtDate = customFmt ?: defaultDateFmt
+                val fmtTime = customFmt ?: defaultTimeFmt
+                when {
+                    key.equals("date", ignoreCase = true) -> formatMomentDateTime(fmtDate, now)
+                    key.equals("time", ignoreCase = true) -> formatMomentDateTime(fmtTime, now)
+                    key.equals("yesterday", ignoreCase = true) ->
+                        shiftTemplateDateTime(now, -1, 'd')?.let { formatMomentDateTime(fmtDate, it) }
+                    key.equals("tomorrow", ignoreCase = true) ->
+                        shiftTemplateDateTime(now, 1, 'd')?.let { formatMomentDateTime(fmtDate, it) }
+                    else -> {
+                        val dateRel = parseRelativeDateExpr(key, "date")
+                        val timeRel = if (dateRel == null) parseRelativeDateExpr(key, "time") else null
+                        when {
+                            dateRel != null -> shiftTemplateDateTime(now, dateRel.first, dateRel.second)
+                                ?.let { formatMomentDateTime(fmtDate, it) }
+                            timeRel != null -> shiftTemplateDateTime(now, timeRel.first, timeRel.second)
+                                ?.let { formatMomentDateTime(fmtTime, it) }
+                            else -> dailyNoteTokenValue(rawToken, now)
+                        }
+                    }
+                }
+            }
+        }
+        if (replacement != null) {
+            out.append(replacement)
+        } else {
+            out.append("{{").append(rawToken).append("}}")
+        }
+        rest = after.substring(end + 2)
+    }
+    return out.toString()
+}
+
+data class DailyEntryEdit(
+    val rangeStart: Int,
+    val rangeEnd: Int,
+    val insertion: String,
+    val text: String,
+    val cursor: Int,
+    val changed: Boolean,
+)
+
+private fun frontmatterEndLine(lines: List<String>): Int? {
+    if (lines.isEmpty()) return null
+    val first = lines[0].trimEnd('\r')
+    if (first != "---") return null
+    for (i in 1 until lines.size) {
+        val trimmed = lines[i].trimEnd('\r').trim()
+        if (trimmed == "---" || trimmed == "...") return i
+    }
+    return null
+}
+
+/**
+ * Computes the edit needed to append a timestamp heading (`## HH:mm`) at the
+ * bottom of today's daily note, matching `compute_daily_entry_edit` on desktop.
+ */
+fun computeDailyEntryEdit(text: String, heading: String): DailyEntryEdit {
+    val lines = text.split('\n')
+    val lineStarts = IntArray(lines.size)
+    var offset = 0
+    for (i in lines.indices) {
+        lineStarts[i] = offset
+        offset += lines[i].length + 1
+    }
+    val fmEnd = frontmatterEndLine(lines)
+    val bodyStartLine = if (fmEnd != null) fmEnd + 1 else 0
+
+    val lastNonEmptyLine = (bodyStartLine until lines.size)
+        .lastOrNull { lines[it].trim().isNotEmpty() }
+
+    val lastH2Matches = (bodyStartLine until lines.size)
+        .lastOrNull { lines[it].trim().startsWith("## ") }
+        ?.let { lines[it].trim() == heading }
+        ?: false
+
+    val (replaceStart, newText) = if (lastNonEmptyLine != null) {
+        val start = lineStarts[lastNonEmptyLine] + lines[lastNonEmptyLine].trimEnd('\r').length
+        if (lastH2Matches) {
+            start to "\n"
+        } else {
+            start to "\n\n\n$heading\n"
+        }
+    } else {
+        when {
+            fmEnd != null && fmEnd + 1 < lines.size -> lineStarts[fmEnd + 1] to "$heading\n"
+            fmEnd != null -> text.length to "\n$heading\n"
+            else -> 0 to "$heading\n"
+        }
+    }
+    val existingTail = text.substring(replaceStart)
+    val changed = existingTail != newText
+    val updated = if (changed) text.substring(0, replaceStart) + newText else text
+    val cursor = replaceStart + newText.length
+    return DailyEntryEdit(
+        rangeStart = replaceStart,
+        rangeEnd = text.length,
+        insertion = newText,
+        text = updated,
+        cursor = cursor,
+        changed = changed,
+    )
 }
 
 /**

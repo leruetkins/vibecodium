@@ -44,6 +44,10 @@ impl Shared {
         (self.open)(&self.folder, name)
     }
 
+    pub fn log_path(&self, root: &Path) -> PathBuf {
+        self.folder.join(format!("{}.log", cache_key(root)))
+    }
+
     pub fn token(&self) -> &str {
         &self.token
     }

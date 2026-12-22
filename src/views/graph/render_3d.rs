@@ -10,8 +10,8 @@ use crate::theme::Theme;
 use super::render::{
     build_arrow_head_path, build_circles_path, build_dash_segments, build_edges_path,
     build_handshake_labels, build_ring_path, build_search_labels, build_selected_labels,
-    cached_label_width, lerp_color, push_direction_markers, rects_overlap, shape_or_cached_label,
-    with_alpha,
+    cached_label_width, lerp_color, push_direction_markers, quantize_label_font_size,
+    rects_overlap, shape_or_cached_label, with_alpha,
 };
 use super::{DASH_GAP_PX, DASH_LENGTH_PX, GraphViewState};
 
@@ -443,10 +443,12 @@ impl GraphFrame3D {
             }
             let min_fs = (10.0 - 3.0 * depth_contrast) * label_scale;
             let max_fs = (14.5 + 5.0 * depth_contrast) * label_scale;
-            let font_size =
-                ((7.5 + r * 0.42 + depth_t * 4.5 * depth_contrast) * label_scale).clamp(min_fs, max_fs);
+            let desired_font_size =
+                ((7.5 + r * 0.42 + depth_t * 4.5 * depth_contrast) * label_scale)
+                    .clamp(min_fs, max_fs)
+                    .max(5.0);
+            let (font_size, size_bucket) = quantize_label_font_size(desired_font_size, 5.0);
             let gap = (r * 0.2).clamp(3.0, 6.0);
-            let size_bucket = font_size.round().clamp(1.0, 255.0) as u8;
             let overlap_vis = if force_show || !fade_overlapping {
                 1.0
             } else {
@@ -712,17 +714,23 @@ impl GraphFrame3D {
             }
         }
 
-        for (origin, line_h, shaped) in self.labels.into_iter().rev() {
-            let _ = shaped.paint(origin, px(line_h), window, cx);
-        }
-        for (origin, line_h, shaped) in self.selected_labels {
-            let _ = shaped.paint(origin, px(line_h), window, cx);
-        }
-        for (origin, line_h, shaped) in self.search_labels {
-            let _ = shaped.paint(origin, px(line_h), window, cx);
-        }
-        for (origin, line_h, shaped) in self.handshake_labels {
-            let _ = shaped.paint(origin, px(line_h), window, cx);
-        }
+        let label_bounds = gpui::Bounds {
+            origin: point(px(0.), px(0.)),
+            size: window.viewport_size(),
+        };
+        window.paint_layer(label_bounds, |window| {
+            for (origin, line_h, shaped) in self.labels.into_iter().rev() {
+                let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+            }
+            for (origin, line_h, shaped) in self.selected_labels {
+                let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+            }
+            for (origin, line_h, shaped) in self.search_labels {
+                let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+            }
+            for (origin, line_h, shaped) in self.handshake_labels {
+                let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+            }
+        });
     }
 }

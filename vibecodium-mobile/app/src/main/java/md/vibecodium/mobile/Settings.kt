@@ -4,6 +4,25 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val DEFAULT_DAILY_NOTE_FORMAT = "{{YYYY}}-{{MM}}-{{DD}}"
+private const val DEFAULT_DAILY_DATE_FORMAT = "YYYY-MM-DD"
+private const val DEFAULT_DAILY_TIME_FORMAT = "HH:mm"
+
+/** First weekday column in the sidebar calendar grid. */
+enum class FirstDayOfWeek {
+    Monday,
+    Sunday;
+
+    fun javaDayOfWeek(): java.time.DayOfWeek = when (this) {
+        Monday -> java.time.DayOfWeek.MONDAY
+        Sunday -> java.time.DayOfWeek.SUNDAY
+    }
+}
+
+/** Calendar sidebar preferences, matching desktop `CalendarSettings`. */
+data class CalendarSettings(
+    val enabled: Boolean = true,
+    val firstDayOfWeek: FirstDayOfWeek = FirstDayOfWeek.Monday,
+)
 
 /** One heading palette entry, the same Okabe-Ito set the desktop app offers. */
 data class HeadingColorPreset(val id: String, val hex: String, val rgb: Int)
@@ -119,6 +138,10 @@ data class DailyNoteSettings(
     val folder: String = "",
     /** Vault-relative path of the markdown note copied into a new daily note. */
     val template: String = "",
+    /** Moment-style date format used when expanding `{{date}}` in templates. */
+    val dateFormat: String = DEFAULT_DAILY_DATE_FORMAT,
+    /** Moment-style time format used for `## HH:mm` entries and `+ HH:mm` button. */
+    val timeFormat: String = DEFAULT_DAILY_TIME_FORMAT,
 )
 
 /**
@@ -147,6 +170,7 @@ data class AppSettings(
      */
     val highlightWrappedLineInGutter: Boolean = false,
     val dailyNotes: DailyNoteSettings = DailyNoteSettings(),
+    val calendar: CalendarSettings = CalendarSettings(),
     val headings: HeadingsSettings = HeadingsSettings(),
     /** Base color scheme; [ThemeMode.System] follows the device setting. */
     val themeMode: ThemeMode = ThemeMode.System,
@@ -164,6 +188,13 @@ data class AppSettings(
     val dictationInlinePreview: Boolean = true,
     /** Draft language: `auto` follows the device locale, otherwise `ru`/`en`. */
     val dictationLanguage: String = "auto",
+    /** Audio source: `microphone`, `system`, or `both` (system/both require Android 10+). */
+    val dictationSource: String = "microphone",
+    /**
+     * File preview feature switch. When off the explorer has no preview pane
+     * and no preview button at all; when on the eye button toggles the pane.
+     */
+    val filePreview: Boolean = false,
 )
 
 /**
@@ -189,6 +220,10 @@ object AppSettingsJson {
 
     /** Line pitch that keeps the text/line proportion when the size changes. */
     fun editorLineDp(fontDp: Int): Float =
+        editorLineDp(fontDp.toFloat())
+
+    /** Fractional line pitch that keeps the text/line proportion when scaled. */
+    fun editorLineDp(fontDp: Float): Float =
         DEFAULT_EDITOR_LINE_DP * fontDp / DEFAULT_EDITOR_FONT_DP
 
     fun encode(settings: AppSettings): String {
@@ -197,6 +232,11 @@ object AppSettingsJson {
             .put("format", settings.dailyNotes.format)
             .put("folder", settings.dailyNotes.folder)
             .put("template", settings.dailyNotes.template)
+            .put("dateFormat", settings.dailyNotes.dateFormat)
+            .put("timeFormat", settings.dailyNotes.timeFormat)
+        val calendar = JSONObject()
+            .put("enabled", settings.calendar.enabled)
+            .put("firstDayOfWeek", settings.calendar.firstDayOfWeek.name.lowercase())
         val headings = JSONObject()
         for (level in 1..6) {
             val style = settings.headings.style(level)
@@ -222,6 +262,7 @@ object AppSettingsJson {
             .put("highlightCurrentLine", settings.highlightCurrentLine)
             .put("highlightWrappedLineInGutter", settings.highlightWrappedLineInGutter)
             .put("dailyNotes", dailyNotes)
+            .put("calendar", calendar)
             .put("headings", headings)
             .put("themeMode", settings.themeMode.name)
             .put("lightThemeName", settings.lightThemeName)
@@ -231,6 +272,8 @@ object AppSettingsJson {
             .put("dictationShowButton", settings.dictationShowButton)
             .put("dictationInlinePreview", settings.dictationInlinePreview)
             .put("dictationLanguage", settings.dictationLanguage)
+            .put("dictationSource", settings.dictationSource)
+            .put("filePreview", settings.filePreview)
             .toString()
     }
 
@@ -270,6 +313,7 @@ object AppSettingsJson {
                     false,
                 ),
                 dailyNotes = dailyNoteSettings(value.optJSONObject("dailyNotes")),
+                calendar = calendarSettings(value.optJSONObject("calendar")),
                 headings = headingsSettings(value.optJSONObject("headings")),
                 themeMode = runCatching {
                     ThemeMode.valueOf(value.optString("themeMode", ThemeMode.System.name))
@@ -293,6 +337,9 @@ object AppSettingsJson {
                 dictationInlinePreview = value.optBoolean("dictationInlinePreview", true),
                 dictationLanguage = value.optString("dictationLanguage", "auto")
                     .takeIf { it == "auto" || it == "ru" || it == "en" } ?: "auto",
+                dictationSource = value.optString("dictationSource", "microphone")
+                    .takeIf { it == "microphone" || it == "system" || it == "both" } ?: "microphone",
+                filePreview = value.optBoolean("filePreview", false),
             )
         }.getOrDefault(AppSettings())
     }
@@ -328,6 +375,22 @@ object AppSettingsJson {
             format = value.optString("format", defaults.format),
             folder = value.optString("folder", defaults.folder),
             template = value.optString("template", defaults.template),
+            dateFormat = value.optString("dateFormat", defaults.dateFormat),
+            timeFormat = value.optString("timeFormat", defaults.timeFormat),
+        )
+    }
+
+    private fun calendarSettings(value: JSONObject?): CalendarSettings {
+        val defaults = CalendarSettings()
+        if (value == null) return defaults
+        val firstDayRaw = value.optString("firstDayOfWeek", defaults.firstDayOfWeek.name)
+        val firstDay = when (firstDayRaw.trim().lowercase()) {
+            "sunday" -> FirstDayOfWeek.Sunday
+            else -> FirstDayOfWeek.Monday
+        }
+        return CalendarSettings(
+            enabled = value.optBoolean("enabled", defaults.enabled),
+            firstDayOfWeek = firstDay,
         )
     }
 }

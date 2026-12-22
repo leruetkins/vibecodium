@@ -342,6 +342,7 @@ impl Index {
     /// Records the `(mtime_ns, len)` stamp of a path indexed from an
     /// in-memory document. The desktop records stamps from file metadata
     /// (`upsert`); the mobile core feeds text and passes the stamp in.
+    #[allow(dead_code)]
     pub(crate) fn set_fingerprint(&mut self, path: &Path, fingerprint: (u64, u64)) {
         self.fingerprints.insert(path.to_path_buf(), fingerprint);
     }

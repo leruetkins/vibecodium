@@ -122,13 +122,14 @@ impl AppView {
     ) -> gpui::AnyElement {
         if self.source_mode {
             self.properties_state.panel_heights.borrow_mut().remove(&lid_tag);
+            self.properties_state.expanded_panel_heights.borrow_mut().remove(&lid_tag);
             return div().into_any_element();
         }
 
         let lang = self.config.ui.language.as_str();
         let block = self.cached_frontmatter(doc);
         let doc_id = doc.id;
-        let is_collapsed = self.properties_state.collapsed_docs.contains(&doc_id);
+        let is_collapsed = self.properties_state.properties_collapsed;
         let active_session = self
             .properties_state
             .editing
@@ -146,11 +147,13 @@ impl AppView {
             .and_then(|s| s.prop_idx);
 
         let entity = cx.entity();
+        let collapsed_for_measure = is_collapsed;
         let height_measurer = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, _, cx| {
                 let measured = f32::from(bounds.size.height);
                 let _ = entity.update(cx, |this, cx| {
+                    let mut changed = false;
                     let prev = this
                         .properties_state
                         .panel_heights
@@ -163,6 +166,31 @@ impl AppView {
                             .panel_heights
                             .borrow_mut()
                             .insert(lid_tag, measured);
+                        changed = true;
+                    }
+                    if !collapsed_for_measure {
+                        let prev_expanded = this
+                            .properties_state
+                            .expanded_panel_heights
+                            .borrow()
+                            .get(&lid_tag)
+                            .copied()
+                            .unwrap_or(0.0);
+                        if (measured - prev_expanded).abs() > 0.5 {
+                            this.properties_state
+                                .expanded_panel_heights
+                                .borrow_mut()
+                                .insert(lid_tag, measured);
+                            changed = true;
+                        }
+                        if measured > 0.5 {
+                            this.properties_state
+                                .doc_expanded_panel_heights
+                                .borrow_mut()
+                                .insert(doc_id, measured);
+                        }
+                    }
+                    if changed {
                         cx.notify();
                     }
                 });
@@ -424,34 +452,36 @@ impl AppView {
             );
         }
 
-        // While the block lives in the document (the right sidebar is closed or
-        // shows another panel), a chevron at the right edge of the note offers to
-        // open the properties in the right sidebar. The sidebar's own instance
-        // never shows it.
-        let sidebar_chevron =
-            (is_leaf_active && !self.properties_panel_in_sidebar(doc_id)).then(|| {
-                div()
-                    .id(gpui::ElementId::from(("note-properties-sidebar", lid_tag)))
+        // The pin lives on the inline instance only: pinned properties stay at
+        // the top of the note, unpinned ones scroll with its content.
+        let pin_button =
+            (!self.properties_panel_in_sidebar(doc_id)).then(|| {
+                let pinned = self.properties_state.properties_pinned;
+                let mut btn = div()
+                    .id(gpui::ElementId::from(("note-properties-pin", lid_tag)))
+                    .w(px(20.0))
+                    .h(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_sm()
                     .cursor_pointer()
                     .hover(|h| h.bg(theme.bg_selected))
-                    .on_mouse_down(
+                    .child(icons::icon(
+                        icons::ICON_PIN,
+                        12.0,
+                        if pinned { theme.accent } else { theme.text_muted },
+                    ));
+                if is_leaf_active {
+                    btn = btn.on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
+                        cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            // `open_panel`, not `select_panel`: the properties panel
-                            // can already be the selected one while the sidebar is
-                            // collapsed, and the chevron must reopen it, not toggle it off.
-                            this.open_panel(
-                                crate::views::right_sidebar::RightSidebarPanel::Properties,
-                                cx,
-                            );
+                            this.toggle_properties_pinned(doc_id, cx);
                         }),
-                    )
-                    .child(icons::icon(icons::ICON_CHEVRON_RIGHT, 12.0, theme.text_muted))
+                    );
+                }
+                btn
             });
 
         div()
@@ -459,9 +489,9 @@ impl AppView {
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
+            .gap(px(2.0))
             .child(header)
-            .children(sidebar_chevron)
+            .children(pin_button)
     }
 
     fn render_property_type_button(

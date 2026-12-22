@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "3D grafik modu",
-      "graph_3d_mode_desc": "Not grafiğini 3D perspektifte göster. Döndürmek için boş alanı, kaydırmak için sağ veya orta tuşu sürükleyin."
+      "graph_3d_mode_desc": "Not grafiğini 3D perspektifte göster. Döndürmek için boş alanı, kaydırmak için sağ veya orta tuşu sürükleyin.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "İşaretleme Düzenleyicisi",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Boş bağlantı bölümlerini gizle",
           "desc": "Sağ kenar çubuğunun birleşik panelinde girişi olmayan bağlantı bölümlerini gizler"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Eki uygun klasöre taşı",
     "no_matches": "Eşleşme yok",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Yakın zamanda düzenlenmiş dosya yok",
+    "recent_edited_files": "Yakın zamanda düzenlendi",
+    "recent_edited_files_cleared": "Son düzenlenen dosyalar listesi temizlendi",
+    "recent_edited_only_off": "Filtre: tüm yeni dosyalar",
+    "recent_edited_only_on": "Filtre: yakın zamanda düzenlenen dosyalar"
   },
   "tabs": {
     "fold_tabs": "Sekmeleri Katla",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

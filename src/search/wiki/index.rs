@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::parser::{extract_links, relative_key, short_key};
+use super::parser::{extract_links, extract_links_reader, relative_key, short_key};
 use super::repository::{BacklinkRow, GraphLinkRow, IndexedLink, LinkRow, Repository};
 
 #[derive(Clone, Debug, Default)]
@@ -310,6 +310,12 @@ impl VaultTargets {
         self.live.insert(rel);
     }
 
+    /// Whether the index knows at least one vault note. An empty target set
+    /// usually means the background index has not finished its first pass yet.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.live.is_empty()
+    }
+
     pub(crate) fn resolve(&self, source_rel: &str, target: &str) -> Option<String> {
         let raw = target.trim_start_matches("./");
         if raw.is_empty() || raw.starts_with('#') {
@@ -477,11 +483,14 @@ impl WorkerState {
         if !force && conn.signature(&rel).as_deref() == Some(stamp.as_str()) {
             return false;
         }
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Ok(file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let Ok(parsed_links) = extract_links_reader(std::io::BufReader::new(file)) else {
             return false;
         };
         let mut links = Vec::new();
-        for parsed in extract_links(&text) {
+        for parsed in parsed_links {
             let target_path = self.targets.resolve(&rel, &parsed.target).unwrap_or_default();
             if target_path == rel {
                 continue;

@@ -53,9 +53,18 @@ extern "C" {
 /// Host builds have no liblog; diagnostics become no-ops so the surface's
 /// tests can link without the Android NDK.
 #[cfg(target_os = "android")]
+/// Per-frame render logging is off: logd IPC on the render thread shows up as
+/// visible scroll stutter. Flip locally when profiling.
+#[cfg(target_os = "android")]
+const RENDER_TRACE: bool = false;
+
 macro_rules! android_log {
     ($prio:expr, $tag:expr, $fmt:expr $(, $arg:expr)* $(,)?) => {
-        unsafe { __android_log_print($prio, $tag, $fmt $(, $arg)*) }
+        if RENDER_TRACE {
+            unsafe { __android_log_print($prio, $tag, $fmt $(, $arg)*) }
+        } else {
+            0i32
+        }
     };
 }
 
@@ -183,6 +192,137 @@ fn set_palette(value: SurfacePalette) {
         .lock()
     {
         *guard = value;
+    }
+}
+
+/// Vault-wide property type assignments, keyed by lower-cased property name.
+/// Like Obsidian's `.obsidian/types.json`, a type applies to every note with
+/// that property; an absent key means the type is inferred from the value.
+static PROPERTY_TYPES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn set_property_type_assignments(raw: &str) {
+    let parsed: HashMap<String, String> = serde_json::from_str(raw).unwrap_or_default();
+    let cleaned: HashMap<String, String> = parsed
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let key = key.trim().to_lowercase();
+            let value = canonical_property_type(&value)?;
+            if key.is_empty() {
+                None
+            } else {
+                Some((key, value.to_string()))
+            }
+        })
+        .collect();
+    if let Ok(mut guard) = PROPERTY_TYPES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        *guard = cleaned;
+    }
+}
+
+fn canonical_property_type(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "text" => Some("text"),
+        "list" | "multitext" | "tags" | "aliases" => Some("list"),
+        "number" => Some("number"),
+        "checkbox" => Some("checkbox"),
+        "date" | "datetime" => Some("date"),
+        _ => None,
+    }
+}
+
+fn assigned_property_type(key: &str) -> Option<&'static str> {
+    let map = PROPERTY_TYPES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()?;
+    let value = map.get(&key.to_lowercase())?;
+    canonical_property_type(value)
+}
+
+/// The type the row renders as: a reserved key stays a list, otherwise the
+/// vault assignment wins over the type inferred from the YAML value.
+fn effective_property_type(property: &crate::properties::NoteProperty) -> &'static str {
+    if property.is_reserved() {
+        return "list";
+    }
+    assigned_property_type(&property.key).unwrap_or_else(|| property.type_id())
+}
+
+/// Obsidian shows a warning when the value does not validate for the assigned
+/// type; Text and List accept any scalar, Number/Checkbox/Date are strict.
+fn property_type_warning(property: &crate::properties::NoteProperty) -> bool {
+    if assigned_property_type(&property.key).is_none() || property.is_reserved() {
+        return false;
+    }
+    match effective_property_type(property) {
+        "number" => {
+            !matches!(
+                property.prop_type,
+                crate::properties::PropertyType::Number
+            ) && !matches!(property.value, crate::properties::PropertyValue::Empty)
+        }
+        "checkbox" => {
+            !matches!(
+                property.prop_type,
+                crate::properties::PropertyType::Checkbox
+            ) && !matches!(property.value, crate::properties::PropertyValue::Empty)
+        }
+        "date" => {
+            !matches!(
+                property.prop_type,
+                crate::properties::PropertyType::Date
+                    | crate::properties::PropertyType::Datetime
+            ) && !matches!(property.value, crate::properties::PropertyValue::Empty)
+        }
+        _ => false,
+    }
+}
+
+/// Checkbox state for an assigned checkbox row, tolerating text `true`/`false`
+/// while the warning icon flags the mismatch.
+fn property_checked(property: &crate::properties::NoteProperty) -> bool {
+    match &property.value {
+        crate::properties::PropertyValue::Bool(checked) => *checked,
+        crate::properties::PropertyValue::Text(text) => text.eq_ignore_ascii_case("true"),
+        _ => false,
+    }
+}
+
+/// Quotes a key only when YAML needs it, so plain keys stay readable.
+fn property_key_yaml(key: &str) -> String {
+    let needs_quote = key.chars().any(|ch| {
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                ':' | '#'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | ','
+                    | '&'
+                    | '*'
+                    | '!'
+                    | '|'
+                    | '>'
+                    | '\''
+                    | '"'
+                    | '%'
+                    | '@'
+                    | '`'
+            )
+    }) || key.starts_with('-')
+        || key.starts_with('?');
+    if needs_quote {
+        format!(
+            "\"{}\"",
+            key.replace('\\', "\\\\").replace('"', "\\\"")
+        )
+    } else {
+        key.to_string()
     }
 }
 
@@ -365,6 +505,14 @@ const CHEVRON_DOWN_SVG: &str = "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.4
 const FOLDER_SVG: &str = "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z M2 10h20";
 const FOLDER_OPEN_SVG: &str = "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2";
 const FILE_TEXT_SVG: &str = "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z M14 2v5a1 1 0 0 0 1 1h5 M10 9H8 M16 13H8 M16 17H8";
+
+// Property type glyphs (lucide outlines) shown left of each property key.
+const TYPE_TEXT_SVG: &str = "M17 6.1H3 M21 12.1H3 M15.1 18H3";
+const TYPE_LIST_SVG: &str = "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01";
+const TYPE_NUMBER_SVG: &str = "M6 4h4v6H6z M14 14h4v6h-4z M6 20h4 M14 10h4 M6 14h2v6 M14 4h2v6";
+const TYPE_CHECK_SVG: &str = "M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11";
+const TYPE_DATE_SVG: &str = "M8 2v4 M16 2v4 M3 10h18 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z";
+const TYPE_WARNING_SVG: &str = "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01";
 
 // Callout glyphs, mirrored from the desktop `icons.rs` set (24x24 stroke).
 const CALLOUT_NOTE_SVG: &str = "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7 M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z";
@@ -719,6 +867,28 @@ fn icon_paths(folder: bool, expanded: bool) -> &'static [Vec<(f32, f32)>] {
         }
     } else {
         FILE_TEXT.get_or_init(|| flatten_path(FILE_TEXT_SVG)).as_slice()
+    }
+}
+
+fn property_warning_paths() -> &'static [Vec<(f32, f32)>] {
+    static WARNING: OnceLock<IconPoints> = OnceLock::new();
+    WARNING
+        .get_or_init(|| flatten_path(TYPE_WARNING_SVG))
+        .as_slice()
+}
+
+fn property_type_icon_paths(type_id: &str) -> &'static [Vec<(f32, f32)>] {
+    static TEXT: OnceLock<IconPoints> = OnceLock::new();
+    static LIST: OnceLock<IconPoints> = OnceLock::new();
+    static NUMBER: OnceLock<IconPoints> = OnceLock::new();
+    static CHECK: OnceLock<IconPoints> = OnceLock::new();
+    static DATE: OnceLock<IconPoints> = OnceLock::new();
+    match type_id {
+        "list" => LIST.get_or_init(|| flatten_path(TYPE_LIST_SVG)).as_slice(),
+        "number" => NUMBER.get_or_init(|| flatten_path(TYPE_NUMBER_SVG)).as_slice(),
+        "checkbox" => CHECK.get_or_init(|| flatten_path(TYPE_CHECK_SVG)).as_slice(),
+        "date" => DATE.get_or_init(|| flatten_path(TYPE_DATE_SVG)).as_slice(),
+        _ => TEXT.get_or_init(|| flatten_path(TYPE_TEXT_SVG)).as_slice(),
     }
 }
 
@@ -1090,6 +1260,44 @@ fn snap_to_cluster_boundary(chars: &[char], pos: usize) -> usize {
         }
     }
     pos
+}
+
+/// UTF-16 offset -> snapped char boundary, without collecting the whole text.
+/// Only the twelve chars before the target and a short tail are inspected.
+fn snap_cluster_boundary_utf16(text: &str, offset: usize) -> usize {
+    if offset == 0 {
+        return 0;
+    }
+    let mut window: Vec<char> = Vec::with_capacity(48);
+    let mut units = 0usize;
+    let mut index = 0usize;
+    let mut iter = text.chars();
+    let mut target_local = None;
+    while let Some(character) = iter.next() {
+        let width = character.len_utf16();
+        if units + width > offset {
+            target_local = Some(window.len());
+            window.push(character);
+            for _ in 0..32 {
+                match iter.next() {
+                    Some(next) => window.push(next),
+                    None => break,
+                }
+            }
+            break;
+        }
+        units += width;
+        window.push(character);
+        if window.len() > 12 {
+            window.remove(0);
+        }
+        index += 1;
+    }
+    let Some(target_local) = target_local else {
+        return index;
+    };
+    let snapped = snap_to_cluster_boundary(&window, target_local);
+    (index.saturating_sub(target_local)) + snapped
 }
 
 /// Font face a run of text is drawn with. `Mono` also selects the fixed-cell
@@ -1972,6 +2180,9 @@ struct TreeState {
     doc: TreeDoc,
     scroll: f32,
     scroll_x: f32,
+    /// Top offset of the currently rendered tree band inside the 3x viewport buffer.
+    band_origin: f32,
+    band_set: bool,
     drag: Option<TreeDrag>,
 }
 
@@ -2086,6 +2297,7 @@ struct EditorState {
     scroll: f32,
     scroll_x: f32,
     band_origin: f32,
+    band_set: bool,
     language: String,
     drag: Option<(f32, f32, f32, f32, bool)>,
     model: Vec<crate::markdown::MarkdownLine>,
@@ -2108,6 +2320,9 @@ struct EditorState {
     wrap_has_exceptions: bool,
     wrap_width: f32,
     wrap_dirty: bool,
+    /// Line touched by the last single-line edit; lets layout patch only that
+    /// line instead of rebuilding the whole document.
+    edit_line: Option<usize>,
     bottom_inset: f32,
     top_inset: f32,
     caret_visible: bool,
@@ -2116,6 +2331,9 @@ struct EditorState {
     starts: Vec<usize>,
     byte_starts: Vec<usize>,
     starts_dirty: bool,
+    /// Total char length of `text`, computed with `starts` so hot paths do
+    /// not rescan a large document for every caret move or frame.
+    char_len: usize,
     /// Measured table geometry keyed by the table's header line. Valid while
     /// `table_layout_width`/`table_layout_font` still match the current wrap.
     table_layouts: HashMap<usize, TableLayout>,
@@ -2124,6 +2342,22 @@ struct EditorState {
     /// Code blocks the reader folded in reading mode, keyed by the fence
     /// block id. Long blocks start folded; a tap on their header unfolds them.
     code_collapsed: HashSet<usize>,
+    /// Parsed YAML frontmatter properties. The collapsible panel replaces the
+    /// raw `---` block in both editor modes; a caret inside it reveals the
+    /// YAML again.
+    properties: Option<crate::properties::PropertiesBlock>,
+    /// Whether the reader collapsed the properties panel.
+    properties_collapsed: bool,
+    /// The add-property field is open: the add row is an input, not a button.
+    properties_add_active: bool,
+    /// Type chosen for the add row, painted as its leading icon.
+    properties_add_type: String,
+    /// A Compose property cell owns the input; IME insets must not move the note.
+    property_editing_active: bool,
+    /// The caret sits inside the frontmatter: the panel yields to the raw YAML.
+    properties_reveal: bool,
+    /// Preview surfaces (cards) never mutate the note.
+    read_only: bool,
     /// One entry per source line: the callout block that covers it, if any.
     /// Built with the model so a frame never re-derives it.
     callout_blocks: Vec<Option<crate::markdown::CalloutBlock>>,
@@ -2150,6 +2384,16 @@ struct EditorState {
     /// Caret offset and draft text the current `wrap` exceptions were built for.
     wrap_preview_key: (usize, String),
     history: History,
+}
+
+/// One edit in UTF-16 offsets for the Kotlin mirror: the old text at
+/// `start_utf16` lost `removed_utf16` units and gained `inserted`.
+struct EditDelta {
+    start_utf16: usize,
+    removed_utf16: usize,
+    inserted: String,
+    selection_utf16: usize,
+    anchor_utf16: usize,
 }
 
 struct SurfaceState {
@@ -2179,6 +2423,9 @@ struct SurfaceState {
     /// Extends the gutter wash across every visual row of a wrapped caret
     /// line. Off by default: only the row holding the caret is tinted.
     gutter_wrapped_line_highlight: bool,
+    /// Paints line numbers on the left when true; false leaves clean padding
+    /// for compact read-only previews (calendar note card).
+    show_gutter: bool,
     background: u32,
     painter: Painter,
     tree: TreeState,
@@ -3300,6 +3547,733 @@ fn code_header_height(font_px: f32, base_line_px: f32, density: f32) -> f32 {
     visual_line_height(font_px, base_line_px, density) + (10.0 * density).round()
 }
 
+/// Layout of the reading-view properties panel. One definition feeds both the
+/// wrap heights and the painter so a collapsed/expanded panel never claims a
+/// different height than it draws.
+#[derive(Clone, Copy, Debug)]
+struct PropertiesMetrics {
+    title_px: f32,
+    label_px: f32,
+    row_h: f32,
+    radius: f32,
+    heading_h: f32,
+    heading_gap: f32,
+}
+
+/// Space kept below the properties card so the first note line never touches it.
+fn properties_panel_gap(density: f32) -> f32 {
+    (8.0 * density).round()
+}
+
+fn properties_metrics(font_px: f32, density: f32) -> PropertiesMetrics {
+    let title_px = font_px.max(13.0 * density);
+    let label_px = (font_px * 0.82).max(10.0 * density);
+    let heading_h = (title_px * 1.45).max(22.0 * density).round();
+    PropertiesMetrics {
+        title_px,
+        label_px,
+        row_h: (36.0 * density).round(),
+        radius: (12.0 * density).round(),
+        heading_h,
+        heading_gap: (8.0 * density).round(),
+    }
+}
+
+/// Column geometry shared by the painter, hit testing and the inline fields.
+#[derive(Clone, Copy, Debug)]
+struct PropertyRowLayout {
+    inner_x: f32,
+    inner_w: f32,
+    icon_x: f32,
+    icon_size: f32,
+    key_x: f32,
+    key_w: f32,
+    value_x: f32,
+    value_w: f32,
+}
+
+fn property_row_layout(x: f32, width: f32, density: f32) -> PropertyRowLayout {
+    let inner_x = x + (12.0 * density).round();
+    let inner_w = (width - 24.0 * density).max(1.0);
+    let icon_size = (15.0 * density).round().max(10.0);
+    let key_x = inner_x + icon_size + (6.0 * density).round();
+    let available = (inner_x + inner_w - key_x).max(1.0);
+    let key_w = (110.0 * density).min(available * 0.46).max(60.0 * density);
+    let value_x = key_x + key_w + (10.0 * density).round();
+    let value_w = (inner_x + inner_w - value_x).max(1.0);
+    PropertyRowLayout {
+        inner_x,
+        inner_w,
+        icon_x: inner_x,
+        icon_size,
+        key_x,
+        key_w,
+        value_x,
+        value_w,
+    }
+}
+
+fn properties_card_rgb(palette: &SurfacePalette) -> u32 {    mixed_rgb(
+        palette.background,
+        palette.surface_alt,
+        if palette_is_dark(palette) { 0xcc } else { 0xd9 },
+    )
+}
+
+/// The "Properties" heading row: collapse chevron and title.
+#[allow(clippy::too_many_arguments)]
+fn paint_properties_heading(
+    pixels: &mut [u32],
+    surface_width: usize,
+    surface_height: usize,
+    painter: &mut Painter,
+    collapsed: bool,
+    x: f32,
+    y: f32,
+    row_h: f32,
+    font_px: f32,
+    palette: &SurfacePalette,
+    density: f32,
+) {
+    let metrics = properties_metrics(font_px, density);
+    let heading_h = row_h.min(metrics.heading_h);
+    let chevron_size = (12.0 * density).round().max(8.0);
+    let chevron_y = y + ((heading_h - chevron_size) * 0.5).max(0.0);
+    fill_icon(
+        pixels,
+        surface_width,
+        surface_height,
+        x,
+        chevron_y,
+        chevron_size,
+        chevron_paths(!collapsed),
+        if collapsed {
+            palette.accent
+        } else {
+            palette.text_faint
+        },
+    );
+    let label_x = x + chevron_size + (7.0 * density).round();
+    let title_y = centered_text_y(painter, y, heading_h, metrics.title_px, Face::Ui);
+    for offset in [0.0, (0.5 * density).round()] {
+        painter.draw(
+            pixels,
+            surface_width,
+            surface_height,
+            label_x + offset,
+            title_y,
+            "Properties",
+            metrics.title_px,
+            palette.text,
+            Face::Ui,
+            false,
+        );
+    }
+}
+
+/// One key/value row of the properties card. `first`/`last` round the card's
+/// top/bottom corners; live preview rows carry a delete control.
+#[allow(clippy::too_many_arguments)]
+fn paint_property_row(
+    pixels: &mut [u32],
+    surface_width: usize,
+    surface_height: usize,
+    painter: &mut Painter,
+    property: &crate::properties::NoteProperty,
+    x: f32,
+    y: f32,
+    width: f32,
+    row_h: f32,
+    first: bool,
+    last: bool,
+    _editable: bool,
+    font_px: f32,
+    palette: &SurfacePalette,
+    density: f32,
+) {
+    let metrics = properties_metrics(font_px, density);
+    // Wrapped list rows keep their full card height. Only the last row in a
+    // read-only panel carries the trailing gap, which stays transparent.
+    let card_h = if last {
+        (row_h - properties_panel_gap(density)).max(metrics.row_h)
+    } else {
+        row_h
+    };
+    let radius = metrics.radius;
+    let radii = match (first, last) {
+        (true, true) => [radius, radius, radius, radius],
+        (true, false) => [radius, radius, 0.0, 0.0],
+        (false, true) => [0.0, 0.0, radius, radius],
+        _ => [0.0, 0.0, 0.0, 0.0],
+    };
+    rounded_box_radii(
+        pixels,
+        surface_width,
+        surface_height,
+        x,
+        y,
+        width,
+        card_h,
+        radii,
+        properties_card_rgb(palette),
+    );
+    let layout = property_row_layout(x, width, density);
+    let effective = effective_property_type(property);
+    let warning = property_type_warning(property);
+    let warning_reserve = if warning {
+        layout.icon_size + (6.0 * density).round()
+    } else {
+        0.0
+    };
+    let value_width = (layout.value_w - warning_reserve).max(1.0);
+    let head_h = metrics.row_h;
+    // The type glyph doubles as the property menu anchor, like Obsidian's
+    // icon before the key.
+    let icon_pad = ((head_h - layout.icon_size) * 0.5).max(0.0);
+    painter.draw_stroke_icon(
+        pixels,
+        surface_width,
+        surface_height,
+        layout.icon_x,
+        y + icon_pad,
+        layout.icon_size,
+        (1.4 * density).max(1.0),
+        property_type_icon_paths(effective),
+        palette.text_faint,
+    );
+    let text_y = centered_text_y(painter, y, head_h, metrics.label_px, Face::Ui);
+    draw_fitted_text(
+        pixels,
+        surface_width,
+        surface_height,
+        painter,
+        layout.key_x,
+        text_y,
+        &property.key,
+        metrics.label_px,
+        layout.key_w,
+        palette.text_muted,
+    );
+    if effective == "checkbox" {
+        paint_task_checkbox(
+            pixels,
+            surface_width,
+            surface_height,
+            layout.value_x,
+            y,
+            row_h,
+            (16.0 * density).round(),
+            property_checked(property),
+            palette,
+            density,
+        );
+    } else {
+        let color = match property.prop_type {
+            crate::properties::PropertyType::Tags => palette.tag,
+            _ => palette.text,
+        };
+        if effective == "list" {
+            let raw = property.edit_items();
+            let entries: Vec<(String, bool)> = property
+                .list_display_items()
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    let is_link = raw
+                        .get(index)
+                        .and_then(|item| property_link_target(item))
+                        .is_some();
+                    (label, is_link)
+                })
+                .collect();
+            paint_property_pills(
+                pixels,
+                surface_width,
+                surface_height,
+                painter,
+                &entries,
+                layout.value_x,
+                y,
+                value_width,
+                row_h,
+                metrics.label_px,
+                color,
+                palette,
+                density,
+                _editable,
+            );
+        } else if matches!(property.value, crate::properties::PropertyValue::Empty) {
+            painter.draw(
+                pixels,
+                surface_width,
+                surface_height,
+                layout.value_x,
+                text_y,
+                "Empty",
+                metrics.label_px,
+                palette.text_faint,
+                Face::Ui,
+                false,
+            );
+        } else {
+            let text = if effective == "text" {
+                property.display_text()
+            } else {
+                property.edit_text()
+            };
+            let is_link_value = effective == "text"
+                && matches!(
+                    &property.value,
+                    crate::properties::PropertyValue::Text(_)
+                )
+                && property_link_target(&property.edit_text()).is_some();
+            let text_color = if is_link_value { palette.link } else { color };
+            draw_fitted_text(
+                pixels,
+                surface_width,
+                surface_height,
+                painter,
+                layout.value_x,
+                text_y,
+                &text,
+                metrics.label_px,
+                value_width,
+                text_color,
+            );
+            if is_link_value {
+                let shown_w = painter
+                    .width(&text, metrics.label_px, Face::Ui)
+                    .min(value_width);
+                let (ascent, descent) =
+                    painter.font_line_span(metrics.label_px, Face::Ui);
+                let stroke = (1.2 * density).round().max(1.5);
+                let underline_y = (text_y + ascent + descent * 0.618)
+                    .min(y + head_h - stroke);
+                rounded_box(
+                    pixels,
+                    surface_width,
+                    surface_height,
+                    layout.value_x,
+                    underline_y,
+                    shown_w,
+                    stroke,
+                    stroke * 0.5,
+                    palette.link,
+                );
+            }
+        }
+    }
+    if warning {
+        painter.draw_stroke_icon(
+            pixels,
+            surface_width,
+            surface_height,
+            layout.inner_x + layout.inner_w - layout.icon_size,
+            y + icon_pad,
+            layout.icon_size,
+            (1.4 * density).max(1.0),
+            property_warning_paths(),
+            palette.code_number,
+        );
+    }
+}
+
+/// One tappable region inside a wrapped property row.
+enum PropertyHit {
+    Link(String),
+    DeleteItem(usize),
+}
+
+/// First-line and wrapped-pill vertical metrics for list property rows.
+fn property_pill_metrics(head_h: f32, density: f32) -> (f32, f32) {
+    let pill_h = (20.0 * density)
+        .min(head_h - 4.0 * density)
+        .max(10.0);
+    let step = pill_h + (6.0 * density).round();
+    (pill_h, step)
+}
+
+/// Number of pill lines a list value needs at `value_width`.
+fn property_pill_rows(
+    painter: &mut Painter,
+    property: &crate::properties::NoteProperty,
+    value_width: f32,
+    font_px: f32,
+    density: f32,
+    editable: bool,
+) -> usize {
+    let pad_x = (6.0 * density).round();
+    let gap = (4.0 * density).round();
+    let delete_gap = (4.0 * density).round();
+    let delete_w = painter.width("×", font_px, Face::Ui);
+    let raw = property.edit_items();
+    let labels = property.list_display_items();
+    let mut rows = 1usize;
+    let mut cursor = 0.0f32;
+    for (index, label) in labels.iter().enumerate() {
+        let link = raw
+            .get(index)
+            .and_then(|item| property_link_target(item))
+            .is_some();
+        let mut pill_w = painter.width(label, font_px, Face::Ui) + pad_x * 2.0;
+        if link && editable {
+            pill_w += delete_gap + delete_w;
+        }
+        if cursor > 0.0 && cursor + pill_w > value_width {
+            rows += 1;
+            cursor = 0.0;
+        }
+        cursor += pill_w + gap;
+    }
+    rows
+}
+
+/// Wikilink target of a property value, if the whole value is one wikilink.
+fn property_link_target(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let inner = trimmed.strip_prefix("[[")?.strip_suffix("]]")?;
+    let target = match inner.split_once('|') {
+        Some((target, _)) => target.trim(),
+        None => inner.trim(),
+    };
+    if target.is_empty() {
+        None
+    } else {
+        Some(target.to_string())
+    }
+}
+
+/// Hit under a property-row tap. Pills are measured exactly like the painter,
+/// so a tap right of the last pill falls through to the editor (add a value).
+#[allow(clippy::too_many_arguments)]
+fn property_hit_at(
+    painter: &mut Painter,
+    property: &crate::properties::NoteProperty,
+    layout: &PropertyRowLayout,
+    x: f32,
+    offset_y: f32,
+    font_px: f32,
+    density: f32,
+    editable: bool,
+) -> Option<PropertyHit> {
+    let effective = effective_property_type(property);
+    let warning = property_type_warning(property);
+    let warning_reserve = if warning {
+        layout.icon_size + (6.0 * density).round()
+    } else {
+        0.0
+    };
+    let value_width = (layout.value_w - warning_reserve).max(1.0);
+    if effective == "list" {
+        let metrics = properties_metrics(font_px, density);
+        let pad_x = (6.0 * density).round();
+        let gap = (4.0 * density).round();
+        let delete_gap = (4.0 * density).round();
+        let delete_w = painter.width("×", font_px, Face::Ui);
+        let (pill_h, step) = property_pill_metrics(metrics.row_h, density);
+        let _ = pill_h;
+        // Which wrapped pill line the finger is on.
+        let line = if offset_y < metrics.row_h {
+            0
+        } else {
+            1 + ((offset_y - metrics.row_h) / step).floor() as usize
+        };
+        let labels = property.list_display_items();
+        let raw = property.edit_items();
+        let mut cursor = layout.value_x;
+        let mut current = 0usize;
+        for (index, label) in labels.iter().enumerate() {
+            let link = raw
+                .get(index)
+                .and_then(|item| property_link_target(item))
+                .is_some();
+            let text_w = painter.width(label, font_px, Face::Ui);
+            let mut pill_w = text_w + pad_x * 2.0;
+            if link && editable {
+                pill_w += delete_gap + delete_w;
+            }
+            if cursor > layout.value_x
+                && cursor + pill_w > layout.value_x + value_width
+            {
+                current += 1;
+                cursor = layout.value_x;
+            }
+            if current == line && x >= cursor && x <= cursor + pill_w {
+                if !link {
+                    return None;
+                }
+                let delete_x = cursor + pad_x + text_w + delete_gap;
+                if editable && x >= delete_x {
+                    return Some(PropertyHit::DeleteItem(index));
+                }
+                return raw
+                    .get(index)
+                    .and_then(|item| property_link_target(item))
+                    .map(PropertyHit::Link);
+            }
+            cursor += pill_w + gap;
+        }
+        return None;
+    }
+    if effective != "text" {
+        return None;
+    }
+    let raw = match &property.value {
+        crate::properties::PropertyValue::Text(text) => text.clone(),
+        _ => return None,
+    };
+    let target = property_link_target(&raw)?;
+    let shown = property.display_text();
+    let text_w = painter
+        .width(&shown, font_px, Face::Ui)
+        .min(value_width);
+    if x >= layout.value_x && x <= layout.value_x + text_w {
+        Some(PropertyHit::Link(target))
+    } else {
+        None
+    }
+}
+
+/// List values are pills, matching Obsidian's property values. The row keeps
+/// one visual line, so pills that no longer fit are clipped.
+#[allow(clippy::too_many_arguments)]
+fn paint_property_pills(
+    pixels: &mut [u32],
+    surface_width: usize,
+    surface_height: usize,
+    painter: &mut Painter,
+    items: &[(String, bool)],
+    x: f32,
+    y: f32,
+    width: f32,
+    row_h: f32,
+    font_px: f32,
+    color: u32,
+    palette: &SurfacePalette,
+    density: f32,
+    editable: bool,
+) {
+    let metrics = properties_metrics(font_px, density);
+    let head_h = metrics.row_h;
+    if items.is_empty() {
+        let empty_y = centered_text_y(painter, y, head_h, font_px, Face::Ui);
+        painter.draw(
+            pixels,
+            surface_width,
+            surface_height,
+            x,
+            empty_y,
+            "Empty",
+            font_px,
+            palette.text_faint,
+            Face::Ui,
+            false,
+        );
+        return;
+    }
+    let pad_x = (6.0 * density).round();
+    let gap = (4.0 * density).round();
+    let delete_gap = (4.0 * density).round();
+    let delete_w = painter.width("×", font_px, Face::Ui);
+    let (pill_h, step) = property_pill_metrics(head_h, density);
+    let radius = pill_h * 0.5;
+    let mut cursor = x;
+    let mut line = 0usize;
+    for (item, is_link) in items {
+        let text_w = painter.width(item, font_px, Face::Ui);
+        let mut pill_w = text_w + pad_x * 2.0;
+        if *is_link && editable {
+            pill_w += delete_gap + delete_w;
+        }
+        if cursor > x && cursor + pill_w > x + width {
+            line += 1;
+            cursor = x;
+        }
+        let pill_y = y + (head_h - pill_h) * 0.5 + line as f32 * step;
+        rounded_box_radii(
+            pixels,
+            surface_width,
+            surface_height,
+            cursor,
+            pill_y,
+            pill_w,
+            pill_h,
+            [radius, radius, radius, radius],
+            palette.tag_background,
+        );
+        let pill_text_y = centered_text_y(painter, pill_y, pill_h, font_px, Face::Ui);
+        let text_color = if *is_link { palette.link } else { color };
+        painter.draw(
+            pixels,
+            surface_width,
+            surface_height,
+            cursor + pad_x,
+            pill_text_y,
+            item,
+            font_px,
+            text_color,
+            Face::Ui,
+            false,
+        );
+        if *is_link {
+            let (ascent, descent) = painter.font_line_span(font_px, Face::Ui);
+            let stroke = (1.2 * density).round().max(1.5);
+            let underline_y =
+                (pill_text_y + ascent + descent * 0.618).min(pill_y + pill_h - stroke);
+            rounded_box(
+                pixels,
+                surface_width,
+                surface_height,
+                cursor + pad_x,
+                underline_y,
+                text_w,
+                stroke,
+                stroke * 0.5,
+                palette.link,
+            );
+            if editable {
+                painter.draw(
+                    pixels,
+                    surface_width,
+                    surface_height,
+                    cursor + pad_x + text_w + delete_gap,
+                    pill_text_y,
+                    "×",
+                    font_px,
+                    palette.text_faint,
+                    Face::Ui,
+                    false,
+                );
+            }
+        }
+        cursor += pill_w + gap;
+    }
+    let _ = row_h;
+}
+
+/// The closing fence row doubles as the "add property" button in live preview.
+#[allow(clippy::too_many_arguments)]
+fn paint_properties_add_row(
+    pixels: &mut [u32],
+    surface_width: usize,
+    surface_height: usize,
+    painter: &mut Painter,
+    x: f32,
+    y: f32,
+    width: f32,
+    row_h: f32,
+    font_px: f32,
+    palette: &SurfacePalette,
+    density: f32,
+    active: bool,
+    add_type: &str,
+    first: bool,
+) {
+    let metrics = properties_metrics(font_px, density);
+    // The row can be taller than the card to leave a gap below the panel.
+    let card_h = (row_h - properties_panel_gap(density)).max(metrics.row_h);
+    // With no properties above it the add row is the whole card, so all four
+    // corners round; otherwise it continues the row above.
+    let radii = if first {
+        [metrics.radius, metrics.radius, metrics.radius, metrics.radius]
+    } else {
+        [0.0, 0.0, metrics.radius, metrics.radius]
+    };
+    rounded_box_radii(
+        pixels,
+        surface_width,
+        surface_height,
+        x,
+        y,
+        width,
+        card_h,
+        radii,
+        properties_card_rgb(palette),
+    );
+    // While the inline field is open it occupies the key column: paint the
+    // chosen type icon on the left and leave the input area to Compose.
+    if active {
+        let layout = property_row_layout(x, width, density);
+        let icon_pad = ((card_h - layout.icon_size) * 0.5).max(0.0);
+        painter.draw_stroke_icon(
+            pixels,
+            surface_width,
+            surface_height,
+            layout.icon_x,
+            y + icon_pad,
+            layout.icon_size,
+            (1.4 * density).max(1.0),
+            property_type_icon_paths(add_type),
+            palette.text_faint,
+        );
+        return;
+    }
+    let inner_x = x + (12.0 * density).round();
+    let text_y = centered_text_y(painter, y, card_h, metrics.label_px, Face::Ui);
+    painter.draw(
+        pixels,
+        surface_width,
+        surface_height,
+        inner_x,
+        text_y,
+        "+ Add property",
+        metrics.label_px,
+        palette.text_muted,
+        Face::Ui,
+        false,
+    );
+}
+
+/// Draws `text` clipped to `max_width`, ending in an ellipsis when it does not
+/// fit. The properties rows are single-line by design.
+#[allow(clippy::too_many_arguments)]
+fn draw_fitted_text(
+    pixels: &mut [u32],
+    surface_width: usize,
+    surface_height: usize,
+    painter: &mut Painter,
+    x: f32,
+    y: f32,
+    text: &str,
+    font: f32,
+    max_width: f32,
+    color: u32,
+) {
+    if max_width <= 1.0 || text.is_empty() {
+        return;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let fit = fit_name_chars(painter, &chars, font, max_width);
+    let shown: String = chars.iter().take(fit).collect();
+    painter.draw(
+        pixels,
+        surface_width,
+        surface_height,
+        x,
+        y,
+        &shown,
+        font,
+        color,
+        Face::Ui,
+        false,
+    );
+    if fit < chars.len() {
+        let ellipsis_x = x + painter.width(&shown, font, Face::Ui);
+        painter.draw(
+            pixels,
+            surface_width,
+            surface_height,
+            ellipsis_x,
+            y,
+            "…",
+            font,
+            color,
+            Face::Ui,
+            false,
+        );
+    }
+}
+
 fn row_height_for(
     model: &[crate::markdown::MarkdownLine],
     line: usize,
@@ -3949,15 +4923,22 @@ fn accumulate_tops(wrap: &[WrapLine]) -> (Vec<f32>, f32) {
 }
 
 fn line_starts(text: &str) -> (Vec<usize>, Vec<usize>) {
+    let (char_starts, byte_starts, _) = line_starts_and_len(text);
+    (char_starts, byte_starts)
+}
+
+fn line_starts_and_len(text: &str) -> (Vec<usize>, Vec<usize>, usize) {
     let mut char_starts = vec![0];
     let mut byte_starts = vec![0];
+    let mut char_len = 0usize;
     for (char_idx, (byte_idx, character)) in text.char_indices().enumerate() {
+        char_len = char_idx + 1;
         if character == '\n' {
             char_starts.push(char_idx + 1);
             byte_starts.push(byte_idx + 1);
         }
     }
-    (char_starts, byte_starts)
+    (char_starts, byte_starts, char_len)
 }
 
 fn byte_at(text: &str, char_index: usize) -> usize {
@@ -3969,6 +4950,46 @@ fn byte_at(text: &str, char_index: usize) -> usize {
 
 fn char_count(text: &str) -> usize {
     text.chars().count()
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.chars().map(char::len_utf16).sum()
+}
+
+/// UTF-16 code-unit offset -> char index, rounding down to the char start.
+fn utf16_to_char_floor(text: &str, offset: usize) -> usize {
+    let mut units = 0usize;
+    let mut count = 0usize;
+    for character in text.chars() {
+        let width = character.len_utf16();
+        if units + width > offset {
+            return count;
+        }
+        units += width;
+        count += 1;
+    }
+    count
+}
+
+/// UTF-16 code-unit offset -> char index, rounding up past the char end.
+fn utf16_to_char_ceil(text: &str, offset: usize) -> usize {
+    if offset == 0 {
+        return 0;
+    }
+    let mut units = 0usize;
+    let mut count = 0usize;
+    for character in text.chars() {
+        units += character.len_utf16();
+        count += 1;
+        if units >= offset {
+            return count;
+        }
+    }
+    count
+}
+
+fn char_to_utf16(text: &str, char_index: usize) -> usize {
+    text.chars().take(char_index).map(char::len_utf16).sum()
 }
 
 fn line_of(starts: &[usize], selection: usize) -> usize {
@@ -4477,6 +5498,114 @@ fn compute_hidden(
     hidden
 }
 
+/// Hidden flags for `range_start..range_end` of one logical line, matching
+/// `compute_hidden` without allocating or scanning the whole line.
+#[allow(clippy::too_many_arguments)]
+fn compute_hidden_range(
+    model: &[crate::markdown::MarkdownLine],
+    line: usize,
+    line_char_count: usize,
+    range_start: usize,
+    range_end: usize,
+    line_start: usize,
+    cursor_line: Option<usize>,
+    cursor: usize,
+    selection: (usize, usize),
+    preview: bool,
+) -> Vec<bool> {
+    let range_start = range_start.min(line_char_count);
+    let range_end = range_end.min(line_char_count).max(range_start);
+    let mut hidden = vec![false; range_end - range_start];
+    if hidden.is_empty() {
+        return hidden;
+    }
+    let clear_task_prefix = |hidden: &mut Vec<bool>,
+                             cursor_line: Option<usize>,
+                             cursor: usize,
+                             selection: (usize, usize)| {
+        let Some(row) = model.get(line) else {
+            return;
+        };
+        if row.kind != "task" {
+            return;
+        }
+        let prefix = row.prefix_chars.min(line_char_count);
+        if prefix == 0
+            || task_prefix_revealed(line_start, prefix, cursor_line.map(|_| cursor), Some(selection))
+        {
+            return;
+        }
+        let end = prefix.min(range_end);
+        if range_start < end {
+            for value in hidden[..end - range_start].iter_mut() {
+                *value = false;
+            }
+        }
+    };
+    if preview {
+        for (local, index) in (range_start..range_end).enumerate() {
+            hidden[local] = char_hidden(model, line, index, line_char_count);
+        }
+        clear_task_prefix(&mut hidden, None, 0, (0, 0));
+        return hidden;
+    }
+    let sel_start = selection.0.max(line_start);
+    let sel_end = selection.1.min(line_start + line_char_count);
+    let has_selection = sel_start < sel_end;
+    let is_cursor = cursor_line == Some(line);
+    let active_code_block = cursor_line
+        .and_then(|cursor| model.get(cursor))
+        .filter(|row| is_code_kind(&row.kind))
+        .and_then(|row| row.block_id);
+    if !is_cursor && !has_selection {
+        if let (Some(block), Some(model_line)) = (active_code_block, model.get(line)) {
+            if model_line.kind == "code_fence" && model_line.block_id == Some(block) {
+                return hidden;
+            }
+        }
+        for (local, index) in (range_start..range_end).enumerate() {
+            hidden[local] = char_hidden(model, line, index, line_char_count);
+        }
+        clear_task_prefix(&mut hidden, None, 0, (0, 0));
+        return hidden;
+    }
+    let Some(model_line) = model.get(line) else {
+        return hidden;
+    };
+    if model_line.kind == "code_fence" {
+        return hidden;
+    }
+    let cursor_char = if is_cursor {
+        Some(cursor.saturating_sub(line_start))
+    } else {
+        None
+    };
+    let selection_chars = if has_selection {
+        Some((sel_start - line_start, sel_end - line_start))
+    } else {
+        None
+    };
+    let ranges = reveal_ranges(model, line, line_char_count, cursor_char, selection_chars);
+    let base = model_line.prefix_chars.min(line_char_count);
+    for span in &model_line.spans {
+        if span.kind != "marker" {
+            continue;
+        }
+        let start = (base + span.start).min(line_char_count);
+        let end = (base + span.end).min(line_char_count);
+        let shown = ranges.iter().any(|&(a, b)| start < b && a < end);
+        if shown || end <= range_start || start >= range_end {
+            continue;
+        }
+        let lo = start.max(range_start);
+        let hi = end.min(range_end);
+        for value in hidden[lo - range_start..hi - range_start].iter_mut() {
+            *value = true;
+        }
+    }
+    hidden
+}
+
 /// Wrap one logical line into raw char ranges. `hidden` chars (collapsed
 /// Markdown markup) take no width, so a long link destination cannot push the
 /// visible text into the next row.
@@ -4516,6 +5645,48 @@ fn wrap_line_chunks(
             if hidden.get(end).copied().unwrap_or(false) {
                 step = 0.0;
             }
+            if width + step > limit && end > start {
+                break;
+            }
+            width += step;
+            end += len;
+        }
+        if end < chars.len() {
+            if let Some(space) = (start..end)
+                .rev()
+                .find(|&index| chars[index] == ' ' || chars[index] == '\t')
+            {
+                if space > start {
+                    end = space + 1;
+                }
+            }
+        }
+        chunks.push((start, end));
+        start = end;
+    }
+    chunks
+}
+
+/// Wrap a line that has no markdown model (large plain notes and code files).
+/// Avoids the per-char style/hidden lookups and the full-line `hidden` vector.
+fn wrap_plain_chunks(
+    painter: &mut Painter,
+    chars: &[char],
+    content_width: f32,
+    font: f32,
+    line_face: Face,
+) -> Vec<(usize, usize)> {
+    if chars.is_empty() {
+        return vec![(0, 0)];
+    }
+    let limit = content_width.max(1.0);
+    let mut chunks = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
+        let mut end = start;
+        let mut width = 0.0f32;
+        while end < chars.len() {
+            let (step, len) = painter.advance_at(chars, end, font, line_face, false, false);
             if width + step > limit && end > start {
                 break;
             }
@@ -4582,6 +5753,122 @@ fn line_text_indent(
     }
 }
 
+fn wrap_one_line(
+    chars: &[char],
+    line_index: usize,
+    font: f32,
+    line_face: Face,
+    content_width: f32,
+    painter: &mut Painter,
+    model: &[crate::markdown::MarkdownLine],
+    code_face: Face,
+    fallback_font_px: f32,
+    base_line_px: f32,
+    density: f32,
+    preview: bool,
+    folded_code: &HashSet<usize>,
+    raw_tables: &HashSet<usize>,
+    selection_tables: &HashSet<usize>,
+    rows: &mut Vec<WrapLine>,
+) {
+    // A table painted as a grid takes exactly one visual row per source
+    // line, and none of its raw pipes may take part in wrapping.
+    if model.is_empty() {
+        let height = row_height_for(
+            model,
+            line_index,
+            font,
+            fallback_font_px,
+            base_line_px,
+            density,
+        );
+        for (start, end) in wrap_plain_chunks(painter, chars, content_width, font, line_face) {
+            rows.push(WrapLine {
+                line: line_index,
+                start,
+                end,
+                font,
+                height,
+            });
+        }
+        return;
+    }
+    let table_kind = model.get(line_index).map(|line| line.kind.as_str());
+    let table = table_kind.filter(|kind| is_table_kind(kind));
+    // The table holding the caret keeps its raw source lines so it can be
+    // edited; every other table is painted as a grid.
+    let raw_table_here = table.is_some()
+        && table_header_at(model, line_index)
+            .map(|header| raw_tables.contains(&header) || selection_tables.contains(&header))
+            .unwrap_or(false);
+    let mut line_chars: Vec<char> = chars.to_vec();
+    let mut hidden = if table.is_some() && !raw_table_here {
+        vec![true; line_chars.len()]
+    } else {
+        canonical_hidden(model, line_index, line_chars.len())
+    };
+    keep_inline_code_delims(model, line_index, &mut line_chars, &mut hidden);
+    // A folded reading-mode block keeps only its header row; every code
+    // line and the closing fence collapse to zero height.
+    let folded = if preview {
+        model
+            .get(line_index)
+            .filter(|row| is_code_kind(&row.kind))
+            .and_then(|row| row.block_id)
+            .map(|id| folded_code.contains(&id))
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    let height = match table {
+        // The raw table keeps ordinary source rows.
+        Some(_) if raw_table_here => visual_line_height(font, base_line_px, density),
+        // The header's own bottom border is the separator, so the source
+        // separator line needs no vertical space of its own.
+        Some("table_separator") => 0.0,
+        Some(_) => visual_line_height(font, base_line_px, density) + (10.0 * density).round(),
+        None if folded => {
+            if is_opening_fence(model, line_index) {
+                code_header_height(fallback_font_px, base_line_px, density)
+            } else {
+                0.0
+            }
+        }
+        None => row_height_for(
+            model,
+            line_index,
+            font,
+            fallback_font_px,
+            base_line_px,
+            density,
+        ),
+    };
+    let text_indent = line_text_indent(painter, model, line_index, font, line_face)
+        + task_row_text_shift(painter, model, line_index, font, line_face, density, false);
+    let (first_indent, continuation_indent) = (text_indent, text_indent);
+    for (start, end) in wrap_line_chunks(
+        painter,
+        &line_chars,
+        &hidden,
+        content_width,
+        first_indent,
+        continuation_indent,
+        font,
+        line_face,
+        model,
+        line_index,
+        code_face,
+    ) {
+        rows.push(WrapLine {
+            line: line_index,
+            start,
+            end,
+            font,
+            height,
+        });
+    }
+}
+
 fn wrap_layout(
     text: &str,
     starts: &[usize],
@@ -4611,85 +5898,24 @@ fn wrap_layout(
             all.len()
         };
         let chars = &all[line_start.min(all.len())..line_end.min(all.len())];
-        // A table painted as a grid takes exactly one visual row per source
-        // line, and none of its raw pipes may take part in wrapping.
-        let table_kind =
-            model.get(line_index).map(|line| line.kind.as_str());
-        let table = table_kind.filter(|kind| is_table_kind(kind));
-        // The table holding the caret keeps its raw source lines so it can be
-        // edited; every other table is painted as a grid.
-        let raw_table_here = table.is_some()
-            && table_header_at(model, line_index)
-                .map(|header| {
-                    raw_tables.contains(&header) || selection_tables.contains(&header)
-                })
-                .unwrap_or(false);
-        let mut line_chars: Vec<char> = chars.to_vec();
-        let mut hidden = if table.is_some() && !raw_table_here {
-            vec![true; line_chars.len()]
-        } else {
-            canonical_hidden(model, line_index, line_chars.len())
-        };
-        keep_inline_code_delims(model, line_index, &mut line_chars, &mut hidden);
-        // A folded reading-mode block keeps only its header row; every code
-        // line and the closing fence collapse to zero height.
-        let folded = if preview {
-            model
-                .get(line_index)
-                .filter(|row| is_code_kind(&row.kind))
-                .and_then(|row| row.block_id)
-                .map(|id| folded_code.contains(&id))
-                .unwrap_or(false)
-        } else {
-            false
-        };
-        let height = match table {
-            // The raw table keeps ordinary source rows.
-            Some(_) if raw_table_here => visual_line_height(font, base_line_px, density),
-            // The header's own bottom border is the separator, so the source
-            // separator line needs no vertical space of its own.
-            Some("table_separator") => 0.0,
-            Some(_) => visual_line_height(font, base_line_px, density) + (10.0 * density).round(),
-            None if folded => {
-                if is_opening_fence(model, line_index) {
-                    code_header_height(fallback_font_px, base_line_px, density)
-                } else {
-                    0.0
-                }
-            }
-            None => row_height_for(
-                model,
-                line_index,
-                font,
-                fallback_font_px,
-                base_line_px,
-                density,
-            ),
-        };
-        let text_indent = line_text_indent(painter, model, line_index, font, line_face)
-            + task_row_text_shift(painter, model, line_index, font, line_face, density, false);
-        let (first_indent, continuation_indent) = (text_indent, text_indent);
-        for (start, end) in wrap_line_chunks(
-            painter,
-            &line_chars,
-            &hidden,
-            content_width,
-            first_indent,
-            continuation_indent,
+        wrap_one_line(
+            chars,
+            line_index,
             font,
             line_face,
+            content_width,
+            painter,
             model,
-            line_index,
             code_face,
-        ) {
-            rows.push(WrapLine {
-                line: line_index,
-                start,
-                end,
-                font,
-                height,
-            });
-        }
+            fallback_font_px,
+            base_line_px,
+            density,
+            preview,
+            folded_code,
+            raw_tables,
+            selection_tables,
+            &mut rows,
+        );
     }
     rows
 }
@@ -4714,7 +5940,16 @@ fn heading_font(
 
 fn model_for_editor(text: &str) -> Vec<crate::markdown::MarkdownLine> {
     let line_count = text.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    if text.chars().count() > 120_000 || line_count > 4_000 {
+    let char_count = text.chars().count();
+    model_for_editor_with_counts(text, char_count, line_count)
+}
+
+fn model_for_editor_with_counts(
+    text: &str,
+    char_count: usize,
+    line_count: usize,
+) -> Vec<crate::markdown::MarkdownLine> {
+    if char_count > 120_000 || line_count > 4_000 {
         Vec::new()
     } else {
         let mut model = crate::markdown::model(text);
@@ -4825,6 +6060,47 @@ fn keep_inline_code_delims(
         }
         for (character, flag) in chars[start..end].iter_mut().zip(hidden[start..end].iter_mut()) {
             *character = ' ';
+            *flag = false;
+        }
+    }
+}
+
+/// Same as `keep_inline_code_delims`, applied to a slice of the line starting
+/// at `range_start`.
+fn keep_inline_code_delims_range(
+    model: &[crate::markdown::MarkdownLine],
+    line: usize,
+    line_char_count: usize,
+    range_start: usize,
+    chars: &mut [char],
+    hidden: &mut [bool],
+) {
+    let Some(row) = model.get(line) else {
+        return;
+    };
+    let range_end = range_start + chars.len();
+    let base = row.prefix_chars.min(line_char_count);
+    for span in &row.spans {
+        if span.kind != "marker" {
+            continue;
+        }
+        let start = (base + span.start).min(line_char_count);
+        let end = (base + span.end).min(line_char_count);
+        if start >= end || end <= range_start || start >= range_end {
+            continue;
+        }
+        let lo = start.max(range_start);
+        let hi = end.min(range_end);
+        let local = lo - range_start..hi - range_start;
+        if !hidden[local.clone()].iter().all(|flag| *flag)
+            || !inline_code_delimiter(row, base, span)
+        {
+            continue;
+        }
+        for character in chars[local].iter_mut() {
+            *character = ' ';
+        }
+        for flag in hidden[lo - range_start..hi - range_start].iter_mut() {
             *flag = false;
         }
     }
@@ -5159,6 +6435,7 @@ impl SurfaceState {
             headings: DEFAULT_HEADINGS,
             current_line_highlight: true,
             gutter_wrapped_line_highlight: false,
+            show_gutter: true,
             background: palette().editor_background,
             content_kind: 0,
             painter: Painter::new(),
@@ -5179,6 +6456,13 @@ impl SurfaceState {
             last_height: 0,
             last_gutter: -1.0,
         }
+    }
+
+    /// Height of the visible tree area. The tree surface keeps a band margin
+    /// above/below the viewport, so scroll limits follow the viewport rather
+    /// than the full texture buffer.
+    fn tree_viewport_height(&self) -> f32 {
+        self.viewport_height.max(1) as f32
     }
 
     fn invalidate(&mut self) {
@@ -5226,6 +6510,9 @@ impl SurfaceState {
     /// and its padding are reserved, so short files get a narrow gutter
     /// instead of a full monospace cell for every potential digit.
     fn gutter_width(&mut self) -> f32 {
+        if !self.show_gutter {
+            return (10.0 * self.density).round();
+        }
         self.ensure_starts();
         let px = self.number_font_px();
         let mut digit = 0.0f32;
@@ -5303,7 +6590,7 @@ impl SurfaceState {
         match mode {
             1 => {
                 let max_y = (self.tree.doc.rows.len() as f32 * row_height(self.density)
-                    - self.height as f32)
+                    - self.tree_viewport_height())
                     .max(0.0);
                 self.tree.scroll = self.tree.scroll.min(max_y);
             }
@@ -5328,13 +6615,13 @@ impl SurfaceState {
 
         if stride == self.width && copy_width == self.width && copy_height == self.height {
             let buffer_slice = unsafe { std::slice::from_raw_parts_mut(target_ptr, length) };
-            self.paint_full(buffer_slice, mode, target, self.height, mode != 2);
+            self.paint_full(buffer_slice, mode, target, self.height, false);
         } else {
             if self.pixels.len() != length {
                 self.pixels.resize(length, 0);
             }
             let mut pixels = std::mem::take(&mut self.pixels);
-            self.paint_full(&mut pixels, mode, target, self.height, mode != 2);
+            self.paint_full(&mut pixels, mode, target, self.height, false);
             self.pixels = pixels;
             unsafe {
                 for row in 0..copy_height {
@@ -5394,8 +6681,9 @@ impl SurfaceState {
         let (content, viewport, scroll, max_scroll) = match mode {
             1 => {
                 let content = self.tree.doc.rows.len() as f32 * row_height(density);
-                let max = (content - self.height as f32).max(0.0);
-                (content, self.height as f32, self.tree.scroll.round(), max)
+                let viewport = self.tree_viewport_height();
+                let max = (content - viewport).max(0.0);
+                (content, viewport, self.tree.scroll.round(), max)
             }
             2 => {
                 let content = self.editor.top_inset.round()
@@ -5412,7 +6700,7 @@ impl SurfaceState {
         let bar_width = 3.0 * density;
         let x = self.width as f32 - 2.0 * density - bar_width;
         let track_top = 6.0 * density;
-        let track_height = (self.height as f32 - 12.0 * density).max(1.0);
+        let track_height = (viewport - 12.0 * density).max(1.0);
         let ratio = (viewport / content).clamp(0.0, 1.0);
         let thumb_height = (track_height * ratio).max(28.0 * density).min(track_height);
         let progress = (scroll / max_scroll).clamp(0.0, 1.0);
@@ -5441,14 +6729,14 @@ impl SurfaceState {
 
     fn tree_viewport(&self) -> String {
         let max_y = (self.tree.doc.rows.len() as f32 * row_height(self.density)
-            - self.height as f32)
+            - self.tree_viewport_height())
             .max(0.0);
         json!({ "scroll": self.tree.scroll, "max_y": max_y }).to_string()
     }
 
     fn tree_set_scroll(&mut self, y: f32) {
         let max_y = (self.tree.doc.rows.len() as f32 * row_height(self.density)
-            - self.height as f32)
+            - self.tree_viewport_height())
             .max(0.0);
         self.tree.scroll = y.round().clamp(0.0, max_y);
     }
@@ -5470,7 +6758,7 @@ impl SurfaceState {
         let width = self.width as f32;
         let rows_len = self.tree.doc.rows.len();
         let first = ((self.tree.scroll / row_h).floor().max(0.0) as usize).min(rows_len);
-        let last = (((self.tree.scroll + self.height as f32) / row_h).ceil() as usize)
+        let last = (((self.tree.scroll + self.tree_viewport_height()) / row_h).ceil() as usize)
             .min(rows_len);
         let mut painter = std::mem::take(&mut self.painter);
         let mut max_x: f32 = 0.0;
@@ -5497,7 +6785,11 @@ impl SurfaceState {
         let density = self.density;
         let max_x = self.tree_max_x();
         self.tree.scroll_x = self.tree.scroll_x.clamp(0.0, max_x);
-        let scroll = self.tree.scroll.round();
+        let scroll = if self.tree.band_set {
+            self.tree.band_origin.round()
+        } else {
+            self.tree.scroll.round()
+        };
         let scroll_x = self.tree.scroll_x.round();
         let active = self.tree.doc.active.clone();
         let rows = std::mem::take(&mut self.tree.doc.rows);
@@ -5666,11 +6958,32 @@ impl SurfaceState {
 
     fn ensure_starts(&mut self) {
         if self.editor.starts_dirty {
-            let (char_starts, byte_starts) = line_starts(&self.editor.text);
+            let (char_starts, byte_starts, char_len) = line_starts_and_len(&self.editor.text);
             self.editor.starts = char_starts;
             self.editor.byte_starts = byte_starts;
+            self.editor.char_len = char_len;
             self.editor.starts_dirty = false;
         }
+    }
+
+    /// Cached total char count; falls back to a scan if starts are stale.
+    fn text_char_len(&self) -> usize {
+        if self.editor.starts_dirty {
+            char_count(&self.editor.text)
+        } else {
+            self.editor.char_len
+        }
+    }
+
+    /// Char length of one logical line, excluding its newline.
+    fn line_char_len(&self, line: usize) -> usize {
+        let start = self.editor.starts.get(line).copied().unwrap_or(0);
+        let end = if line + 1 < self.editor.starts.len() {
+            self.editor.starts[line + 1].saturating_sub(1)
+        } else {
+            self.text_char_len()
+        };
+        end.saturating_sub(start)
     }
 
     fn editor_metrics(&mut self) -> (f32, f32, f32) {
@@ -5682,13 +6995,23 @@ impl SurfaceState {
 
     fn ensure_model(&mut self) {
         if self.editor.model_dirty {
+            self.ensure_starts();
             self.editor.model = if self.editor.language.is_empty() {
-                model_for_editor(&self.editor.text)
+                model_for_editor_with_counts(
+                    &self.editor.text,
+                    self.editor.char_len,
+                    self.editor.starts.len(),
+                )
             } else {
                 Vec::new()
             };
             self.editor.table_layouts.clear();
             self.editor.code_collapsed = default_folded_code(&self.editor.model);
+            self.editor.properties = if self.editor.language.is_empty() {
+                crate::properties::parse(&self.editor.text)
+            } else {
+                None
+            };
             self.editor.callout_blocks = callout_block_map(&self.editor.model);
             self.editor.list_guides = list_block_guide_map(&self.editor.model);
             self.editor.model_dirty = false;
@@ -5719,39 +7042,18 @@ impl SurfaceState {
         let viewport_bottom = scroll_top + self.viewport_height as f32;
         let last_visual = (visual_at_y(&self.editor.wrap_canonical_tops, viewport_bottom) + 2)
             .min(self.editor.wrap_canonical.len().saturating_sub(1));
-        let mut first_line = 0usize;
-        for line in 0..line_count {
-            let start = self
-                .editor
-                .wrap_canonical_first
-                .get(line)
-                .copied()
-                .unwrap_or(0);
-            let count = self
-                .editor
-                .wrap_canonical_count
-                .get(line)
-                .copied()
-                .unwrap_or(0);
-            if start + count > first_visual {
-                first_line = line;
-                break;
-            }
-        }
-        let mut last_line = first_line;
-        for line in first_line..line_count {
-            let start = self
-                .editor
-                .wrap_canonical_first
-                .get(line)
-                .copied()
-                .unwrap_or(0);
-            if start >= last_visual {
-                break;
-            }
-            last_line = line;
-        }
-        (first_line, last_line)
+        let first_line = self
+            .editor
+            .wrap_canonical_first
+            .partition_point(|&start| start <= first_visual)
+            .saturating_sub(1);
+        let last_line = self
+            .editor
+            .wrap_canonical_first
+            .partition_point(|&start| start < last_visual)
+            .saturating_sub(1)
+            .max(first_line);
+        (first_line.min(line_count.saturating_sub(1)), last_line.min(line_count.saturating_sub(1)))
     }
 
     fn active_dictation_preview(&self) -> Option<(usize, usize, &str)> {
@@ -5795,9 +7097,120 @@ impl SurfaceState {
         (cursor_line, sel_start, sel_end, first_line, last_line)
     }
 
+    /// Patches only the edited line of the Markdown model when the edit cannot
+    /// change how neighbouring lines are classified. Returns false when a full
+    /// `ensure_model` rebuild is required.
+    fn try_patch_model_line(&mut self, line: usize) -> bool {
+        if !self.editor.language.is_empty()
+            || (self.editor.model.is_empty() && self.editor.model_dirty)
+        {
+            self.ensure_model();
+            return true;
+        }
+        if self.editor.model.len() != self.editor.starts.len() || line >= self.editor.model.len() {
+            return false;
+        }
+        let raw = logical_line(&self.editor.text, &self.editor.byte_starts, line);
+        let orig = &self.editor.model[line];
+        let old_kind = orig.kind.as_str();
+        let safe = matches!(old_kind, "paragraph" | "heading" | "quote")
+            && !orig.raw.contains('|')
+            && !orig.raw.contains('`')
+            && !orig.raw.contains('~')
+            && !raw.contains('|')
+            && !raw.contains('`')
+            && !raw.contains('~');
+        if !safe {
+            return false;
+        }
+        let replacement = crate::markdown::preview_line_model(orig, raw);
+        if replacement.kind != old_kind {
+            return false;
+        }
+        self.editor.model[line] = replacement;
+        self.editor.table_layouts.clear();
+        self.editor.model_dirty = false;
+        true
+    }
+
+    /// Re-wraps a single edited line, shifting later rows and tops. Returns
+    /// false when the caller has to fall back to a full layout pass.
+    fn try_incremental_wrap(&mut self, content_width: f32, line: usize) -> bool {
+        let line_start = *self.editor.byte_starts.get(line).unwrap_or(&0);
+        let line_end = if line + 1 < self.editor.byte_starts.len() {
+            self.editor.byte_starts[line + 1].saturating_sub(1)
+        } else {
+            self.editor.text.len()
+        };
+        if line_start > line_end || line >= self.editor.wrap_canonical_first.len() {
+            return false;
+        }
+        let chars: Vec<char> = self.editor.text[line_start..line_end].chars().collect();
+        let font = self.font_for_line(line);
+        let line_face = self.line_face(line);
+        let base = self.font_px();
+        let base_line = self.line_px();
+        let mut rows = Vec::new();
+        wrap_one_line(
+            &chars,
+            line,
+            font,
+            line_face,
+            content_width,
+            &mut self.painter,
+            &self.editor.model,
+            self.code_face,
+            base,
+            base_line,
+            self.density,
+            self.editor.preview,
+            &self.editor.code_collapsed,
+            &self.editor.raw_tables,
+            &self.editor.selection_tables,
+            &mut rows,
+        );
+        if rows.is_empty() {
+            return false;
+        }
+        let old_first = self.editor.wrap_canonical_first[line];
+        let old_count = self.editor.wrap_canonical_count[line];
+        let new_count = rows.len();
+        self.editor
+            .wrap_canonical
+            .splice(old_first..old_first + old_count, rows);
+        let delta = new_count as isize - old_count as isize;
+        self.editor.wrap_canonical_count[line] = new_count;
+        if delta != 0 {
+            for later in (line + 1)..self.editor.wrap_canonical_first.len() {
+                let shifted = self.editor.wrap_canonical_first[later] as isize + delta;
+                self.editor.wrap_canonical_first[later] = shifted.max(0) as usize;
+            }
+        }
+        let (tops, height) = accumulate_tops(&self.editor.wrap_canonical);
+        self.editor.wrap_canonical_tops = tops;
+        self.editor.wrap_canonical_height = height;
+        self.editor.wrap_width = content_width;
+        self.editor.wrap_dirty = false;
+        self.editor.wrap = self.editor.wrap_canonical.clone();
+        self.editor.wrap_first = self.editor.wrap_canonical_first.clone();
+        self.editor.wrap_count = self.editor.wrap_canonical_count.clone();
+        self.editor.wrap_tops = self.editor.wrap_canonical_tops.clone();
+        self.editor.wrap_height = self.editor.wrap_canonical_height;
+        self.editor.wrap_has_exceptions = false;
+        true
+    }
+
     fn ensure_wrap(&mut self, content_width: f32) {
         self.ensure_starts();
-        self.ensure_model();
+        let mut fast_model = false;
+        if self.editor.model_dirty {
+            if let Some(line) = self.editor.edit_line {
+                fast_model = self.try_patch_model_line(line);
+            }
+            if !fast_model {
+                self.ensure_model();
+            }
+        }
         let (sel_start, sel_end) = self.selected_range();
         let mut selection_tables = HashSet::new();
         if sel_start < sel_end {
@@ -5809,9 +7222,33 @@ impl SurfaceState {
                 }
             }
         }
-        if self.editor.selection_tables != selection_tables {
+        let tables_changed = self.editor.selection_tables != selection_tables;
+        if tables_changed {
             self.editor.selection_tables = selection_tables;
             self.editor.wrap_dirty = true;
+        }
+        // The caret never rests in the hidden YAML unless a live-preview
+        // property row asked for it. Without a reveal, a caret on the block
+        // (e.g. when a note opens at offset 0) is clamped to the body; with a
+        // reveal, moving the caret out of the block closes it again.
+        let mut properties_changed = false;
+        if !self.editor.preview {
+            if let Some(end_line) = self.editor.properties.as_ref().map(|block| block.end_line) {
+                let line = line_of(&self.editor.starts, self.editor.selection);
+                if self.editor.properties_reveal {
+                    if line > end_line {
+                        self.editor.properties_reveal = false;
+                        self.editor.wrap_dirty = true;
+                        properties_changed = true;
+                    }
+                } else if line <= end_line {
+                    if let Some(offset) = self.editor.starts.get(end_line + 1).copied() {
+                        self.editor.selection = offset;
+                        self.editor.anchor = offset;
+                        properties_changed = true;
+                    }
+                }
+            }
         }
         let content_changed = self.editor.wrap_dirty
             || (self.editor.wrap_width - content_width).abs() >= 0.5
@@ -5827,12 +7264,36 @@ impl SurfaceState {
             self.editor.wrap_preview_key = preview_key;
             return;
         }
+        if let Some(line) = self.editor.edit_line {
+            let can_patch = fast_model
+                && !self.editor.preview
+                && !tables_changed
+                && !properties_changed
+                && (self.editor.wrap_width - content_width).abs() < 0.5
+                && self.editor.wrap_canonical_first.len() == self.editor.starts.len()
+                && !self.editor.wrap_canonical.is_empty()
+                && self
+                    .editor
+                    .properties
+                    .as_ref()
+                    .map_or(true, |block| line > block.end_line);
+            if can_patch && self.try_incremental_wrap(content_width, line) {
+                self.editor.edit_line = None;
+                let key = self.paint_key();
+                let preview_key = self.preview_paint_key();
+                self.apply_wrap_paint(content_width);
+                self.editor.wrap_paint_key = key;
+                self.editor.wrap_preview_key = preview_key;
+                return;
+            }
+        }
+        self.editor.edit_line = None;
         let base = self.font_px();
         let base_line = self.line_px();
         let line_fonts: Vec<(f32, Face)> = (0..self.editor.starts.len())
             .map(|line| (self.font_for_line(line), self.line_face(line)))
             .collect();
-        let wrap = wrap_layout(
+        let mut wrap = wrap_layout(
             &self.editor.text,
             &self.editor.starts,
             content_width,
@@ -5848,6 +7309,93 @@ impl SurfaceState {
             &self.editor.raw_tables,
             &self.editor.selection_tables,
         );
+        // The reading view replaces the raw YAML block with the collapsible
+        // properties panel: the first line owns the whole panel height and
+        // every other frontmatter line takes no vertical space, like folded
+        // code rows. Source mode leaves the rows untouched.
+        if !self.editor.properties_reveal {
+            if let Some(properties) = self.editor.properties.as_ref() {
+                let editable = !self.editor.preview && !self.editor.read_only;
+                let collapsed = self.editor.properties_collapsed;
+                let metrics = properties_metrics(base, self.density);
+                // Real space below the panel so the first note line and its
+                // current-line wash never touch the card.
+                let panel_gap = properties_panel_gap(self.density);
+                let mut line = usize::MAX;
+                for row in wrap.iter_mut() {
+                    if row.line > properties.end_line {
+                        continue;
+                    }
+                    let first_row = row.line != line;
+                    line = row.line;
+                    if !first_row {
+                        row.height = 0.0;
+                        continue;
+                    }
+                    // A fence with no keys is hidden in preview. In live
+                    // preview it keeps the heading and the add row, so deleting
+                    // the last property never traps the user in hidden YAML.
+                    if properties.properties.is_empty() {
+                        row.height = if editable {
+                            if row.line == 0 {
+                                metrics.heading_h
+                                    + if collapsed { 0.0 } else { metrics.heading_gap }
+                            } else if !collapsed && row.line == properties.end_line {
+                                metrics.row_h + panel_gap
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            0.0
+                        };
+                        continue;
+                    }
+                    // One visual row per widget: a tall single row skipped
+                    // whole bands when scrolled and left black gaps.
+                    row.height = if row.line == 0 {
+                        metrics.heading_h + if collapsed { 0.0 } else { metrics.heading_gap }
+                    } else if collapsed {
+                        0.0
+                    } else if let Some((index, property)) = properties
+                        .properties
+                        .iter()
+                        .enumerate()
+                        .find(|(_, property)| property.line_start == row.line)
+                    {
+                        let layout =
+                            property_row_layout(0.0, content_width, self.density);
+                        let warning = property_type_warning(property);
+                        let warning_reserve = if warning {
+                            layout.icon_size + (6.0 * self.density).round()
+                        } else {
+                            0.0
+                        };
+                        let value_width =
+                            (layout.value_w - warning_reserve).max(1.0);
+                        let count = property_pill_rows(
+                            &mut self.painter,
+                            property,
+                            value_width,
+                            metrics.label_px,
+                            self.density,
+                            editable,
+                        );
+                        let (_pill_h, step) =
+                            property_pill_metrics(metrics.row_h, self.density);
+                        let mut height =
+                            metrics.row_h + (count.saturating_sub(1) as f32) * step;
+                        if !editable && index + 1 == properties.properties.len() {
+                            height += panel_gap;
+                        }
+                        height
+                    } else if editable && row.line == properties.end_line {
+                        metrics.row_h + panel_gap
+                    } else {
+                        0.0
+                    };
+                }
+            }
+        }
         let mut first = vec![0; self.editor.starts.len()];
         let mut count = vec![0; self.editor.starts.len()];
         for (visual, chunk) in wrap.iter().enumerate() {
@@ -5903,9 +7451,12 @@ impl SurfaceState {
             self.restore_canonical_wrap();
             return;
         }
-        let preview = self
-            .active_dictation_preview()
-            .map(|(line, col, text)| (line, col, text.to_owned()));
+        let preview = self.active_dictation_preview();
+        if self.editor.model.is_empty() && preview.is_none() {
+            self.restore_canonical_wrap();
+            return;
+        }
+        let preview = preview.map(|(line, col, text)| (line, col, text.to_owned()));
         let (first_line, last_line) = self.visible_line_window();
         let (sel_start, sel_end) = self.selected_range();
         let cursor_line =
@@ -5922,9 +7473,6 @@ impl SurfaceState {
             for line in lo..=hi.min(line_count.saturating_sub(1)) {
                 exception[line] = true;
             }
-        }
-        if self.editor.model.is_empty() {
-            exception.fill(false);
         }
         if let Some((preview_line, _, _)) = &preview {
             if *preview_line < line_count {
@@ -6083,14 +7631,14 @@ impl SurfaceState {
     }
 
     fn visual_for_position(&self, starts: &[usize], position: usize) -> (usize, usize) {
-        let position = position.min(char_count(&self.editor.text));
+        let position = position.min(self.text_char_len());
         let line = line_of(starts, position);
         let column = position.saturating_sub(starts.get(line).copied().unwrap_or(0));
         self.visual_for_line_col(line, column)
     }
 
     fn visual_for_caret(&self, starts: &[usize]) -> (usize, usize) {
-        let position = self.editor.selection.min(char_count(&self.editor.text));
+        let position = self.editor.selection.min(self.text_char_len());
         let line = line_of(starts, position);
         let mut column = position.saturating_sub(starts.get(line).copied().unwrap_or(0));
         if let Some((preview_line, _, preview_text)) = self.active_dictation_preview() {
@@ -6106,13 +7654,23 @@ impl SurfaceState {
         let density = self.density;
         let font_px = self.font_px();
         if self.editor.model_dirty {
+            self.ensure_starts();
             self.editor.model = if self.editor.language.is_empty() {
-                model_for_editor(&self.editor.text)
+                model_for_editor_with_counts(
+                    &self.editor.text,
+                    self.editor.char_len,
+                    self.editor.starts.len(),
+                )
             } else {
                 Vec::new()
             };
             self.editor.table_layouts.clear();
             self.editor.code_collapsed = default_folded_code(&self.editor.model);
+            self.editor.properties = if self.editor.language.is_empty() {
+                crate::properties::parse(&self.editor.text)
+            } else {
+                None
+            };
             self.editor.callout_blocks = callout_block_map(&self.editor.model);
             self.editor.list_guides = list_block_guide_map(&self.editor.model);
             self.editor.model_dirty = false;
@@ -6146,11 +7704,12 @@ impl SurfaceState {
         let preview_ref = preview_info
             .as_ref()
             .map(|(line, col, text)| (*line, *col, text.as_str()));
+        let total_chars = self.text_char_len();
         let starts = std::mem::take(&mut self.editor.starts);
         let byte_starts = std::mem::take(&mut self.editor.byte_starts);
         let total_visual = self.editor.wrap.len();
         let text_x = gutter;
-        let scroll = if self.editor.band_origin >= 0.0 {
+        let scroll = if self.editor.band_set {
             self.editor.band_origin.round()
         } else {
             self.editor.scroll.round()
@@ -6169,7 +7728,7 @@ impl SurfaceState {
             let mut column = self
                 .editor
                 .selection
-                .min(char_count(&self.editor.text))
+                .min(self.text_char_len())
                 .saturating_sub(starts.get(cursor_line).copied().unwrap_or(0));
             if let Some((preview_line, _, preview_text)) = preview_ref {
                 if preview_line == cursor_line {
@@ -6193,6 +7752,7 @@ impl SurfaceState {
         let line_faces: Vec<Face> = (0..starts.len()).map(|line| self.line_face(line)).collect();
         let headings = self.headings;
         let mut model = std::mem::take(&mut self.editor.model);
+        let properties = std::mem::take(&mut self.editor.properties);
         let has_model = model.len() == starts.len();
         let saved_preview_model = if has_model {
             if let Some((preview_line, preview_col, preview_text)) = preview_ref {
@@ -6214,6 +7774,7 @@ impl SurfaceState {
         };
         let mut painter = std::mem::take(&mut self.painter);
         let mut prepared_line = usize::MAX;
+        let mut prepared_base = 0usize;
         let mut prepared_heading: Option<HeadingStyle> = None;
         let mut painted_rule = false;
         let mut task_prefix_open = false;
@@ -6275,6 +7836,87 @@ impl SurfaceState {
             // Folded code rows and table separators own no vertical space.
             if row_h <= 0.0 {
                 continue;
+            }
+            // The frontmatter is painted as one widget row per property:
+            // heading, key/value rows and the add row. Reading mode and the
+            // preview cards leave out the add and delete controls.
+            if !self.editor.properties_reveal {
+                if let Some(block) = properties.as_ref() {
+                    let editable = !self.editor.preview && !self.editor.read_only;
+                    if (!block.properties.is_empty() || editable)
+                        && chunk.line <= block.end_line
+                        && chunk.start == 0
+                    {
+                        let collapsed = self.editor.properties_collapsed;
+                        if chunk.line == 0 {
+                            paint_properties_heading(
+                                pixels,
+                                self.width,
+                                self.height,
+                                &mut painter,
+                                collapsed,
+                                text_x,
+                                y,
+                                row_h,
+                                font_px,
+                                &palette,
+                                density,
+                            );
+                            continue;
+                        }
+                        if !collapsed {
+                            if let Some(index) = block
+                                .properties
+                                .iter()
+                                .position(|property| property.line_start == chunk.line)
+                            {
+                                let last = index + 1 == block.properties.len() && !editable;
+                                paint_property_row(
+                                    pixels,
+                                    self.width,
+                                    self.height,
+                                    &mut painter,
+                                    &block.properties[index],
+                                    text_x,
+                                    y,
+                                    content_width,
+                                    row_h,
+                                    index == 0,
+                                    last,
+                                    editable,
+                                    font_px,
+                                    &palette,
+                                    density,
+                                );
+                                continue;
+                            }
+                            if editable && chunk.line == block.end_line {
+                                paint_properties_add_row(
+                                    pixels,
+                                    self.width,
+                                    self.height,
+                                    &mut painter,
+                                    text_x,
+                                    y,
+                                    content_width,
+                                    row_h,
+                                    font_px,
+                                    &palette,
+                                    density,
+                                    self.editor.properties_add_active,
+                                    if self.editor.properties_add_type.is_empty() {
+                                        "text"
+                                    } else {
+                                        &self.editor.properties_add_type
+                                    },
+                                    block.properties.is_empty(),
+                                );
+                                continue;
+                            }
+                        }
+                        continue;
+                    }
+                }
             }
             // One wash and one family-coloured bar behind the whole callout
             // block, painted when its first visible row is reached.
@@ -6556,6 +8198,60 @@ impl SurfaceState {
                     preview_ref,
                     &mut raw_scratch,
                 );
+                if !has_model && self.editor.language.is_empty() && preview_ref.is_none() {
+                    let line_end = if chunk.line + 1 < starts.len() {
+                        starts[chunk.line + 1].saturating_sub(1)
+                    } else {
+                        total_chars
+                    };
+                    let line_len = line_end.saturating_sub(line_start);
+                    let slice_start = chunk.start.min(line_len);
+                    let mut slice_end = chunk.end.min(line_len).max(slice_start);
+                    let mut probe = visual + 1;
+                    while probe < last {
+                        let next = self.editor.wrap[probe];
+                        if next.line != chunk.line {
+                            break;
+                        }
+                        slice_end = slice_end.max(next.end.min(line_len));
+                        probe += 1;
+                    }
+                    prepared_base = slice_start;
+                    task_prefix_open = false;
+                    bullet_prefix_open = false;
+                    task_shift = 0.0;
+                    continuation_indent = 0.0;
+                    overlays.clear();
+                    code_chips.clear();
+                    grammar_lines.clear();
+                    chars.clear();
+                    chars.extend(
+                        raw.chars()
+                            .skip(slice_start)
+                            .take(slice_end.saturating_sub(slice_start)),
+                    );
+                    hidden.clear();
+                    hidden.resize(chars.len(), false);
+                    colors.clear();
+                    colors.resize(chars.len(), palette.code_normal);
+                    let line_face = line_faces.get(chunk.line).copied().unwrap_or(Face::Mono);
+                    faces.clear();
+                    faces.resize(chars.len(), line_face);
+                    bold_chars.clear();
+                    bold_chars.resize(chars.len(), false);
+                    italic_chars.clear();
+                    italic_chars.resize(chars.len(), false);
+                    x_offsets.clear();
+                    line_x_offsets(
+                        &mut x_offsets,
+                        &mut painter,
+                        &chars,
+                        &hidden,
+                        chunk.font,
+                        |_| (line_face, false, false),
+                    );
+                } else {
+                prepared_base = 0;
                 chars.clear();
                 chars.extend(raw.chars());
                 colors.clear();
@@ -6866,11 +8562,28 @@ impl SurfaceState {
                     )
                 });
                 apply_task_text_shift(&mut x_offsets, &model, chunk.line, task_shift);
+                }
             }
-            let chunk_start = chunk.start.min(chars.len());
-            let chunk_end = chunk.end.min(chars.len());
-            let base_x = x_offsets.get(chunk_start).copied().unwrap_or(0.0);
-            let local_x = |index: usize| x_offsets.get(index).copied().unwrap_or(base_x) - base_x;
+            let chunk_start = chunk.start;
+            let chunk_end = chunk.end;
+            let slice_start = prepared_base;
+            let slice_len = chars.len();
+            let chunk_local_start = chunk
+                .start
+                .saturating_sub(slice_start)
+                .min(slice_len);
+            let chunk_local_end = chunk.end.saturating_sub(slice_start).min(slice_len);
+            let base_x = x_offsets.get(chunk_local_start).copied().unwrap_or(0.0);
+            let local_x_at =
+                |index: usize| x_offsets.get(index).copied().unwrap_or(base_x) - base_x;
+            let local_x = |index: usize| {
+                let local = index.saturating_sub(slice_start);
+                if local > slice_len {
+                    0.0
+                } else {
+                    x_offsets.get(local).copied().unwrap_or(base_x) - base_x
+                }
+            };
             // A quote's continuation rows hang under its text, past the marker
             // column, so the callout bar cannot overlap the wrapped prose.
             let row_shift = if chunk.start > 0 { continuation_indent } else { 0.0 };
@@ -7040,14 +8753,20 @@ impl SurfaceState {
                 }
             }
             let task_text_boundary = if task_shift > 0.0 {
-                model
-                    .get(chunk.line)
-                    .map_or(usize::MAX, |row| row.prefix_chars)
+                model.get(chunk.line).map_or(usize::MAX, |row| {
+                    if row.prefix_chars > slice_start
+                        && row.prefix_chars <= slice_start + slice_len
+                    {
+                        row.prefix_chars - slice_start
+                    } else {
+                        usize::MAX
+                    }
+                })
             } else {
                 usize::MAX
             };
-            let mut index = chunk_start;
-            while index < chunk_end {
+            let mut index = chunk_local_start;
+            while index < chunk_local_end {
                 if hidden[index] {
                     index += 1;
                     continue;
@@ -7058,7 +8777,7 @@ impl SurfaceState {
                 let italic = italic_chars[index];
                 let mut segment = String::new();
                 let start_idx = index;
-                while index < chunk_end {
+                while index < chunk_local_end {
                     if hidden[index] {
                         break;
                     }
@@ -7078,7 +8797,7 @@ impl SurfaceState {
                     segment.push(chars[index]);
                     index += 1;
                 }
-                let segment_x = text_x + row_shift + local_x(start_idx);
+                let segment_x = text_x + row_shift + local_x_at(start_idx);
                 let italic = italic || prepared_heading.is_some_and(|style| style.italic);
                 let bold = bold || prepared_heading.is_some_and(|style| style.bold);
                 painter.draw_styled(
@@ -7308,7 +9027,7 @@ impl SurfaceState {
                     }
                 }
             }
-            if visual == cursor_visual && selection_end == selection_start {
+            if !self.editor.preview && visual == cursor_visual && selection_end == selection_start {
                 let cursor_col = chunk_start + cursor_offset;
                 let x = text_x + row_shift + local_x(cursor_col);
                 if self.editor.caret_visible {
@@ -7338,54 +9057,68 @@ impl SurfaceState {
                 }
             }
         }
-        rect(pixels, self.width, self.height, 0.0, 0.0, gutter, self.height as f32, palette.editor_background);
-        for visual in first..last {
-            let chunk = self.editor.wrap[visual];
-            let y = top_inset + self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0) - scroll;
-            // The gutter is repainted above the content, so the caret line wash
-            // is laid down again here. A wrapped line owns several visual rows:
-            // by default only the caret row keeps the gutter tinted; the
-            // setting extends it to the whole logical line.
-            if show_current_line
-                && (visual == cursor_visual
-                    || (self.gutter_wrapped_line_highlight && chunk.line == cursor_line))
-            {
-                rect(
+        if self.show_gutter {
+            rect(pixels, self.width, self.height, 0.0, 0.0, gutter, self.height as f32, palette.editor_background);
+            for visual in first..last {
+                let chunk = self.editor.wrap[visual];
+                let y = top_inset + self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0) - scroll;
+                // The gutter is repainted above the content, so the caret line wash
+                // is laid down again here. A wrapped line owns several visual rows:
+                // by default only the caret row keeps the gutter tinted; the
+                // setting extends it to the whole logical line.
+                if show_current_line
+                    && (visual == cursor_visual
+                        || (self.gutter_wrapped_line_highlight && chunk.line == cursor_line))
+                {
+                    rect(
+                        pixels,
+                        self.width,
+                        self.height,
+                        0.0,
+                        y,
+                        gutter,
+                        chunk.height,
+                        current_line_wash,
+                    );
+                }
+                // Hidden rows (folded code, the raw YAML under the properties
+                // panel) share the same top, so their numbers would pile up on
+                // one another.
+                if chunk.height <= 0.0 || chunk.start != 0 {
+                    continue;
+                }
+                // The properties widget replaces the frontmatter lines; their
+                // numbers would label widgets, not text.
+                if !self.editor.properties_reveal
+                    && properties.as_ref().is_some_and(|block| {
+                        !block.properties.is_empty() && chunk.line <= block.end_line
+                    })
+                {
+                    continue;
+                }
+                let number = (chunk.line + 1).to_string();
+                let number_width = painter.width(&number, number_font_px, Face::Ui);
+                let number_y = y + ((chunk.height - number_font_px) * 0.5).max(0.0);
+                // The current line's number follows the caret, like the desktop
+                // gutter; reading mode has no caret, so every number stays muted.
+                let number_color = if chunk.line == cursor_line {
+                    palette.accent
+                } else {
+                    palette.marker
+                };
+                painter.draw(
                     pixels,
                     self.width,
                     self.height,
-                    0.0,
-                    y,
-                    gutter,
-                    chunk.height,
-                    current_line_wash,
+                    gutter - (GUTTER_PAD_DP * density).round() - number_width,
+                    number_y,
+                    &number,
+                    number_font_px,
+                    number_color,
+                    Face::Ui,
+                    false,
                 );
             }
-            if chunk.start != 0 {
-                continue;
-            }
-            let number = (chunk.line + 1).to_string();
-            let number_width = painter.width(&number, number_font_px, Face::Ui);
-            let number_y = y + ((chunk.height - number_font_px) * 0.5).max(0.0);
-            // The current line's number follows the caret, like the desktop
-            // gutter; reading mode has no caret, so every number stays muted.
-            let number_color = if chunk.line == cursor_line {
-                palette.accent
-            } else {
-                palette.marker
-            };
-            painter.draw(
-                pixels,
-                self.width,
-                self.height,
-                gutter - (GUTTER_PAD_DP * density).round() - number_width,
-                number_y,
-                &number,
-                number_font_px,
-                number_color,
-                Face::Ui,
-                false,
-            );
         }
         if let Some((x, y)) = insertion_handle {
             if x >= gutter && y >= 0.0 && y <= self.height as f32 {
@@ -7433,6 +9166,7 @@ impl SurfaceState {
             model[line] = orig;
         }
         self.editor.model = model;
+        self.editor.properties = properties;
         self.editor.starts = starts;
         self.editor.byte_starts = byte_starts;
         self.painter = painter;
@@ -7469,7 +9203,7 @@ impl SurfaceState {
                             self.tree.scroll_x = (drag.start_scroll_x - delta).clamp(0.0, max_x);
                         } else {
                             let delta = if was_tap { dy - dy.signum() * threshold } else { dy };
-                            let max_y = (self.tree.doc.rows.len() as f32 * row_h - self.height as f32).max(0.0);
+                            let max_y = (self.tree.doc.rows.len() as f32 * row_h - self.tree_viewport_height()).max(0.0);
                             self.tree.scroll = (drag.start_scroll - delta).clamp(0.0, max_y);
                         }
                     }
@@ -7497,6 +9231,556 @@ impl SurfaceState {
         }
     }
 
+    /// Removes one property (its key line and block-list lines) from the note.
+    /// The caret moves to the body so the panel reappears instead of revealing
+    /// the rest of the YAML.
+    fn delete_property_at(&mut self, index: usize) {
+        let Some((line_start, line_end)) = self
+            .editor
+            .properties
+            .as_ref()
+            .and_then(|block| {
+                block
+                    .properties
+                    .get(index)
+                    .map(|property| (property.line_start, property.line_end))
+            })
+        else {
+            return;
+        };
+        let start = self.editor.starts.get(line_start).copied().unwrap_or(0);
+        let end = self.editor.starts.get(line_end + 1).copied().unwrap_or(start);
+        self.replace_range(start, end, "");
+        self.ensure_starts();
+        self.ensure_model();
+        let body_line = self
+            .editor
+            .properties
+            .as_ref()
+            .map(|block| block.end_line + 1)
+            .unwrap_or(0);
+        if let Some(offset) = self.editor.starts.get(body_line).copied() {
+            self.editor.selection = offset;
+            self.editor.anchor = offset;
+        }
+        self.editor.properties_reveal = false;
+        self.editor.wrap_dirty = true;
+        self.invalidate();
+    }
+
+    /// Applies one property edit from the inline field. A non-negative index
+    /// rewrites that property's YAML lines; a negative one inserts a new
+    /// property before the closing fence. Returns the written property index,
+    /// or `None` for an invalid index, a blank key, or a note without
+    /// frontmatter.
+    fn apply_property(&mut self, index: i32, key: &str, value: &str) -> Option<usize> {
+        let key = key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        let value: String = value.replace(['\r', '\n'], " ").trim().to_string();
+        self.ensure_starts();
+        self.ensure_model();
+        if let Some(block) = self.editor.properties.as_ref() {
+            let exclude = if index < 0 { None } else { Some(index as usize) };
+            if block
+                .properties
+                .iter()
+                .enumerate()
+                .any(|(i, property)| {
+                    Some(i) != exclude && property.key.eq_ignore_ascii_case(key)
+                })
+            {
+                return None;
+            }
+        }
+        let range = self.editor.properties.as_ref().and_then(|block| {
+            if index < 0 {
+                let at = self.editor.starts.get(block.end_line).copied()?;
+                Some((at, at))
+            } else {
+                let property = block.properties.get(index as usize)?;
+                let start = self.editor.starts.get(property.line_start).copied()?;
+                let end = self
+                    .editor
+                    .starts
+                    .get(property.line_end + 1)
+                    .copied()
+                    .unwrap_or_else(|| char_count(&self.editor.text));
+                Some((start, end))
+            }
+        });
+        let Some((start, end)) = range else {
+            return None;
+        };
+        let applied = if index < 0 {
+            self.editor
+                .properties
+                .as_ref()
+                .map(|block| block.properties.len())
+                .unwrap_or(0)
+        } else {
+            index as usize
+        };
+        let line = if value.is_empty() {
+            format!("{key}:\n")
+        } else {
+            format!("{key}: {value}\n")
+        };
+        self.replace_range(start, end, &line);
+        self.ensure_starts();
+        self.ensure_model();
+        let body = self
+            .editor
+            .properties
+            .as_ref()
+            .and_then(|block| self.editor.starts.get(block.end_line + 1).copied());
+        if let Some(offset) = body {
+            self.editor.selection = offset;
+            self.editor.anchor = offset;
+        }
+        self.editor.properties_collapsed = false;
+        self.editor.properties_reveal = false;
+        self.editor.wrap_dirty = true;
+        self.invalidate();
+        Some(applied)
+    }
+
+    /// 0 = usable, 1 = empty, 2 = duplicate. [exclude] is the row being
+    /// renamed, or -1 for a new property.
+    fn property_key_state(&mut self, key: &str, exclude: i32) -> i32 {
+        let key = key.trim();
+        if key.is_empty() {
+            return 1;
+        }
+        self.ensure_model();
+        let duplicate = self.editor.properties.as_ref().is_some_and(|block| {
+            block
+                .properties
+                .iter()
+                .enumerate()
+                .any(|(i, property)| {
+                    (i as i32) != exclude && property.key.eq_ignore_ascii_case(key)
+                })
+        });
+        if duplicate { 2 } else { 0 }
+    }
+
+    /// Renames a property without touching its value spelling, so lists,
+    /// quotes and block items survive the edit.
+    fn rename_property(&mut self, index: i32, new_key: &str) -> bool {
+        let new_key = new_key.trim();
+        if new_key.is_empty() || index < 0 {
+            return false;
+        }
+        self.ensure_starts();
+        self.ensure_model();
+        let (line_start, value_col) = {
+            let Some(block) = self.editor.properties.as_ref() else {
+                return false;
+            };
+            let idx = index as usize;
+            let Some(property) = block.properties.get(idx) else {
+                return false;
+            };
+            if block
+                .properties
+                .iter()
+                .enumerate()
+                .any(|(i, other)| i != idx && other.key.eq_ignore_ascii_case(new_key))
+            {
+                return false;
+            }
+            (property.line_start, property.value_col)
+        };
+        let start = self.editor.starts.get(line_start).copied().unwrap_or(0);
+        let end = self
+            .editor
+            .starts
+            .get(line_start + 1)
+            .copied()
+            .unwrap_or_else(|| char_count(&self.editor.text));
+        let raw: String = self
+            .editor
+            .text
+            .chars()
+            .skip(start)
+            .take(end.saturating_sub(start))
+            .collect();
+        let prefix: String = raw.chars().take(value_col).collect();
+        let colon_byte = prefix
+            .char_indices()
+            .filter(|(_, ch)| *ch == ':')
+            .last()
+            .map(|(byte, _)| byte)
+            .unwrap_or_else(|| prefix.len());
+        let raw_key_chars = raw[..colon_byte].chars().count();
+        let replacement = property_key_yaml(new_key);
+        self.replace_range(start, start + raw_key_chars, &replacement);
+        self.ensure_starts();
+        self.ensure_model();
+        let body = self
+            .editor
+            .properties
+            .as_ref()
+            .and_then(|block| self.editor.starts.get(block.end_line + 1).copied());
+        if let Some(offset) = body {
+            self.editor.selection = offset;
+            self.editor.anchor = offset;
+        }
+        self.editor.properties_collapsed = false;
+        self.editor.properties_reveal = false;
+        self.editor.wrap_dirty = true;
+        self.invalidate();
+        true
+    }
+
+    /// Creates an empty frontmatter block when the note has none, then lets
+    /// the host open the add-property field. Malformed fences are left alone.
+    fn ensure_frontmatter_block(&mut self) -> bool {
+        self.ensure_starts();
+        self.ensure_model();
+        if self.editor.properties.is_some() {
+            self.editor.properties_collapsed = false;
+            self.editor.properties_reveal = false;
+            self.editor.wrap_dirty = true;
+            self.invalidate();
+            return true;
+        }
+        if self.editor.text.trim_start().starts_with("---") {
+            return false;
+        }
+        self.replace_range(0, 0, "---\n---\n");
+        self.ensure_starts();
+        self.ensure_model();
+        let body = self
+            .editor
+            .properties
+            .as_ref()
+            .and_then(|block| self.editor.starts.get(block.end_line + 1).copied());
+        if let Some(offset) = body {
+            self.editor.selection = offset;
+            self.editor.anchor = offset;
+        }
+        self.editor.properties_collapsed = false;
+        self.editor.properties_reveal = false;
+        self.editor.wrap_dirty = true;
+        self.invalidate();
+        self.editor.properties.is_some()
+    }
+
+    /// Shows the raw YAML frontmatter so source-mode editing is possible.
+    fn show_properties_source(&mut self) -> bool {
+        self.ensure_starts();
+        self.ensure_model();
+        let Some(block) = self.editor.properties.as_ref() else {
+            return false;
+        };
+        self.editor.properties_reveal = true;
+        self.editor.properties_collapsed = false;
+        let offset = self
+            .editor
+            .starts
+            .get(1)
+            .copied()
+            .filter(|_| block.end_line > 0)
+            .unwrap_or(0);
+        self.editor.selection = offset;
+        self.editor.anchor = offset;
+        self.editor.wrap_dirty = true;
+        self.invalidate();
+        true
+    }
+
+    /// Rewrites one property in the spelling of [target] type. Reserved keys
+    /// (tags/aliases) stay lists, matching Obsidian's disabled type options.
+    fn set_property_type(
+        &mut self,
+        index: i32,
+        target: &str,
+        default_date: &str,
+    ) -> Option<usize> {
+        self.ensure_starts();
+        self.ensure_model();
+        let (key, value, reserved) = {
+            let block = self.editor.properties.as_ref()?;
+            let property = block.properties.get(index as usize)?;
+            (
+                property.key.clone(),
+                property.value_for_type(target, default_date)?,
+                property.is_reserved(),
+            )
+        };
+        if reserved && target != "list" {
+            return None;
+        }
+        self.apply_property(index, &key, &value)
+    }
+
+    /// Geometry and text of one inline editable property field. The floating
+    /// Compose field covers exactly the rect the canvas painted, so editing
+    /// looks like it happens inside the panel instead of in a dialog.
+    fn property_inline_payload(
+        &self,
+        index: i32,
+        field: &str,
+        gutter: f32,
+        content: f32,
+    ) -> Option<String> {
+        let block = self.editor.properties.as_ref()?;
+        let (line, key, value, type_id, items, tag, reserved, assigned, warning) =
+            if index < 0 {
+                (
+                    block.end_line,
+                    String::new(),
+                    String::new(),
+                    "text",
+                    Vec::new(),
+                    false,
+                    false,
+                    false,
+                    false,
+                )
+            } else {
+                let property = block.properties.get(index as usize)?;
+                let assigned = assigned_property_type(&property.key).is_some()
+                    && !property.is_reserved();
+                (
+                    property.line_start,
+                    property.key.clone(),
+                    property.edit_text(),
+                    effective_property_type(property),
+                    property.edit_items(),
+                    property.prop_type == crate::properties::PropertyType::Tags,
+                    property.is_reserved(),
+                    assigned,
+                    property_type_warning(property),
+                )
+            };
+        let visual = self
+            .editor
+            .wrap
+            .iter()
+            .position(|chunk| chunk.line == line && chunk.start == 0)?;
+        let row = self.editor.wrap.get(visual)?;
+        if row.height <= 0.0 {
+            return None;
+        }
+        let metrics = properties_metrics(self.font_px(), self.density);
+        let density = self.density;
+        let y = self.editor.top_inset.round()
+            + self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0)
+            - self.editor.scroll.round();
+        let layout = property_row_layout(gutter, content, density);
+        let warning_reserve = if warning {
+            layout.icon_size + (6.0 * density).round()
+        } else {
+            0.0
+        };
+        let (x, width, text) = if index < 0 {
+            // The add field mirrors a key edit: icon outside, input in the
+            // key column, never full row width.
+            (layout.key_x, layout.key_w, String::new())
+        } else if field == "value" {
+            (
+                layout.value_x,
+                (layout.value_w - warning_reserve).max(1.0),
+                value.clone(),
+            )
+        } else {
+            (layout.key_x, layout.key_w, key.clone())
+        };
+        Some(
+            json!({
+                "kind": "properties_inline",
+                "index": index,
+                "isNew": index < 0,
+                "field": field,
+                "type": type_id,
+                "items": items,
+                "tag": tag,
+                "reserved": reserved,
+                "assigned": assigned,
+                "warning": warning,
+                "key": key,
+                "value": value,
+                "text": text,
+                "x": x,
+                "y": y,
+                "width": width,
+                "height": row.height.min(metrics.row_h),
+                "font": metrics.label_px,
+                "density": density,
+                "card": properties_card_rgb(&palette()),
+            })
+            .to_string(),
+        )
+    }
+
+    /// Anchor and current type for the property type menu (left glyph).
+    fn property_type_payload(&self, index: i32, gutter: f32, content: f32) -> Option<String> {
+        let block = self.editor.properties.as_ref()?;
+        let property = block.properties.get(index as usize)?;
+        let visual = self
+            .editor
+            .wrap
+            .iter()
+            .position(|chunk| chunk.line == property.line_start && chunk.start == 0)?;
+        let row = self.editor.wrap.get(visual)?;
+        if row.height <= 0.0 {
+            return None;
+        }
+        let metrics = properties_metrics(self.font_px(), self.density);
+        let y = self.editor.top_inset.round()
+            + self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0)
+            - self.editor.scroll.round();
+        let layout = property_row_layout(gutter, content, self.density);
+        let assigned =
+            assigned_property_type(&property.key).is_some() && !property.is_reserved();
+        Some(
+            json!({
+                "kind": "properties_type_menu",
+                "index": index,
+                "type": effective_property_type(property),
+                "inferred": property.type_id(),
+                "assigned": assigned,
+                "warning": property_type_warning(property),
+                "checked": property_checked(property),
+                "reserved": property.is_reserved(),
+                "key": property.key,
+                "value": property.edit_text(),
+                "x": layout.icon_x,
+                "y": y,
+                "width": layout.icon_size,
+                "height": row.height.min(metrics.row_h),
+                "font": metrics.label_px,
+                "card": properties_card_rgb(&palette()),
+            })
+            .to_string(),
+        )
+    }
+    /// Long-press payload for one property row: enough to show Edit key/value,
+    /// Property type, Copy, Move up/down and Remove.
+    fn property_context_payload(&mut self, x: f32, y: f32) -> Option<String> {
+        if self.editor.preview || self.editor.read_only || self.editor.properties_reveal {
+            return None;
+        }
+        let (_advance, gutter, content) = self.editor_metrics();
+        self.ensure_wrap(content);
+        self.ensure_model();
+        let scroll = self.editor.scroll;
+        let top_inset = self.editor.top_inset.round();
+        let visual = visual_at_y(&self.editor.wrap_tops, (y + scroll - top_inset).max(0.0))
+            .min(self.editor.wrap.len().saturating_sub(1));
+        let chunk = *self.editor.wrap.get(visual)?;
+        if chunk.height <= 0.0 || chunk.line == 0 {
+            return None;
+        }
+        let block = self.editor.properties.as_ref()?;
+        if chunk.line > block.end_line {
+            return None;
+        }
+        let index = block
+            .properties
+            .iter()
+            .position(|property| property.line_start == chunk.line)?;
+        let property = block.properties[index].clone();
+        let layout = property_row_layout(gutter, content, self.density);
+        let row_y = top_inset + self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0)
+            - scroll.round();
+        let metrics = properties_metrics(self.font_px(), self.density);
+        Some(
+            json!({
+                "kind": "properties_context",
+                "index": index,
+                "key": property.key,
+                "value": property.edit_text(),
+                "type": effective_property_type(&property),
+                "assigned": assigned_property_type(&property.key).is_some()
+                    && !property.is_reserved(),
+                "warning": property_type_warning(&property),
+                "checked": property_checked(&property),
+                "reserved": property.is_reserved(),
+                "x": layout.inner_x,
+                "y": row_y,
+                "width": layout.inner_w,
+                "height": chunk
+                    .height
+                    .min(properties_metrics(self.font_px(), self.density).row_h),
+                "font": metrics.label_px,
+                "card": properties_card_rgb(&palette()),
+            })
+            .to_string(),
+        )
+    }
+
+    /// Adjacent reorder of one property, preserving its YAML spelling.
+    fn move_property(&mut self, index: i32, delta: i32) -> bool {
+        self.ensure_starts();
+        self.ensure_model();
+        let Some(block) = self.editor.properties.as_ref() else {
+            return false;
+        };
+        let from = index as usize;
+        let to = from as i32 + delta;
+        if from >= block.properties.len() || to < 0 || to as usize >= block.properties.len() {
+            return false;
+        }
+        let to = to as usize;
+        let (a, b) = if from < to { (from, to) } else { (to, from) };
+        let (Some(a_prop), Some(b_prop)) =
+            (block.properties.get(a), block.properties.get(b))
+        else {
+            return false;
+        };
+        let a_start = self
+            .editor
+            .starts
+            .get(a_prop.line_start)
+            .copied()
+            .unwrap_or(0);
+        let a_end = self
+            .editor
+            .starts
+            .get(a_prop.line_end + 1)
+            .copied()
+            .unwrap_or(a_start);
+        let b_start = self
+            .editor
+            .starts
+            .get(b_prop.line_start)
+            .copied()
+            .unwrap_or(0);
+        let b_end = self
+            .editor
+            .starts
+            .get(b_prop.line_end + 1)
+            .copied()
+            .unwrap_or(b_start);
+        let text = self.editor.text.clone();
+        let a_text: String = text.chars().skip(a_start).take(a_end - a_start).collect();
+        let gap: String = text.chars().skip(a_end).take(b_start.saturating_sub(a_end)).collect();
+        let b_text: String = text.chars().skip(b_start).take(b_end - b_start).collect();
+        let combined = format!("{b_text}{gap}{a_text}");
+        self.replace_range(a_start, b_end, &combined);
+        self.ensure_starts();
+        self.ensure_model();
+        let body = self
+            .editor
+            .properties
+            .as_ref()
+            .and_then(|block| self.editor.starts.get(block.end_line + 1).copied());
+        if let Some(offset) = body {
+            self.editor.selection = offset;
+            self.editor.anchor = offset;
+        }
+        self.editor.properties_collapsed = false;
+        self.editor.properties_reveal = false;
+        self.editor.wrap_dirty = true;
+        self.invalidate();
+        true
+    }
+
     /// Tap routing for the code-block chrome. Returns an action for Kotlin when
     /// the tap hit the copy control or folded/unfolded a reading-mode block,
     /// and `None` when the tap is an ordinary caret placement.
@@ -7514,6 +9798,165 @@ impl SurfaceState {
         let chunk = *self.editor.wrap.get(visual)?;
         if chunk.height <= 0.0 {
             return None;
+        }
+        // The frontmatter is a stack of widget rows: the heading toggles the
+        // collapse, a live-preview property row opens its YAML line for
+        // editing, its right edge deletes the property, and the closing fence
+        // row adds a new one. Preview rows are read-only and consume the tap.
+        if !self.editor.properties_reveal {
+            let mut toggle = false;
+            let mut inline: Option<(i32, String)> = None;
+            let mut menu_index: Option<usize> = None;
+            let mut toggle_checkbox: Option<(usize, String, String)> = None;
+            let mut link_target: Option<String> = None;
+            let mut delete_item: Option<(usize, usize)> = None;
+            let mut add = false;
+            let label_px = properties_metrics(self.font_px(), self.density).label_px;
+            let row_top = top_inset
+                + self
+                    .editor
+                    .wrap_tops
+                    .get(visual)
+                    .copied()
+                    .unwrap_or(0.0)
+                - scroll.round();
+            if let Some(block) = self.editor.properties.as_ref() {
+                let editable = !self.editor.preview && !self.editor.read_only;
+                if (!block.properties.is_empty() || editable) && chunk.line <= block.end_line {
+                    if chunk.line == 0 {
+                        toggle = true;
+                    } else if !self.editor.properties_collapsed {
+                        if let Some(index) = block
+                            .properties
+                            .iter()
+                            .position(|property| property.line_start == chunk.line)
+                        {
+                            let layout =
+                                property_row_layout(gutter, content, self.density);
+                            let property = block.properties[index].clone();
+                            let checkbox =
+                                effective_property_type(&property) == "checkbox";
+                            if editable {
+                                if x >= layout.inner_x && x < layout.key_x {
+                                    menu_index = Some(index);
+                                } else if x < layout.value_x {
+                                    inline = Some((index as i32, "key".to_string()));
+                                } else if checkbox {
+                                    toggle_checkbox = Some((
+                                        index,
+                                        property.key.clone(),
+                                        (!property_checked(&property)).to_string(),
+                                    ));
+                                } else if let Some(hit) = property_hit_at(
+                                    &mut self.painter,
+                                    &property,
+                                    &layout,
+                                    x,
+                                    y - row_top,
+                                    label_px,
+                                    self.density,
+                                    true,
+                                ) {
+                                    match hit {
+                                        PropertyHit::Link(target) => {
+                                            link_target = Some(target);
+                                        }
+                                        PropertyHit::DeleteItem(item) => {
+                                            delete_item = Some((index, item));
+                                        }
+                                    }
+                                } else {
+                                    // A tap right of the last pill opens the
+                                    // list editor, ready for a new value.
+                                    inline = Some((index as i32, "value".to_string()));
+                                }
+                            } else if checkbox && x >= layout.value_x {
+                                // Reading-mode preview: checkboxes stay live.
+                                toggle_checkbox = Some((
+                                    index,
+                                    property.key.clone(),
+                                    (!property_checked(&property)).to_string(),
+                                ));
+                            } else if let Some(hit) = property_hit_at(
+                                &mut self.painter,
+                                &property,
+                                &layout,
+                                x,
+                                y - row_top,
+                                label_px,
+                                self.density,
+                                false,
+                            ) {
+                                if let PropertyHit::Link(target) = hit {
+                                    link_target = Some(target);
+                                }
+                            }
+                        } else if editable && chunk.line == block.end_line {
+                            add = true;
+                        }
+                    }
+                }
+            }
+            if toggle {
+                self.editor.properties_collapsed = !self.editor.properties_collapsed;
+                self.editor.wrap_dirty = true;
+                self.invalidate();
+                return Some(json!({ "kind": "properties_toggle" }).to_string());
+            }
+            if let Some(index) = menu_index {
+                if let Some(action) =
+                    self.property_type_payload(index as i32, gutter, content)
+                {
+                    return Some(action);
+                }
+            }
+            if let Some((index, item)) = delete_item {
+                let property = self
+                    .editor
+                    .properties
+                    .as_ref()
+                    .and_then(|block| block.properties.get(index))
+                    .cloned();
+                if let Some(property) = property {
+                    let mut items = property.edit_items();
+                    if item < items.len() {
+                        items.remove(item);
+                        let value = crate::properties::flow_list(&items);
+                        self.apply_property(index as i32, &property.key, &value);
+                        return Some(
+                            json!({ "kind": "properties_edit_text" }).to_string(),
+                        );
+                    }
+                }
+            }
+            if let Some(target) = link_target {
+                return Some(
+                    json!({ "kind": "properties_link", "target": target }).to_string(),
+                );
+            }
+            if let Some((index, key, value)) = toggle_checkbox {
+                self.apply_property(index as i32, &key, &value);
+                return Some(json!({ "kind": "properties_edit_text" }).to_string());
+            }
+            if let Some((index, field)) = inline {
+                if let Some(action) =
+                    self.property_inline_payload(index, &field, gutter, content)
+                {
+                    return Some(action);
+                }
+            }
+            if add {
+                if let Some(action) = self.property_inline_payload(-1, "key", gutter, content) {
+                    return Some(action);
+                }
+            }
+            if self.editor.properties.as_ref().is_some_and(|block| {
+                chunk.line <= block.end_line
+                    && (!block.properties.is_empty()
+                        || !self.editor.preview && !self.editor.read_only)
+            }) {
+                return Some(json!({ "kind": "properties_noop" }).to_string());
+            }
         }
         // A tap on the painted checkbox toggles it, like the desktop. While the
         // marker column is open (the caret sits in it) the raw source is
@@ -7745,10 +10188,7 @@ impl SurfaceState {
                         if dx.abs() <= dy.abs() || !tap {
                             let (_advance, _, content) = self.editor_metrics();
                             self.ensure_wrap(content);
-                            let max_y = (self.editor.top_inset + self.editor.wrap_height
-                                + self.editor.bottom_inset
-                                - self.height as f32)
-                                .max(0.0);
+                            let max_y = self.editor_max_scroll();
                             let delta_y = if tap {
                                 if dy.abs() > threshold {
                                     dy - dy.signum() * threshold
@@ -7787,13 +10227,27 @@ impl SurfaceState {
         }
     }
 
+    /// Editor scroll range. Matches the desktop editor: a note taller than the
+    /// visible area keeps half of that area of empty space below its last row,
+    /// so the final line can be lifted into the middle of the visible screen
+    /// instead of being pinned to the bottom edge. The bottom inset (IME,
+    /// navigation bar) shrinks the visible area, so the middle moves up with an
+    /// open keyboard and the last line can still be lifted to the middle above
+    /// it. Notes that already fit stay unscrollable.
+    fn editor_max_scroll(&self) -> f32 {
+        let content = self.editor.top_inset + self.editor.wrap_height;
+        let viewport = self.viewport_height as f32;
+        let visible = (viewport - self.editor.bottom_inset).max(0.0);
+        if content <= visible {
+            return 0.0;
+        }
+        (content - visible * 0.5).max(0.0)
+    }
+
     fn editor_scroll_metrics(&mut self) -> (f32, f32, f32, f32) {
         let (advance, gutter, content) = self.editor_metrics();
         self.ensure_wrap(content);
-        let max_y = (self.editor.top_inset + self.editor.wrap_height
-            + self.editor.bottom_inset
-            - self.viewport_height as f32)
-            .max(0.0);
+        let max_y = self.editor_max_scroll();
         (gutter, advance, max_y, 0.0)
     }
 
@@ -7936,12 +10390,12 @@ impl SurfaceState {
         self.scroll_to_cursor();
     }
 
-    fn insert(&mut self, text: &str) {
+    fn insert(&mut self, text: &str) -> EditDelta {
         self.invalidate();
         self.editor.insertion_handle_visible = false;
         self.editor.dictation_preview.clear();
         if text.is_empty() {
-            return;
+            return self.current_delta();
         }
         let sanitized;
         let text = if self.grid_table_cell_bounds().is_some() {
@@ -7951,26 +10405,43 @@ impl SurfaceState {
             text
         };
         if text.is_empty() {
-            return;
+            return self.current_delta();
         }
         let sel_before = self.selection_now();
         let (start, end) = self.selected_range();
+        let start_utf16 = char_to_utf16(&self.editor.text, start);
         let removed = self.remove_range(start, end);
+        let removed_utf16 = utf16_len(&removed);
         let at = self.editor.selection;
         let byte = byte_at(&self.editor.text, at);
         self.editor.text.insert_str(byte, text);
         self.editor.selection += text.chars().count();
         self.editor.anchor = self.editor.selection;
+        let inserted = text.to_string();
         self.record_edit(
             vec![TextChange {
                 at,
-                removed,
-                inserted: text.to_string(),
+                removed: removed.clone(),
+                inserted: inserted.clone(),
             }],
             sel_before,
         );
+        let single_line = !removed.contains('\n') && !inserted.contains('\n');
+        let edit_line = if single_line {
+            Some(line_of(&self.editor.starts, at))
+        } else {
+            None
+        };
         self.mark_edited();
+        self.editor.edit_line = edit_line;
         self.scroll_to_cursor();
+        EditDelta {
+            start_utf16,
+            removed_utf16,
+            inserted,
+            selection_utf16: char_to_utf16(&self.editor.text, self.editor.selection),
+            anchor_utf16: char_to_utf16(&self.editor.text, self.editor.anchor),
+        }
     }
 
     /// Absolute content start and outer end (before the trailing pipe) of the
@@ -8010,16 +10481,23 @@ impl SurfaceState {
         Some((line_start + content_start, line_start + outer_end))
     }
 
-    fn delete(&mut self, before: usize, after: usize) {
+    fn delete_utf16(&mut self, before_utf16: usize, after_utf16: usize) -> EditDelta {
         self.invalidate();
         self.editor.insertion_handle_visible = false;
         self.editor.dictation_preview.clear();
         let sel_before = self.selection_now();
         let (selection_start, selection_end) = self.selected_range();
         if selection_end > selection_start {
+            let start_utf16 = char_to_utf16(&self.editor.text, selection_start);
             let removed = self.remove_range(selection_start, selection_end);
+            let removed_utf16 = utf16_len(&removed);
             self.editor.selection = selection_start;
             self.editor.anchor = selection_start;
+            let edit_line = if !removed.contains('\n') {
+                Some(line_of(&self.editor.starts, selection_start))
+            } else {
+                None
+            };
             self.record_edit(
                 vec![TextChange {
                     at: selection_start,
@@ -8029,39 +10507,48 @@ impl SurfaceState {
                 sel_before,
             );
             self.mark_edited();
+            self.editor.edit_line = edit_line;
             self.scroll_to_cursor();
-            return;
+            return EditDelta {
+                start_utf16,
+                removed_utf16,
+                inserted: String::new(),
+                selection_utf16: char_to_utf16(&self.editor.text, self.editor.selection),
+                anchor_utf16: char_to_utf16(&self.editor.text, self.editor.anchor),
+            };
         }
-        let (mut before, mut after) = (before, after);
+        if before_utf16 == 0 && after_utf16 == 0 {
+            return self.current_delta();
+        }
+        let length = char_count(&self.editor.text);
+        let caret = self.editor.selection.min(length);
+        let total_utf16 = utf16_len(&self.editor.text);
+        let caret_utf16 = char_to_utf16(&self.editor.text, caret);
+        let mut start_utf16 = caret_utf16.saturating_sub(before_utf16);
+        let mut end_utf16 = (caret_utf16 + after_utf16).min(total_utf16);
         if let Some((content_start, outer_end)) = self.grid_table_cell_bounds() {
-            let cursor = self.editor.selection;
-            let start = cursor.saturating_sub(before).max(content_start);
-            let end = (cursor + after).min(outer_end);
-            before = cursor.saturating_sub(start);
-            after = end.saturating_sub(cursor);
-            if before == 0 && after == 0 {
-                return;
+            let content_utf16 = char_to_utf16(&self.editor.text, content_start);
+            let outer_utf16 = char_to_utf16(&self.editor.text, outer_end);
+            start_utf16 = start_utf16.max(content_utf16);
+            end_utf16 = end_utf16.min(outer_utf16);
+            if start_utf16 >= end_utf16 {
+                return self.current_delta();
             }
         }
-        let chars: Vec<char> = self.editor.text.chars().collect();
-        let pos = self.editor.selection.min(chars.len());
-        let (start, end) = if before == 1 && after == 0 {
-            let count = prev_grapheme_char_count(&chars, pos);
-            (pos.saturating_sub(count), pos)
-        } else if before == 0 && after == 1 {
-            let count = next_grapheme_char_count(&chars, pos);
-            (pos, (pos + count).min(chars.len()))
-        } else {
-            let s = snap_to_cluster_start(&chars, pos.saturating_sub(before));
-            let e = snap_to_cluster_end(&chars, (pos + after).min(chars.len()));
-            (s, e)
-        };
+        let start = utf16_to_char_floor(&self.editor.text, start_utf16);
+        let end = utf16_to_char_ceil(&self.editor.text, end_utf16).min(length);
         if start >= end {
-            return;
+            return self.current_delta();
         }
         let removed = self.remove_range(start, end);
+        let removed_utf16 = utf16_len(&removed);
         self.editor.selection = start;
         self.editor.anchor = start;
+        let edit_line = if !removed.contains('\n') {
+            Some(line_of(&self.editor.starts, start))
+        } else {
+            None
+        };
         self.record_edit(
             vec![TextChange {
                 at: start,
@@ -8071,10 +10558,18 @@ impl SurfaceState {
             sel_before,
         );
         self.mark_edited();
+        self.editor.edit_line = edit_line;
         self.scroll_to_cursor();
+        EditDelta {
+            start_utf16,
+            removed_utf16,
+            inserted: String::new(),
+            selection_utf16: char_to_utf16(&self.editor.text, self.editor.selection),
+            anchor_utf16: char_to_utf16(&self.editor.text, self.editor.anchor),
+        }
     }
 
-    fn replace_range(&mut self, start: usize, end: usize, text: &str) {
+    fn replace_range(&mut self, start: usize, end: usize, text: &str) -> EditDelta {
         self.invalidate();
         self.editor.insertion_handle_visible = false;
         self.editor.dictation_preview.clear();
@@ -8082,7 +10577,9 @@ impl SurfaceState {
         let start = start.min(length);
         let end = end.max(start).min(length);
         let sel_before = self.selection_now();
+        let start_utf16 = char_to_utf16(&self.editor.text, start);
         let removed = self.remove_range(start, end);
+        let removed_utf16 = utf16_len(&removed);
         if !text.is_empty() {
             let byte = byte_at(&self.editor.text, start);
             self.editor.text.insert_str(byte, text);
@@ -8093,18 +10590,32 @@ impl SurfaceState {
             self.record_edit(
                 vec![TextChange {
                     at: start,
-                    removed,
+                    removed: removed.clone(),
                     inserted: text.to_string(),
                 }],
                 sel_before,
             );
         }
+        let single_line = !removed.contains('\n') && !text.contains('\n');
+        let edit_line = if single_line {
+            Some(line_of(&self.editor.starts, start))
+        } else {
+            None
+        };
         self.mark_edited();
+        self.editor.edit_line = edit_line;
         self.scroll_to_cursor();
+        EditDelta {
+            start_utf16,
+            removed_utf16,
+            inserted: text.to_string(),
+            selection_utf16: char_to_utf16(&self.editor.text, self.editor.selection),
+            anchor_utf16: char_to_utf16(&self.editor.text, self.editor.anchor),
+        }
     }
 
     fn selected_range(&self) -> (usize, usize) {
-        let length = char_count(&self.editor.text);
+        let length = self.text_char_len();
         (
             self.editor.anchor.min(self.editor.selection).min(length),
             self.editor.anchor.max(self.editor.selection).min(length),
@@ -8160,6 +10671,28 @@ impl SurfaceState {
         self.editor.model_dirty = true;
         self.editor.wrap_dirty = true;
         self.editor.starts_dirty = true;
+        self.editor.edit_line = None;
+    }
+
+    fn current_delta(&self) -> EditDelta {
+        EditDelta {
+            start_utf16: 0,
+            removed_utf16: 0,
+            inserted: String::new(),
+            selection_utf16: char_to_utf16(&self.editor.text, self.editor.selection),
+            anchor_utf16: char_to_utf16(&self.editor.text, self.editor.anchor),
+        }
+    }
+
+    fn delta_state(&self, delta: &EditDelta) -> String {
+        json!({
+            "start": delta.start_utf16,
+            "removed": delta.removed_utf16,
+            "inserted": delta.inserted,
+            "selection": delta.selection_utf16,
+            "anchor": delta.anchor_utf16,
+        })
+        .to_string()
     }
 
     /// Applies one recorded change. Undo restores `removed`, redo `inserted`.
@@ -8209,6 +10742,7 @@ impl SurfaceState {
     }
 
     fn scroll_to_cursor(&mut self) {
+        let previous_scroll = self.editor.scroll;
         let line_h = self.line_px();
         let (_, _, content) = self.editor_metrics();
         self.ensure_wrap(content);
@@ -8227,18 +10761,20 @@ impl SurfaceState {
         } else if bottom > self.editor.scroll + visible {
             self.editor.scroll = bottom - visible;
         }
-        let max_y = (self.editor.top_inset + self.editor.wrap_height
-            + self.editor.bottom_inset
-            - self.viewport_height as f32)
-            .max(0.0);
+        let max_y = self.editor_max_scroll();
         self.editor.scroll = self.editor.scroll.clamp(0.0, max_y);
         self.editor.scroll_x = 0.0;
+        // A band queued before this edit is still in flight: move its origin
+        // by the same scroll delta so it paints the new content at the new
+        // position instead of flashing a frame at the old scroll.
+        self.editor.band_origin += self.editor.scroll - previous_scroll;
     }
 
     /// Scrolls so the selected line is vertically centered in the usable
     /// viewport. Used by search results; the regular reveal keeps a caret
     /// merely visible, which reads as "jumped to the top of the screen".
     fn scroll_to_cursor_centered(&mut self) {
+        let previous_scroll = self.editor.scroll;
         let line_h = self.line_px();
         let (_, _, content) = self.editor_metrics();
         self.ensure_wrap(content);
@@ -8255,12 +10791,10 @@ impl SurfaceState {
             - self.editor.bottom_inset)
             .max(line_h);
         let target = top + row_h * 0.5 - visible * 0.5;
-        let max_y = (self.editor.top_inset + self.editor.wrap_height
-            + self.editor.bottom_inset
-            - self.viewport_height as f32)
-            .max(0.0);
+        let max_y = self.editor_max_scroll();
         self.editor.scroll = target.clamp(0.0, max_y);
         self.editor.scroll_x = 0.0;
+        self.editor.band_origin += self.editor.scroll - previous_scroll;
     }
 
     fn editor_select_word_at(&mut self, x: f32, y: f32) -> bool {
@@ -8324,6 +10858,49 @@ impl SurfaceState {
         hidden
     }
 
+    /// Chars and hidden flags for `range_start..range_end` of one logical line,
+    /// without allocating or scanning the rest of a very long wrapped line.
+    fn line_chunk_metrics(
+        &self,
+        line: usize,
+        range_start: usize,
+        range_end: usize,
+    ) -> (Vec<char>, Vec<bool>, usize) {
+        let line_len = self.line_char_len(line);
+        let start = range_start.min(line_len);
+        let end = range_end.min(line_len).max(start);
+        let raw = logical_line(&self.editor.text, &self.editor.byte_starts, line);
+        let mut chars: Vec<char> = raw.chars().skip(start).take(end - start).collect();
+        let line_start = self.editor.starts.get(line).copied().unwrap_or(0);
+        let cursor_line = if self.editor.preview {
+            None
+        } else {
+            Some(line_of(&self.editor.starts, self.editor.selection))
+        };
+        let selection = self.selected_range();
+        let mut hidden = compute_hidden_range(
+            &self.editor.model,
+            line,
+            line_len,
+            start,
+            end,
+            line_start,
+            cursor_line,
+            self.editor.selection,
+            selection,
+            self.editor.preview,
+        );
+        keep_inline_code_delims_range(
+            &self.editor.model,
+            line,
+            line_len,
+            start,
+            &mut chars,
+            &mut hidden,
+        );
+        (chars, hidden, line_len)
+    }
+
     /// Text shift that keeps a task checkbox gap on the line, or 0 when the
     /// marker is revealed or the line is not a task.
     fn task_shift_at(&mut self, line: usize, font: f32, face: Face) -> f32 {
@@ -8348,6 +10925,118 @@ impl SurfaceState {
     }
 
     fn editor_position_at(&mut self, x: f32, y: f32) -> usize {
+        let (_, gutter, content) = self.editor_metrics();
+        self.ensure_wrap(content);
+        if self.active_dictation_preview().is_some() {
+            return self.editor_position_at_full(x, y);
+        }
+        let visual = visual_at_y(
+            &self.editor.wrap_tops,
+            (y + self.editor.scroll - self.editor.top_inset).max(0.0),
+        )
+        .min(self.editor.wrap.len().saturating_sub(1));
+        let Some(chunk) = self.editor.wrap.get(visual).copied() else {
+            return 0;
+        };
+        let line_start = self.editor.starts.get(chunk.line).copied().unwrap_or(0);
+        let (chars, hidden, line_len) =
+            self.line_chunk_metrics(chunk.line, chunk.start, chunk.end);
+        let line_face = self.line_face(chunk.line);
+        let code_face = self.code_face;
+        let model = &self.editor.model;
+        let marker_open = !self.editor.preview
+            && model
+                .get(chunk.line)
+                .filter(|row| row.kind == "task")
+                .is_some_and(|row| {
+                    task_prefix_revealed(
+                        line_start,
+                        row.prefix_chars,
+                        Some(self.editor.selection),
+                        Some(self.selected_range()),
+                    )
+                });
+        let task_shift = task_row_text_shift(
+            &mut self.painter,
+            model,
+            chunk.line,
+            chunk.font,
+            line_face,
+            self.density,
+            marker_open,
+        );
+        let continuation_indent = line_text_indent(
+            &mut self.painter,
+            model,
+            chunk.line,
+            chunk.font,
+            line_face,
+        ) + task_shift;
+        let heading = model
+            .get(chunk.line)
+            .filter(|line| line.kind == "heading")
+            .map(|line| heading_at(&self.headings, line.level));
+        let heading_bold = heading.is_some_and(|style| style.bold);
+        let heading_italic = heading.is_some_and(|style| style.italic);
+        let mut x_offsets = Vec::new();
+        line_x_offsets(
+            &mut x_offsets,
+            &mut self.painter,
+            &chars,
+            &hidden,
+            chunk.font,
+            |index| {
+                char_style(
+                    model,
+                    chunk.line,
+                    chunk.start + index,
+                    line_face,
+                    code_face,
+                    heading_bold,
+                    heading_italic,
+                )
+            },
+        );
+        if task_shift > 0.0 {
+            let local_prefix = model
+                .get(chunk.line)
+                .map_or(0, |row| row.prefix_chars.saturating_sub(chunk.start))
+                .min(x_offsets.len().saturating_sub(1));
+            for value in x_offsets.iter_mut().skip(local_prefix) {
+                *value += task_shift;
+            }
+        }
+        let row_shift = if chunk.start > 0 {
+            continuation_indent
+        } else {
+            0.0
+        };
+        let target_x = (x - gutter - row_shift).max(0.0);
+        let chunk_start = chunk.start.min(line_len);
+        let chunk_end = chunk.end.min(line_len);
+        let base_x = x_offsets.first().copied().unwrap_or(0.0);
+        let end_col = chars
+            .len()
+            .min(chunk_end.saturating_sub(chunk_start));
+        let mut best_col = 0usize;
+        let mut best_dist = f32::MAX;
+        for col in 0..=end_col {
+            if col > 0 && col < end_col {
+                if x_offsets.get(col) == x_offsets.get(col.saturating_sub(1)) {
+                    continue;
+                }
+            }
+            let offset = x_offsets.get(col).copied().unwrap_or(base_x) - base_x;
+            let dist = (offset - target_x).abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best_col = col;
+            }
+        }
+        (line_start + chunk_start + best_col).min(self.text_char_len())
+    }
+
+    fn editor_position_at_full(&mut self, x: f32, y: f32) -> usize {
         let (_, gutter, content) = self.editor_metrics();
         self.ensure_wrap(content);
         let visual = visual_at_y(
@@ -8470,22 +11159,22 @@ impl SurfaceState {
                 best_col = preview_col;
             }
         }
-        (line_start + best_col).min(char_count(&self.editor.text))
+        (line_start + best_col).min(self.text_char_len())
     }
 
     fn editor_state(&self) -> String {
         json!({
             "text": self.editor.text,
-            "selection": self.editor.selection,
-            "anchor": self.editor.anchor,
+            "selection": char_to_utf16(&self.editor.text, self.editor.selection),
+            "anchor": char_to_utf16(&self.editor.text, self.editor.anchor),
         })
         .to_string()
     }
 
     fn editor_selection_state(&self) -> String {
         json!({
-            "selection": self.editor.selection,
-            "anchor": self.editor.anchor,
+            "selection": char_to_utf16(&self.editor.text, self.editor.selection),
+            "anchor": char_to_utf16(&self.editor.text, self.editor.anchor),
         })
         .to_string()
     }
@@ -8546,7 +11235,113 @@ impl SurfaceState {
         .to_string()
     }
 
+    /// Pixel x of a column inside one wrap chunk, relative to the chunk's
+    /// text start. Uses only the chunk slice so a very long wrapped line does
+    /// not rescan its whole content for every tap or handle update.
+    fn chunk_column_x(&mut self, chunk: WrapLine, column: usize) -> f32 {
+        let (chars, hidden, _) =
+            self.line_chunk_metrics(chunk.line, chunk.start, chunk.end);
+        let line_face = self.line_face(chunk.line);
+        let code_face = self.code_face;
+        let task_shift = self.task_shift_at(chunk.line, chunk.font, line_face);
+        let model = &self.editor.model;
+        let heading = model
+            .get(chunk.line)
+            .filter(|line| line.kind == "heading")
+            .map(|line| heading_at(&self.headings, line.level));
+        let heading_bold = heading.is_some_and(|style| style.bold);
+        let heading_italic = heading.is_some_and(|style| style.italic);
+        let mut x_offsets = Vec::new();
+        line_x_offsets(
+            &mut x_offsets,
+            &mut self.painter,
+            &chars,
+            &hidden,
+            chunk.font,
+            |index| {
+                char_style(
+                    model,
+                    chunk.line,
+                    chunk.start + index,
+                    line_face,
+                    code_face,
+                    heading_bold,
+                    heading_italic,
+                )
+            },
+        );
+        if task_shift > 0.0 {
+            let local_prefix = model
+                .get(chunk.line)
+                .map_or(0, |row| row.prefix_chars.saturating_sub(chunk.start))
+                .min(x_offsets.len().saturating_sub(1));
+            for value in x_offsets.iter_mut().skip(local_prefix) {
+                *value += task_shift;
+            }
+        }
+        let base_x = x_offsets.first().copied().unwrap_or(0.0);
+        let col = column.min(chars.len());
+        x_offsets.get(col).copied().unwrap_or(base_x) - base_x
+    }
+
     fn editor_selection_handles(&mut self) -> String {
+        let (selection_start, selection_end) = self.selected_range();
+        let line_h = self.line_px();
+        let (_, gutter, content) = self.editor_metrics();
+        self.ensure_wrap(content);
+        if self.active_dictation_preview().is_some() {
+            return self.editor_selection_handles_full();
+        }
+        let text_x = gutter;
+
+        if selection_end > selection_start {
+            let mut points = Vec::with_capacity(2);
+            let mut handle_row = line_h;
+            for position in [selection_start, selection_end] {
+                let (visual, offset) = self.visual_for_position(&self.editor.starts, position);
+                let top = self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0);
+                let mut row_h = line_h;
+                let mut handle_x = text_x;
+                if let Some(chunk) = self.editor.wrap.get(visual).copied() {
+                    row_h = chunk.height;
+                    handle_x = text_x + self.chunk_column_x(chunk, offset);
+                }
+                points.push(json!({
+                    "x": handle_x,
+                    "y": self.editor.top_inset + top - self.editor.scroll + row_h,
+                }));
+                handle_row = handle_row.max(row_h);
+            }
+            json!({
+                "start": points[0],
+                "end": points[1],
+                "row_height": handle_row,
+                "size": 24.0 * self.density,
+            })
+            .to_string()
+        } else {
+            let (visual, offset) = self.visual_for_caret(&self.editor.starts);
+            let top = self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0);
+            let mut row_h = line_h;
+            let mut cursor_x = text_x + 1.0 * self.density;
+            if let Some(chunk) = self.editor.wrap.get(visual).copied() {
+                row_h = chunk.height;
+                cursor_x = text_x + 1.0 * self.density + self.chunk_column_x(chunk, offset);
+            }
+            let cursor_y = self.editor.top_inset + top - self.editor.scroll + row_h;
+            json!({
+                "insertion": {
+                    "x": cursor_x,
+                    "y": cursor_y,
+                },
+                "row_height": row_h,
+                "size": 24.0 * self.density,
+            })
+            .to_string()
+        }
+    }
+
+    fn editor_selection_handles_full(&mut self) -> String {
         let (selection_start, selection_end) = self.selected_range();
         let line_h = self.line_px();
         let (_, gutter, content) = self.editor_metrics();
@@ -8736,8 +11531,8 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorGetSelec
     id: jint,
 ) -> jlong {
     with_surface(id, |state| {
-        let sel = (state.editor.selection as u64) & 0xffffffff;
-        let anc = (state.editor.anchor as u64) & 0xffffffff;
+        let sel = (char_to_utf16(&state.editor.text, state.editor.selection) as u64) & 0xffffffff;
+        let anc = (char_to_utf16(&state.editor.text, state.editor.anchor) as u64) & 0xffffffff;
         ((sel << 32) | anc) as i64
     })
     .unwrap_or(0)
@@ -8802,7 +11597,11 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetBotto
         let next = inset.max(0.0);
         state.editor.bottom_inset = next;
         if next > previous + 0.5 {
-            state.scroll_to_cursor();
+            // A property field owns the caret while the IME opens; scrolling
+            // to the native caret would drag the note away from that row.
+            if !state.editor.property_editing_active {
+                state.scroll_to_cursor();
+            }
         } else {
             let (_, _, max_y, _) = state.editor_scroll_metrics();
             state.editor.scroll = state.editor.scroll.min(max_y);
@@ -8820,7 +11619,9 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorScrollTo
 ) {
     let _ = with_surface(id, |state| {
         state.invalidate();
-        state.scroll_to_cursor();
+        if !state.editor.property_editing_active {
+            state.scroll_to_cursor();
+        }
     });
 }
 
@@ -8854,7 +11655,15 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetFindH
     let ranges: String = raw.into();
     let parsed = serde_json::from_str::<Vec<(usize, usize)>>(&ranges).unwrap_or_default();
     let _ = with_surface(id, |state| {
-        state.editor.find_ranges = parsed;
+        state.editor.find_ranges = parsed
+            .into_iter()
+            .map(|(start, end)| {
+                (
+                    utf16_to_char_floor(&state.editor.text, start),
+                    utf16_to_char_ceil(&state.editor.text, end),
+                )
+            })
+            .collect();
         state.editor.find_active = if active >= 0 {
             Some(active as usize)
         } else {
@@ -9048,6 +11857,20 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetBand(
 ) {
     let _ = with_surface(id, |state| {
         state.editor.band_origin = origin.max(0.0);
+        state.editor.band_set = true;
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeTreeSetBand(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    origin: jfloat,
+) {
+    let _ = with_surface(id, |state| {
+        state.tree.band_origin = origin.max(0.0);
+        state.tree.band_set = true;
     });
 }
 
@@ -9201,8 +12024,16 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceEndUpda
 ) {
     let _ = with_surface(id, |state| {
         state.suspend_render = false;
-        state.render();
+        state.invalidate();
     });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativePrewarmFonts(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) {
+    let _ = system_fonts();
 }
 
 #[no_mangle]
@@ -9212,8 +12043,14 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceRender(
     id: jint,
 ) -> jfloat {
     let t0 = std::time::Instant::now();
-    let (window, origin) = with_surface(id, |state| (state.window, state.editor.band_origin))
-        .unwrap_or((std::ptr::null_mut(), 0.0));
+    let (window, origin) = with_surface(id, |state| {
+        let origin = match state.current_mode() {
+            1 => state.tree.band_origin,
+            _ => state.editor.band_origin,
+        };
+        (state.window, origin)
+    })
+    .unwrap_or((std::ptr::null_mut(), 0.0));
     if window.is_null() {
         return origin;
     }
@@ -9240,14 +12077,17 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceRender(
             input.mode.store(mode, Ordering::Relaxed);
             let max_y = match mode {
                 1 => (state.tree.doc.rows.len() as f32 * row_height(state.density)
-                    - state.height as f32)
+                    - state.tree_viewport_height())
                     .max(0.0),
                 2 => state.editor_scroll_metrics().2,
                 _ => 0.0,
             };
             input.max_y_bits.store(max_y.to_bits(), Ordering::Relaxed);
         }
-        state.editor.band_origin
+        match state.current_mode() {
+            1 => state.tree.band_origin,
+            _ => state.editor.band_origin,
+        }
     })
     .unwrap_or(origin);
     let t_paint = t1.elapsed();
@@ -9336,9 +12176,10 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceSetTree
         state.content_kind = 1;
         state.tree.doc = doc;
         let max = (state.tree.doc.rows.len() as f32 * row_height(state.density)
-            - state.height as f32)
+            - state.tree_viewport_height())
             .max(0.0);
         state.tree.scroll = state.tree.scroll.min(max);
+        state.tree.band_origin = state.tree.band_origin.min(max);
         state.invalidate();
     });
 }
@@ -9414,6 +12255,9 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceSetEdit
             state.editor.model_dirty = true;
             state.editor.wrap_dirty = true;
             state.editor.starts_dirty = true;
+            // A new document never starts with the frontmatter revealed: the
+            // caret is moved to the first body line by the next layout.
+            state.editor.properties_reveal = false;
             // A different document was loaded: its undo history and table pans
             // are separate.
             state.editor.history.clear();
@@ -9424,8 +12268,9 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceSetEdit
             state.editor.language = language;
             state.editor.model_dirty = true;
         }
-        let chars: Vec<char> = state.editor.text.chars().collect();
-        state.editor.selection = snap_to_cluster_boundary(&chars, (selection.max(0) as usize).min(chars.len()));
+        let snapped = snap_cluster_boundary_utf16(&state.editor.text, selection.max(0) as usize);
+        state.editor.selection = snapped;
+        state.editor.anchor = snapped;
         state.invalidate();
     });
 }
@@ -9475,6 +12320,450 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetPrevi
     });
 }
 
+/// Preview cards are read-only: no add/delete controls, no source reveal.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetReadOnly(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    read_only: jboolean,
+) {
+    let _ = with_surface(id, |state| {
+        let read_only = read_only != 0;
+        if state.editor.read_only != read_only {
+            state.editor.read_only = read_only;
+            state.editor.wrap_dirty = true;
+            state.invalidate();
+        }
+    });
+}
+
+/// Rewrites one frontmatter property from the inline editor. A negative index
+/// inserts a new property before the closing fence. Returns the written index
+/// or -1 when the edit was rejected.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorApplyProperty(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    index: jint,
+    key: JString<'_>,
+    value: JString<'_>,
+) -> jint {
+    let key: String = env
+        .get_string(&key)
+        .map(String::from)
+        .unwrap_or_default();
+    let value: String = env
+        .get_string(&value)
+        .map(String::from)
+        .unwrap_or_default();
+    with_surface(id, |state| {
+        state.ensure_starts();
+        state.ensure_model();
+        state.apply_property(index, &key, &value)
+    })
+    .flatten()
+    .map(|written| written as jint)
+    .unwrap_or(-1)
+}
+
+/// Changes the property type by rewriting its value spelling.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetPropertyType(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    index: jint,
+    target: JString<'_>,
+    default_date: JString<'_>,
+) -> jboolean {
+    let target: String = env
+        .get_string(&target)
+        .map(String::from)
+        .unwrap_or_default();
+    let default_date: String = env
+        .get_string(&default_date)
+        .map(String::from)
+        .unwrap_or_default();
+    with_surface(id, |state| {
+        state.set_property_type(index, &target, &default_date).is_some() as jboolean
+    })
+    .unwrap_or(0)
+}
+
+/// Removes one frontmatter property; the type menu's Remove action uses this.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorDeleteProperty(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    index: jint,
+) -> jboolean {
+    with_surface(id, |state| {
+        state.ensure_starts();
+        state.ensure_model();
+        if index < 0 {
+            return 0;
+        }
+        let present = state
+            .editor
+            .properties
+            .as_ref()
+            .is_some_and(|block| (index as usize) < block.properties.len());
+        if present {
+            state.delete_property_at(index as usize);
+            1
+        } else {
+            0
+        }
+    })
+    .unwrap_or(0)
+}
+
+/// Geometry of one inline property field after scrolling or a resize.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertyInline(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    index: jint,
+    field: JString<'_>,
+) -> jstring {
+    let field: String = env
+        .get_string(&field)
+        .map(String::from)
+        .unwrap_or_default();
+    let payload = with_surface(id, |state| {
+        let (_advance, gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        state.property_inline_payload(index, &field, gutter, content)
+    })
+    .flatten();
+    match payload {
+        Some(payload) => to_java(&mut env, payload),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Vault-wide type assignments (`{"key": "type"}`), applied to every surface.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSetPropertyTypes(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    raw: JString<'_>,
+) {
+    let raw: String = env.get_string(&raw).map(String::from).unwrap_or_default();
+    set_property_type_assignments(&raw);
+    if let Ok(guard) = surfaces().lock() {
+        for handle in guard.values() {
+            if let Ok(mut state) = handle.lock() {
+                state.editor.wrap_dirty = true;
+                state.invalidate();
+            }
+        }
+    }
+}
+
+/// Tags from the note's frontmatter, for tag autocomplete.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertyTags(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+) -> jstring {
+    let payload = with_surface(id, |state| {
+        state.ensure_model();
+        let mut tags: Vec<String> = Vec::new();
+        if let Some(block) = state.editor.properties.as_ref() {
+            for property in &block.properties {
+                if !(property.key.eq_ignore_ascii_case("tags")
+                    || property.key.eq_ignore_ascii_case("tag"))
+                {
+                    continue;
+                }
+                for item in property.edit_items() {
+                    let tag = item.trim().trim_start_matches('#').to_string();
+                    if !tag.is_empty()
+                        && !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag))
+                    {
+                        tags.push(tag);
+                    }
+                }
+            }
+        }
+        serde_json::to_string(&tags).ok()
+    })
+    .flatten();
+    match payload {
+        Some(payload) => to_java(&mut env, payload),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Existing property names, for key autocomplete.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertyKeys(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+) -> jstring {
+    let payload = with_surface(id, |state| {
+        state.ensure_model();
+        let keys: Vec<String> = state
+            .editor
+            .properties
+            .as_ref()
+            .map(|block| {
+                let mut keys: Vec<String> = Vec::new();
+                for property in &block.properties {
+                    if !keys.iter().any(|key| key.eq_ignore_ascii_case(&property.key)) {
+                        keys.push(property.key.clone());
+                    }
+                }
+                keys
+            })
+            .unwrap_or_default();
+        serde_json::to_string(&keys).ok()
+    })
+    .flatten();
+    match payload {
+        Some(payload) => to_java(&mut env, payload),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Accessibility rows for the properties widget: the canvas exposes property
+/// fields instead of the hidden raw YAML.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertyAccessibility(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+) -> jstring {
+    let payload = with_surface(id, |state| {
+        state.ensure_model();
+        if state.editor.properties_reveal {
+            return None;
+        }
+        let block = state.editor.properties.as_ref()?;
+        let rows: Vec<serde_json::Value> = block
+            .properties
+            .iter()
+            .enumerate()
+            .map(|(index, property)| {
+                serde_json::json!({
+                    "index": index,
+                    "lineStart": property.line_start,
+                    "lineEnd": property.line_end,
+                    "label": format!("{}: {}", property.key, property.display_text()),
+                    "key": property.key,
+                    "type": effective_property_type(property),
+                    "checked": property_checked(property),
+                })
+            })
+            .collect();
+        Some(
+            serde_json::json!({
+                "heading": !block.properties.is_empty(),
+                "properties": rows,
+            })
+            .to_string(),
+        )
+    })
+    .flatten();
+    match payload {
+        Some(payload) => to_java(&mut env, payload),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Long-press payload for a property row.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertyContext(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    x: jfloat,
+    y: jfloat,
+) -> jstring {
+    let payload = with_surface(id, |state| state.property_context_payload(x, y)).flatten();
+    match payload {
+        Some(payload) => to_java(&mut env, payload),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Reorders one property by one adjacent slot.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorMoveProperty(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    index: jint,
+    delta: jint,
+) -> jboolean {
+    with_surface(id, |state| state.move_property(index, delta) as jboolean).unwrap_or(0)
+}
+
+/// Type-menu payload for an existing property (context menu path).
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertyTypeMenu(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    index: jint,
+) -> jstring {
+    let payload = with_surface(id, |state| {
+        let (_advance, gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        state.property_type_payload(index, gutter, content)
+    })
+    .flatten();
+    match payload {
+        Some(payload) => to_java(&mut env, payload),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Creates an empty frontmatter block when the note has none.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorEnsureFrontmatter(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+) -> jboolean {
+    with_surface(id, |state| state.ensure_frontmatter_block() as jboolean).unwrap_or(0)
+}
+
+/// Reveals the raw YAML frontmatter for source editing.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorShowPropertiesSource(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+) -> jboolean {
+    with_surface(id, |state| state.show_properties_source() as jboolean).unwrap_or(0)
+}
+
+/// 0 = usable, 1 = empty, 2 = duplicate; [exclude] is -1 for a new property.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertyKeyState(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    key: JString<'_>,
+    exclude: jint,
+) -> jint {
+    let key: String = env.get_string(&key).map(String::from).unwrap_or_default();
+    with_surface(id, |state| state.property_key_state(&key, exclude)).unwrap_or(1)
+}
+
+/// Renames one property, preserving its value spelling and block items.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorRenameProperty(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    index: jint,
+    key: JString<'_>,
+) -> jboolean {
+    let key: String = env.get_string(&key).map(String::from).unwrap_or_default();
+    with_surface(id, |state| state.rename_property(index, &key) as jboolean).unwrap_or(0)
+}
+
+/// Restores a note's persisted properties fold state.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetPropertiesCollapsed(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    collapsed: jboolean,
+) {
+    let _ = with_surface(id, |state| {
+        let collapsed = collapsed != 0;
+        if state.editor.properties_collapsed != collapsed {
+            state.editor.properties_collapsed = collapsed;
+            state.editor.wrap_dirty = true;
+            state.invalidate();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetAddPropertyType(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    type_name: JString<'_>,
+) {
+    let type_name: String = env
+        .get_string(&type_name)
+        .map(String::from)
+        .unwrap_or_default();
+    let _ = with_surface(id, |state| {
+        if state.editor.properties_add_type != type_name {
+            state.editor.properties_add_type = type_name;
+            state.invalidate();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetPropertyEditingActive(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    active: jboolean,
+) {
+    let _ = with_surface(id, |state| {
+        state.editor.property_editing_active = active != 0;
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetPropertiesAddActive(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    active: jboolean,
+) {
+    let _ = with_surface(id, |state| {
+        let active = active != 0;
+        if state.editor.properties_add_active != active {
+            state.editor.properties_add_active = active;
+            state.invalidate();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorPropertiesCollapsed(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+) -> jboolean {
+    with_surface(id, |state| state.editor.properties_collapsed as jboolean).unwrap_or(0)
+}
+
+/// A different document was loaded into this surface: its properties panel
+/// starts expanded, like Obsidian's per-note fold state.
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorResetPropertiesCollapsed(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+) {
+    let _ = with_surface(id, |state| {
+        if state.editor.properties_collapsed || state.editor.properties_reveal {
+            state.editor.properties_collapsed = false;
+            state.editor.properties_reveal = false;
+            state.editor.wrap_dirty = true;
+            state.invalidate();
+        }
+    });
+}
+
 #[no_mangle]
 pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetCurrentLineHighlight(
     _env: JNIEnv<'_>,
@@ -9502,6 +12791,27 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetGutte
         let enabled = enabled != 0;
         if state.gutter_wrapped_line_highlight != enabled {
             state.gutter_wrapped_line_highlight = enabled;
+            state.invalidate();
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetShowGutter(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    show: jboolean,
+) {
+    let _ = with_surface(id, |state| {
+        let show = show != 0;
+        if state.show_gutter != show {
+            state.show_gutter = show;
+            state.editor.wrap_dirty = true;
+            let content = state.editor_metrics().2;
+            state.ensure_wrap(content);
+            let (_, _, max_y, _) = state.editor_scroll_metrics();
+            state.editor.scroll = state.editor.scroll.min(max_y);
             state.invalidate();
         }
     });
@@ -9537,7 +12847,7 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceTouch(
                         state.editor_scroll_metrics().2
                     } else {
                         (state.tree.doc.rows.len() as f32 * row_height(state.density)
-                            - state.height as f32)
+                            - state.tree_viewport_height())
                             .max(0.0)
                     };
                     let scroll = if state.tree.doc.rows.is_empty() {
@@ -9709,8 +13019,8 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorInsert(
     };
     let text: String = text.into();
     let result = with_surface(id, |state| {
-        state.insert(&text);
-        state.editor_state()
+        let delta = state.insert(&text);
+        state.delta_state(&delta)
     })
     .unwrap_or_default();
     to_java(&mut env, result)
@@ -9730,8 +13040,10 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorReplace(
         .map(String::from)
         .unwrap_or_default();
     let result = with_surface(id, |state| {
-        state.replace_range(start.max(0) as usize, end.max(0) as usize, &value);
-        state.editor_state()
+        let start_char = utf16_to_char_floor(&state.editor.text, start.max(0) as usize);
+        let end_char = utf16_to_char_ceil(&state.editor.text, end.max(0) as usize);
+        let delta = state.replace_range(start_char, end_char, &value);
+        state.delta_state(&delta)
     })
     .unwrap_or_default();
     to_java(&mut env, result)
@@ -9746,8 +13058,8 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorDelete(
     after: jint,
 ) -> jstring {
     let result = with_surface(id, |state| {
-        state.delete(before.max(0) as usize, after.max(0) as usize);
-        state.editor_state()
+        let delta = state.delete_utf16(before.max(0) as usize, after.max(0) as usize);
+        state.delta_state(&delta)
     })
     .unwrap_or_default();
     to_java(&mut env, result)
@@ -9809,10 +13121,8 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSelectio
 ) {
     let _ = with_surface(id, |state| {
         state.invalidate();
-        let chars: Vec<char> = state.editor.text.chars().collect();
-        let length = chars.len();
-        let start = snap_to_cluster_boundary(&chars, (start.max(0) as usize).min(length));
-        let end = snap_to_cluster_boundary(&chars, (end.max(0) as usize).min(length));
+        let start = snap_cluster_boundary_utf16(&state.editor.text, start.max(0) as usize);
+        let end = snap_cluster_boundary_utf16(&state.editor.text, end.max(0) as usize);
         state.editor.anchor = start;
         state.editor.selection = end;
     });
@@ -9951,6 +13261,41 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorState(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static ASSIGNMENT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn editor_max_scroll_centers_the_last_line_above_the_keyboard() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.viewport_height = 400;
+        state.editor.top_inset = 0.0;
+        state.editor.wrap_height = 1000.0;
+        state.editor.bottom_inset = 0.0;
+        // Keyboard hidden: the last line is lifted to the middle of the viewport.
+        assert!((state.editor_max_scroll() - 800.0).abs() < 0.01);
+        // Keyboard covers half the viewport: the last line reaches the middle
+        // of the remaining visible part, not its bottom edge.
+        state.editor.bottom_inset = 200.0;
+        assert!((state.editor_max_scroll() - 900.0).abs() < 0.01);
+        // A note that only fits without the keyboard becomes scrollable when
+        // the IME shrinks the visible area.
+        state.editor.wrap_height = 350.0;
+        state.editor.bottom_inset = 0.0;
+        assert_eq!(state.editor_max_scroll(), 0.0);
+        state.editor.bottom_inset = 200.0;
+        assert!((state.editor_max_scroll() - 250.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn property_link_target_reads_wikilinks() {
+        assert_eq!(property_link_target("[[Note]]").as_deref(), Some("Note"));
+        assert_eq!(
+            property_link_target("[[folder/Note|Alias]]").as_deref(),
+            Some("folder/Note"),
+        );
+        assert_eq!(property_link_target("Plain"), None);
+        assert_eq!(property_link_target("[[ ]]"), None);
+    }
 
     #[test]
     fn test_emoji_cluster_len() {
@@ -11162,6 +14507,78 @@ mod tests {
     }
 
     #[test]
+    fn many_links_wrap_the_property_row() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        let row_h = properties_metrics(state.font_px(), state.density).row_h;
+        state.editor.text =
+            "---
+aliases: [\"[[A]]\"]
+---
+Body
+".to_string();
+        state.mark_edited();
+        state.ensure_wrap(240.0);
+        assert_eq!(
+            wrap_row_height(&state, 1),
+            row_h,
+            "a short link fits one pill line"
+        );
+
+        state.editor.text = "---
+aliases: [\"[[Alpha One]]\", \"[[Beta Two]]\", \"[[Gamma Three]]\", \"[[Delta Four]]\"]
+---
+Body
+".to_string();
+        state.mark_edited();
+        state.ensure_wrap(240.0);
+        assert!(
+            wrap_row_height(&state, 1) > row_h * 1.5,
+            "many links wrap to several pill lines: {}",
+            wrap_row_height(&state, 1)
+        );
+    }
+
+    fn wrap_row_height(state: &SurfaceState, line: usize) -> f32 {
+        state
+            .editor
+            .wrap
+            .iter()
+            .find(|row| row.line == line)
+            .map(|row| row.height)
+            .unwrap_or(0.0)
+    }
+
+    #[test]
+    fn reading_mode_replaces_frontmatter_with_the_properties_panel() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---\ntitle: Note\ntags: a b\n---\nBody\n".to_string();
+        state.editor.preview = true;
+        state.mark_edited();
+        state.ensure_wrap(240.0);
+        let heading = wrap_row_height(&state, 0);
+        assert!(heading > 20.0, "the heading owns its own row");
+        assert!(wrap_row_height(&state, 1) > 20.0, "the title row is a widget row");
+        assert!(wrap_row_height(&state, 2) > 20.0, "the tags row is a widget row");
+        assert_eq!(
+            wrap_row_height(&state, 3),
+            0.0,
+            "the closing fence has no add row in preview"
+        );
+
+        state.editor.properties_collapsed = true;
+        state.editor.wrap_dirty = true;
+        state.ensure_wrap(240.0);
+        let collapsed = wrap_row_height(&state, 0);
+        assert!(
+            collapsed < heading,
+            "a collapsed panel keeps only its heading: {collapsed} < {heading}"
+        );
+        assert_eq!(wrap_row_height(&state, 1), 0.0, "collapsed rows take no space");
+    }
+
+    #[test]
     fn reading_mode_collapses_each_table_line_to_one_row() {
         let text = "| A | B |\n| --- | --- |\n| 1 | 2 |";
         let (starts, _) = line_starts(text);
@@ -11379,6 +14796,471 @@ mod tests {
             state.editor.wrap[caret_visual].start + caret_offset,
             10 + " // comment that wraps across rows".chars().count()
         );
+    }
+
+    #[test]
+    fn headings_scale_proportionally_and_gutter_can_hide() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "# Title\n## Subtitle\nBody".to_string();
+        state.editor.preview = true;
+        state.mark_edited();
+        state.ensure_model();
+
+        let h1_full = state.font_for_line(0);
+        let h2_full = state.font_for_line(1);
+        let body_full = state.font_for_line(2);
+        assert!(h1_full > h2_full && h2_full > body_full);
+
+        state.editor_font_dp = 15.0 * 0.78;
+        state.editor_line_dp = 22.0 * 0.78;
+        let h1_scaled = state.font_for_line(0);
+        let h2_scaled = state.font_for_line(1);
+        let body_scaled = state.font_for_line(2);
+        assert!(h1_scaled < h1_full && h2_scaled < h2_full && body_scaled < body_full);
+        assert!(h1_scaled > h2_scaled && h2_scaled > body_scaled);
+
+        let gutter_with_numbers = state.gutter_width();
+        assert!(gutter_with_numbers >= 24.0);
+        state.show_gutter = false;
+        assert_eq!(state.gutter_width(), 10.0);
+    }
+
+    #[test]
+    fn property_inline_edits_inserts_and_deletes_rows() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---\ntitle: Old\ntags: a b\n---\nBody\n".to_string();
+        state.mark_edited();
+        state.ensure_wrap(240.0);
+
+        assert!(state.apply_property(0, "title", "New").is_some());
+        assert_eq!(state.editor.text, "---\ntitle: New\ntags: a b\n---\nBody\n");
+
+        assert!(state.apply_property(-1, "count", "3").is_some());
+        assert_eq!(
+            state.editor.text,
+            "---\ntitle: New\ntags: a b\ncount: 3\n---\nBody\n"
+        );
+
+        state.delete_property_at(1);
+        assert_eq!(state.editor.text, "---\ntitle: New\ncount: 3\n---\nBody\n");
+
+        assert!(state.apply_property(9, "missing", "x").is_none());
+        assert!(state.apply_property(-1, "  ", "x").is_none());
+    }
+
+    #[test]
+    fn empty_frontmatter_keeps_the_add_row_in_live_preview() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---\n---\nBody\n".to_string();
+        state.mark_edited();
+        state.ensure_wrap(240.0);
+        assert!(wrap_row_height(&state, 0) > 20.0, "the heading stays");
+        assert!(
+            wrap_row_height(&state, 1) > 20.0,
+            "the closing fence carries the add row"
+        );
+
+        assert!(state.apply_property(-1, "title", "X").is_some());
+        assert_eq!(state.editor.text, "---\ntitle: X\n---\nBody\n");
+
+        state.editor.text = "---\n---\nBody\n".to_string();
+        state.mark_edited();
+        state.editor.preview = true;
+        state.ensure_wrap(240.0);
+        assert_eq!(
+            wrap_row_height(&state, 0),
+            0.0,
+            "preview hides an empty properties panel"
+        );
+    }
+
+    #[test]
+    fn add_then_update_replaces_the_new_property() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---
+---
+Body
+".to_string();
+        state.mark_edited();
+        state.ensure_wrap(240.0);
+        assert_eq!(state.apply_property(-1, "foo", ""), Some(0));
+        assert_eq!(state.editor.text, "---
+foo:
+---
+Body
+");
+        assert_eq!(state.apply_property(0, "foo", "bar"), Some(0));
+        assert_eq!(state.editor.text, "---
+foo: bar
+---
+Body
+");
+    }
+
+    fn selftest_ensure(state: &mut SurfaceState) {
+        let (_advance, _gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+    }
+
+    #[test]
+    fn tap_opens_inline_on_property_rows() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 1080, 2400, 2.75);
+        state.editor.language.clear();
+        state.editor.text =
+            "---
+num: 42
+text: 42
+flag: true
+---
+Body
+".to_string();
+        state.editor.preview = false;
+        state.editor.read_only = false;
+        state.mark_edited();
+        let (_advance, gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        let layout = property_row_layout(gutter, content, 2.75);
+        let visual = state
+            .editor
+            .wrap
+            .iter()
+            .position(|chunk| chunk.line == 1 && chunk.start == 0)
+            .expect("num row");
+        let y = state.editor.top_inset.round()
+            + state.editor.wrap_tops.get(visual).copied().unwrap_or(0.0)
+            + 10.0;
+        let action = state
+            .editor_code_tap(layout.key_x + 10.0, y)
+            .unwrap_or_else(|| "null".to_string());
+        let value: serde_json::Value = serde_json::from_str(&action).expect("action json");
+        assert_eq!(value["kind"], "properties_inline", "{action}");
+        assert_eq!(value["field"], "key");
+    }
+
+    #[test]
+    fn property_inline_payload_matches_the_painted_row() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---\ntitle: Note\n---\nBody\n".to_string();
+        state.mark_edited();
+        let (_advance, gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+
+        let payload = state
+            .property_inline_payload(0, "key", gutter, content)
+            .expect("key payload");
+        let value: serde_json::Value = serde_json::from_str(&payload).expect("json");
+        assert_eq!(value["kind"], "properties_inline");
+        assert_eq!(value["index"], 0);
+        assert_eq!(value["field"], "key");
+        assert_eq!(value["text"], "title");
+        assert!(value["width"].as_f64().unwrap() > 0.0);
+        assert!(value["height"].as_f64().unwrap() > 0.0);
+
+        let payload = state
+            .property_inline_payload(-1, "key", gutter, content)
+            .expect("add payload");
+        let value: serde_json::Value = serde_json::from_str(&payload).expect("json");
+        assert_eq!(value["isNew"], true);
+        assert_eq!(value["text"], "");
+    }
+
+    #[test]
+    fn move_property_swaps_adjacent_rows() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---
+a: 1
+b: 2
+c: 3
+---
+Body
+".to_string();
+        state.mark_edited();
+        selftest_ensure(&mut state);
+        assert!(state.move_property(0, 1));
+        assert_eq!(state.editor.text, "---
+b: 2
+a: 1
+c: 3
+---
+Body
+");
+        assert!(state.move_property(2, -1));
+        assert_eq!(state.editor.text, "---
+b: 2
+c: 3
+a: 1
+---
+Body
+");
+    }
+
+    #[test]
+    fn property_context_payload_points_at_the_long_pressed_row() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 1080, 2400, 2.75);
+        state.editor.language.clear();
+        state.editor.text = "---
+num: 42
+text: 42
+---
+Body
+".to_string();
+        state.mark_edited();
+        let (_advance, _gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        let visual = state
+            .editor
+            .wrap
+            .iter()
+            .position(|chunk| chunk.line == 1 && chunk.start == 0)
+            .expect("num row");
+        let y = state.editor.top_inset.round()
+            + state.editor.wrap_tops.get(visual).copied().unwrap_or(0.0)
+            + 10.0;
+        let payload = state
+            .property_context_payload(200.0, y)
+            .expect("context payload");
+        let value: serde_json::Value = serde_json::from_str(&payload).expect("json");
+        assert_eq!(value["kind"], "properties_context");
+        assert_eq!(value["index"], 0);
+        assert_eq!(value["key"], "num");
+        assert_eq!(value["type"], "number");
+    }
+
+    #[test]
+    fn add_property_creates_frontmatter_when_missing() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "# Title
+Body
+".to_string();
+        state.mark_edited();
+        selftest_ensure(&mut state);
+        assert!(state.ensure_frontmatter_block());
+        assert!(state.editor.text.starts_with("---
+---
+# Title"), "{}", state.editor.text);
+        assert!(state.editor.properties.is_some());
+        let text = state.editor.text.clone();
+        assert!(state.ensure_frontmatter_block());
+        assert_eq!(state.editor.text, text);
+    }
+
+    #[test]
+    fn show_source_reveals_the_yaml_block() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---
+a: 1
+---
+Body
+".to_string();
+        state.mark_edited();
+        selftest_ensure(&mut state);
+        assert!(state.show_properties_source());
+        assert!(state.editor.properties_reveal);
+        assert_eq!(state.editor.selection, state.editor.starts[1]);
+    }
+
+    #[test]
+    fn vault_types_override_the_inferred_type_and_flag_mismatches() {
+        let _guard = ASSIGNMENT_TEST_LOCK.lock().unwrap();
+        set_property_type_assignments("{\"title\":\"checkbox\",\"count\":\"number\"}");
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---\ntitle: Note\ncount: abc\n---\nBody\n".to_string();
+        state.mark_edited();
+        let (_advance, _gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        let properties = &state.editor.properties.as_ref().unwrap().properties;
+        assert_eq!(effective_property_type(&properties[0]), "checkbox");
+        assert!(property_type_warning(&properties[0]));
+        assert_eq!(effective_property_type(&properties[1]), "number");
+        assert!(property_type_warning(&properties[1]));
+        set_property_type_assignments("{}");
+    }
+
+    #[test]
+    fn rename_preserves_the_value_and_rejects_bad_keys() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text = "---\na: 1\nb: 2\n---\nBody\n".to_string();
+        state.mark_edited();
+        selftest_ensure(&mut state);
+        assert!(state.rename_property(0, "c"));
+        assert_eq!(state.editor.text, "---\nc: 1\nb: 2\n---\nBody\n");
+        assert!(!state.rename_property(0, "b"));
+        assert!(!state.rename_property(0, "   "));
+        assert_eq!(state.property_key_state("c", 0), 0);
+        assert_eq!(state.property_key_state("b", 0), 2);
+        assert_eq!(state.property_key_state("", 0), 1);
+    }
+
+    #[test]
+    fn type_menu_rewrites_the_yaml_spelling() {
+        let _guard = ASSIGNMENT_TEST_LOCK.lock().unwrap();
+        set_property_type_assignments("{}");
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 300, 400, 1.0);
+        state.editor.language.clear();
+        state.editor.text =
+            "---\ntitle: 42\ntags: [a, b]\nday: 2026-01-02\n---\nBody\n".to_string();
+        state.mark_edited();
+        let (_advance, gutter, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+
+        let payload = state
+            .property_type_payload(0, gutter, content)
+            .expect("type payload");
+        let value: serde_json::Value = serde_json::from_str(&payload).expect("json");
+        assert_eq!(value["kind"], "properties_type_menu");
+        assert_eq!(value["type"], "number");
+        assert_eq!(value["reserved"], false);
+        assert!(value["width"].as_f64().unwrap() > 0.0);
+
+        let today = "2026-12-18";
+        assert!(state.set_property_type(0, "text", today).is_some());
+        assert_eq!(
+            state.editor.text,
+            "---\ntitle: \"42\"\ntags: [a, b]\nday: 2026-01-02\n---\nBody\n"
+        );
+        assert_eq!(
+            state.editor.properties.as_ref().unwrap().properties[0].type_id(),
+            "text"
+        );
+
+        // Tags are reserved: they stay lists.
+        assert!(state.set_property_type(1, "text", today).is_none());
+        assert!(state.set_property_type(1, "list", today).is_some());
+
+        assert!(state.set_property_type(2, "checkbox", today).is_some());
+        assert_eq!(
+            state.editor.properties.as_ref().unwrap().properties[2].type_id(),
+            "checkbox"
+        );
+    }
+
+    fn editor_state_with(text: &str, width: usize, height: usize) -> SurfaceState {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), width, height, 1.0);
+        state.editor.language.clear();
+        state.editor.text = text.to_string();
+        state.mark_edited();
+        let (_, _, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        state
+    }
+
+    #[test]
+    fn snap_cluster_boundary_utf16_matches_full_conversion() {
+        for text in ["a❤️b", "a👨‍👩‍👧‍👦b", "привет", "😀😀"] {
+            let chars: Vec<char> = text.chars().collect();
+            let units: usize = text.chars().map(char::len_utf16).sum();
+            for unit in 0..=units {
+                let floor = utf16_to_char_floor(text, unit);
+                let expected = snap_to_cluster_boundary(&chars, floor.min(chars.len()));
+                assert_eq!(
+                    snap_cluster_boundary_utf16(text, unit),
+                    expected,
+                    "{text} unit={unit}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn chunked_tap_position_matches_full_scan_on_long_plain_line() {
+        let mut text = String::new();
+        while text.chars().count() < 130_000 {
+            text.push_str("слово ещё раз длинная строка ");
+        }
+        text.push_str("конец строки\nвторая строка");
+        let mut state = editor_state_with(&text, 360, 600);
+        state.editor.selection = state.editor.text.chars().count() / 2;
+        state.editor.anchor = state.editor.selection;
+        let (_, _, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        let max_scroll = state.editor_max_scroll();
+        state.editor.scroll = (max_scroll * 0.97).min(max_scroll);
+        state.editor.band_set = false;
+        for &y in &[60.0f32, 180.0, 320.0, 520.0] {
+            for &x in &[20.0f32, 120.0, 250.0] {
+                let chunked = state.editor_position_at(x, y);
+                let full = state.editor_position_at_full(x, y);
+                assert_eq!(chunked, full, "x={x} y={y}");
+            }
+        }
+    }
+
+    #[test]
+    fn chunked_tap_position_matches_full_scan_with_markup() {
+        let mut text = String::from("# Заголовок\n\n");
+        while text.chars().count() < 45_000 {
+            text.push_str("**жирный** и *курсив* и `код` [ссылка](url) 😀 ");
+        }
+        text.push('\n');
+        let mut state = editor_state_with(&text, 360, 600);
+        let line_start = state.editor.starts[2];
+        state.editor.selection = line_start + 700;
+        state.editor.anchor = state.editor.selection;
+        let (_, _, content) = state.editor_metrics();
+        state.ensure_wrap(content);
+        let max_scroll = state.editor_max_scroll();
+        state.editor.scroll = (max_scroll * 0.5).min(max_scroll);
+        state.editor.band_set = false;
+        for &y in &[80.0f32, 220.0, 460.0] {
+            for &x in &[20.0f32, 120.0, 250.0] {
+                let chunked = state.editor_position_at(x, y);
+                let full = state.editor_position_at_full(x, y);
+                assert_eq!(chunked, full, "x={x} y={y}");
+            }
+        }
+    }
+
+    fn assert_handle_json_close(fast: &serde_json::Value, full: &serde_json::Value, path: &str) {
+        match (fast, full) {
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                assert_eq!(a.len(), b.len(), "{path}");
+                for (key, value) in a {
+                    assert_handle_json_close(value, b.get(key).unwrap(), &format!("{path}.{key}"));
+                }
+            }
+            (serde_json::Value::Number(a), serde_json::Value::Number(b)) => {
+                assert!(
+                    (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 0.25,
+                    "{path}: {a} vs {b}"
+                );
+            }
+            _ => assert_eq!(fast, full, "{path}"),
+        }
+    }
+
+    #[test]
+    fn chunked_selection_handles_match_full_scan() {
+        let mut text = String::new();
+        while text.chars().count() < 130_000 {
+            text.push_str("слово ещё раз длинная строка ");
+        }
+        let mut state = editor_state_with(&text, 360, 600);
+        let caret = state.editor.text.chars().count() / 2;
+        state.editor.selection = caret;
+        state.editor.anchor = caret;
+        let fast: serde_json::Value =
+            serde_json::from_str(&state.editor_selection_handles()).unwrap();
+        let full: serde_json::Value =
+            serde_json::from_str(&state.editor_selection_handles_full()).unwrap();
+        assert_handle_json_close(&fast, &full, "caret");
+
+        state.editor.anchor = caret - 40;
+        state.editor.selection = caret + 90;
+        let fast: serde_json::Value =
+            serde_json::from_str(&state.editor_selection_handles()).unwrap();
+        let full: serde_json::Value =
+            serde_json::from_str(&state.editor_selection_handles_full()).unwrap();
+        assert_handle_json_close(&fast, &full, "selection");
     }
 }
 

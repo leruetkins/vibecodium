@@ -280,3 +280,121 @@
         assert_eq!(count_until_closing_fence(lines.iter().skip(1).copied()), Some(2));
         assert_eq!(count_until_closing_fence(lines.iter().skip(1).take(2).copied()), None);
     }
+
+    /// A far jump scans on a background thread; polling eventually yields the
+    /// same fence states as a one-shot scan, and the jump call itself returns
+    /// before the scan has covered the target.
+    #[test]
+    fn a_far_jump_scans_in_the_background_and_poll_finishes_it() {
+        let mut text = String::from("```rust\n");
+        for i in 0..(SYNC_SCAN_LINES + 20_000) {
+            text.push_str(&format!("let x{i} = {i};\n"));
+        }
+        text.push_str("```\nafter\n");
+        let rope = crop::Rope::from(text.as_str());
+        let (lines_total, target) = {
+            let index = LineIndex::new(&text);
+            (index.lines(), index.lines())
+        };
+
+        let mut checkpoints = CodeCheckpoints::new();
+        checkpoints.ensure_rope(&rope, target);
+        assert!(
+            checkpoints.scanning(),
+            "a jump past the sync budget must scan in the background"
+        );
+
+        let mut guard = 0;
+        while checkpoints.scanned_lines() < target && guard < 10_000 {
+            checkpoints.poll_rope(&rope);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            guard += 1;
+        }
+        assert!(
+            checkpoints.scanned_lines() >= target,
+            "background scan did not reach {target}/{lines_total} lines"
+        );
+        assert!(!checkpoints.scanning());
+
+        let lines: Vec<&str> = text.split('\n').collect();
+        let expected = analyze_code_blocks(&lines);
+        for line in (0..lines_total).step_by(997) {
+            let state = checkpoints
+                .state_at_rope(&rope, line)
+                .unwrap_or_else(|| panic!("line {line} was not resolved"));
+            let actual = CodeScanner::from_state(state).step(lines[line]);
+            assert_eq!(actual, expected[line], "state mismatch at line {line}");
+        }
+        let last = lines_total - 2;
+        let state = checkpoints.state_at_rope(&rope, last).unwrap();
+        let actual = CodeScanner::from_state(state).step(lines[last]);
+        assert_eq!(actual, expected[last], "closing fence must close the block");
+    }
+
+    #[test]
+    fn memchr_scan_rope_matches_code_scanner_on_edge_cases() {
+        let mut text = String::new();
+        for i in 0..2500 {
+            match i % 10 {
+                0 => text.push_str("plain line without fences\r\n"),
+                1 => text.push_str("inline ``` not a fence ``` here\n"),
+                2 => text.push_str("\u{00A0}  ```rust\r\n"),
+                3 => text.push_str("let v = \"```\";\n"),
+                4 => text.push_str("```\n"),
+                5 => text.push_str("  ```python\n"),
+                6 => text.push_str("    x = 1\r\n"),
+                7 => text.push_str("    ```\n"),
+                8 => text.push_str("```js\n"),
+                _ => text.push_str("```"),
+            }
+            if i % 10 == 9 {
+                text.push('\n');
+            }
+        }
+        // Trailing line without newline.
+        text.push_str("```");
+
+        let rope = crop::Rope::from(text.as_str());
+        let lines: Vec<&str> = text.split('\n').collect();
+        let expected = analyze_code_blocks(&lines);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::scan_rope(rope, 0, CodeScanState::default(), lines.len(), tx);
+
+        let mut cp_map = std::collections::HashMap::new();
+        cp_map.insert(0usize, CodeScanState::default());
+        let mut final_state = None;
+        let mut final_scanned = None;
+        while let Ok(msg) = rx.recv() {
+            match msg {
+                super::ScanBatch::Points(pts) => {
+                    for (line, st) in pts {
+                        cp_map.insert(line, st);
+                    }
+                }
+                super::ScanBatch::Done { scanned, cursor } => {
+                    final_scanned = Some(scanned);
+                    final_state = Some(cursor);
+                    break;
+                }
+            }
+        }
+        assert_eq!(final_scanned, Some(lines.len()));
+        assert!(cp_map.contains_key(&CHECKPOINT_LINES));
+        assert!(cp_map.contains_key(&(CHECKPOINT_LINES * 2)));
+
+        for (cp_line, cp_state) in cp_map {
+            let mut scanner = CodeScanner::new();
+            for line in &lines[..cp_line] {
+                scanner.step(line);
+            }
+            assert_eq!(cp_state, scanner.state(), "checkpoint mismatch at line {cp_line}");
+        }
+
+        let mut whole = CodeScanner::new();
+        for line in &lines {
+            whole.step(line);
+        }
+        assert_eq!(final_state, Some(whole.state()));
+        assert_eq!(expected.len(), lines.len());
+    }

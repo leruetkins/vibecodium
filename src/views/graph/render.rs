@@ -30,6 +30,21 @@ pub(crate) fn label_font_metrics(node_size: f32, scale: f32) -> (f32, f32) {
     (font_size, gap)
 }
 
+/// Native quarter-pixel label font sizes keep glyphs crisp at each step while
+/// bounding the set of sizes the glyph atlas has to cache.
+const LABEL_FONT_STEPS_PER_PX: f32 = 4.0;
+
+/// Quantizes `desired` to a quarter-pixel font size and returns it together with
+/// the `size_bucket` key used by the shaped-label cache.
+pub(super) fn quantize_label_font_size(desired: f32, min: f32) -> (f32, u8) {
+    let font_size =
+        ((desired * LABEL_FONT_STEPS_PER_PX).round() / LABEL_FONT_STEPS_PER_PX).max(min);
+    let size_bucket = (font_size * LABEL_FONT_STEPS_PER_PX)
+        .round()
+        .clamp(1.0, 255.0) as u8;
+    (font_size, size_bucket)
+}
+
 const TRANSITION_BUCKETS: usize = 21;
 
 fn edge_alpha_for_scale(scale: f32) -> f32 {
@@ -76,17 +91,51 @@ fn append_circle(builder: &mut PathBuilder, center: Point<Pixels>, r: f32) {
     builder.close();
 }
 
-pub(super) fn build_circles_path(circles: &[(Point<Pixels>, f32)]) -> Option<gpui::Path<Pixels>> {
-    if circles.is_empty() {
-        return None;
+/// Vertex count for a filled circle. Nodes are tiny at typical graph zoom, so
+/// a low-segment polygon looks identical to a curve but avoids lyon curve
+/// flattening and fill tessellation for every node on every frame.
+fn circle_segments(r: f32) -> usize {
+    if r <= 2.0 {
+        6
+    } else if r <= 5.0 {
+        8
+    } else if r <= 10.0 {
+        12
+    } else if r <= 24.0 {
+        16
+    } else {
+        24
     }
-    let mut builder = PathBuilder::fill();
+}
+
+pub(super) fn build_circles_path(circles: &[(Point<Pixels>, f32)]) -> Option<gpui::Path<Pixels>> {
+    let mut path: Option<gpui::Path<Pixels>> = None;
     for &(center, r) in circles {
-        if r > 0.1 {
-            append_circle(&mut builder, center, r);
+        if r <= 0.1 {
+            continue;
+        }
+        let cx: f32 = center.x.into();
+        let cy: f32 = center.y.into();
+        let segments = circle_segments(r);
+        let step = std::f32::consts::TAU / segments as f32;
+        let first = point(px(cx + r), px(cy));
+        let path = path.get_or_insert_with(|| gpui::Path::new(first));
+        let mut prev = first;
+        for i in 1..=segments {
+            let cur = if i == segments {
+                first
+            } else {
+                let (sin, cos) = (step * i as f32).sin_cos();
+                point(px(cx + r * cos), px(cy + r * sin))
+            };
+            path.push_triangle(
+                (center, prev, cur),
+                (point(0., 1.), point(0., 1.), point(0., 1.)),
+            );
+            prev = cur;
         }
     }
-    builder.build().ok()
+    path
 }
 
 pub(super) fn build_edges_path(
@@ -756,9 +805,10 @@ impl GraphFrame2D {
                 }
                 let size = positions.get(i).map(|p| p.size).unwrap_or(8.0);
                 let (base_font_size, gap) = label_font_metrics(size, scale);
-                let font_size = (base_font_size * state.params.label_scale).clamp(6.0, 32.0);
+                let desired_font_size =
+                    (base_font_size * state.params.label_scale).clamp(6.0, 32.0);
+                let (font_size, size_bucket) = quantize_label_font_size(desired_font_size, 6.0);
                 let font_scale = if scale < 1.0 { scale.sqrt().clamp(0.55, 1.0) } else { 1.0 };
-                let size_bucket = font_size.round().clamp(1.0, 255.0) as u8;
                 let in_group = group_set.contains(&idx_u32);
                 let force_show = hover_idx == Some(idx_u32)
                     || neighbor_set.contains(&idx_u32)
@@ -793,7 +843,6 @@ impl GraphFrame2D {
                         w
                     }
                 };
-
                 let line_h = font_size * 1.3;
                 let sx = f32::from(screen_pts[i].x) - text_w * 0.5;
                 let sy = f32::from(screen_pts[i].y) + screen_radii[i] + gap;
@@ -1028,23 +1077,29 @@ impl GraphFrame2D {
             }
         }
 
-        if self.label_alpha > 0.02 {
-            for (origin, line_h, shaped) in self.labels.into_iter().rev() {
-                let _ = shaped.paint(origin, px(line_h), window, cx);
+        let label_bounds = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: window.viewport_size(),
+        };
+        window.paint_layer(label_bounds, |window| {
+            if self.label_alpha > 0.02 {
+                for (origin, line_h, shaped) in self.labels.into_iter().rev() {
+                    let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+                }
             }
-        }
-        // Endpoint names and A/B letters always win over zoom-based fading.
-        for (origin, line_h, shaped) in self.selected_labels {
-            let _ = shaped.paint(origin, px(line_h), window, cx);
-        }
-        // Filter hits are always visible with the match highlighted.
-        for (origin, line_h, shaped) in self.search_labels {
-            let _ = shaped.paint(origin, px(line_h), window, cx);
-        }
-        // Handshake routes keep their titles and endpoint letters visible.
-        for (origin, line_h, shaped) in self.handshake_labels {
-            let _ = shaped.paint(origin, px(line_h), window, cx);
-        }
+            // Endpoint names and A/B letters always win over zoom-based fading.
+            for (origin, line_h, shaped) in self.selected_labels {
+                let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+            }
+            // Filter hits are always visible with the match highlighted.
+            for (origin, line_h, shaped) in self.search_labels {
+                let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+            }
+            // Handshake routes keep their titles and endpoint letters visible.
+            for (origin, line_h, shaped) in self.handshake_labels {
+                let _ = shaped.paint_without_layer(origin, px(line_h), window, cx);
+            }
+        });
     }
 }
 

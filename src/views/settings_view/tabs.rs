@@ -297,6 +297,19 @@ impl SettingsView {
                 cx,
             ),
             self.render_setting_row_with_id(
+                Some("ui.explorerPreview"),
+                &self.t("settings.ui.explorer_preview"),
+                Some(&self.t("settings.ui.explorer_preview_desc")),
+                div()
+                    .id("row-explorer-preview")
+                    .child(self.render_toggle_switch(config.ui.explorer_preview))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.ui.explorer_preview = !this.config.ui.explorer_preview;
+                        this.save_settings(cx);
+                    })),
+                cx,
+            ),
+            self.render_setting_row_with_id(
                 Some("ui.swapTabBarButtons"),
                 &self.t("settings.ui.swap_tab_bar_buttons"),
                 Some(&self.t("settings.ui.swap_tab_bar_buttons_desc")),
@@ -3922,7 +3935,7 @@ impl SettingsView {
     // Dropbox Sync Tab (Aquilum layout)
     // =========================================================================
 
-    fn sync_card(&self, title: &str, rows: Vec<gpui::Div>) -> gpui::Div {
+    pub(super) fn sync_card(&self, title: &str, rows: Vec<gpui::Div>) -> gpui::Div {
         let theme = &self.theme;
         let count = rows.len();
         let rows = rows.into_iter().enumerate().map(|(index, row)| {
@@ -3956,7 +3969,7 @@ impl SettingsView {
             )
     }
 
-    fn sync_row(&self, label: &str, hint: Option<&str>, control: impl IntoElement) -> gpui::Div {
+    pub(super) fn sync_row(&self, label: &str, hint: Option<&str>, control: impl IntoElement) -> gpui::Div {
         let theme = &self.theme;
         div()
             .flex()
@@ -4386,7 +4399,7 @@ impl SettingsView {
 
     pub(super) fn render_sync_tab(&self, window: &Window, cx: &Context<Self>) -> gpui::Div {
         let theme = &self.theme;
-        let (workspace, settings, status, large, size, last, due) = if let Some(app) = self.weak_app.upgrade() {
+        let (workspace, settings, status, large, size, last, due, errors) = if let Some(app) = self.weak_app.upgrade() {
             let app = app.read(cx);
             let settings = app
                 .state
@@ -4402,6 +4415,7 @@ impl SettingsView {
                 app.state.sync.size(),
                 app.state.sync.last(),
                 app.state.sync.due(),
+                app.state.sync.errors(),
             )
         } else {
             (
@@ -4412,6 +4426,7 @@ impl SettingsView {
                 Default::default(),
                 None,
                 None,
+                Vec::new(),
             )
         };
 
@@ -4534,6 +4549,9 @@ impl SettingsView {
         }
 
         let root = workspace.unwrap();
+        if !errors.is_empty() {
+            blocks.push(self.render_sync_errors_card(&errors));
+        }
         // The service keeps the last measured list; a large file moved to the
         // trash is gone from disk immediately, so the row must disappear
         // before the next sync pass refreshes the memory snapshot.
@@ -4730,6 +4748,8 @@ impl SettingsView {
             }
             blocks.push(self.sync_card(&self.t("settings.sync.ignored_title"), rows));
         }
+
+        blocks.push(self.render_sync_log_card(&root, settings.verbose_log, cx));
 
         div().flex().flex_col().gap_5().children(blocks)
     }

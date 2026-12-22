@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "Modo de grafo 3D",
-      "graph_3d_mode_desc": "Exibir o grafo de notas em perspectiva 3D. Arraste o fundo para girar, botão direito ou do meio para mover."
+      "graph_3d_mode_desc": "Exibir o grafo de notas em perspectiva 3D. Arraste o fundo para girar, botão direito ou do meio para mover.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Editor de redução",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Ocultar seções de links vazias",
           "desc": "Oculta as seções de links sem itens no painel combinado da barra lateral direita"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Mover o anexo para a pasta adequada",
     "no_matches": "Nenhuma correspondência",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Nenhum arquivo editado recentemente",
+    "recent_edited_files": "Editado recentemente",
+    "recent_edited_files_cleared": "Lista de arquivos editados recentemente limpa",
+    "recent_edited_only_off": "Filtro: todos os arquivos recentes",
+    "recent_edited_only_on": "Filtro: arquivos editados recentemente"
   },
   "tabs": {
     "fold_tabs": "Dobrar abas",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

@@ -391,8 +391,9 @@ impl AppView {
     /// Immediately dispatches writing of a dirty document to disk in the background,
     /// without blocking the UI thread.
     pub fn flush_document_now(&mut self, doc_id: crate::document_buffer::DocumentId, cx: &mut Context<Self>) {
-        let to_save = match self.state.documents.get(&doc_id) {
+        let to_save = match self.state.documents.get_mut(&doc_id) {
             Some(doc) if doc.is_dirty => {
+                doc.finish_disk_scan();
                 Some((doc.path.clone(), doc.rope.clone(), doc.title.clone(), doc.version, doc.disk_hash.clone()))
             }
             _ => None,
@@ -446,6 +447,8 @@ impl AppView {
                                     .unwrap_or_else(|| doc_path.to_string_lossy().into_owned());
                                 this.state.events.emit_vault(&crate::events::VaultEvent::Modify { path: rel_path });
                                 this.state.publish_snapshot();
+                                this.state.record_recent_edited_file(&doc_path);
+                                this.state.sync_and_save_recent_files();
                             }
                             crate::save_manager::CheckedWrite::Conflict { copy, disk_text } => {
                                 // Two-sided conflict protocol: our version is
@@ -587,7 +590,8 @@ impl AppView {
 
     pub fn apply_note_settings_for_path(&mut self, path: &Path) {
         self.table_layouts.borrow_mut().clear();
-        let mut restore_to = 0.0;
+        self.clear_properties_heights_for_leaf(Some(self.state.workspace.active_leaf));
+        let mut restore_to = 0.0_f64;
         if let Some(settings) = self.state.note_states.get(path).cloned() {
             self.edit_mode = settings.edit_mode;
             self.word_wrap = settings.word_wrap;
@@ -596,10 +600,10 @@ impl AppView {
                 view.source_mode = self.source_mode;
             }
             if settings.scroll_top > 0.0 {
-                self.set_editor_scroll_top(settings.scroll_top);
+                self.set_editor_scroll_top_f64(settings.scroll_top);
                 restore_to = settings.scroll_top;
             } else {
-                self.set_editor_scroll_top(0.0);
+                self.set_editor_scroll_top_f64(0.0);
             }
         } else {
             self.edit_mode = true;
@@ -622,8 +626,12 @@ impl AppView {
             .map(|d| d.path.as_path() == path)
             .unwrap_or(false)
         {
-            self.pending_editor_restore = Some(f64::from(restore_to));
-            self.need_reveal_cursor = true;
+            // Let `render()` center directly once `properties_scroll_prefix_h`
+            // is ready instead of painting one frame at `restore_to` first.
+            let _ = restore_to;
+            self.pending_editor_restore = None;
+            self.need_center_cursor = true;
+            self.need_reveal_cursor = false;
             // The note changed, so the handle still describes the old content:
             // arm the burst that repaints the scrollbar once it is measured.
             self.layout_settle_frames.set(SCROLL_SETTLE_FRAMES);
@@ -659,8 +667,7 @@ impl AppView {
             }
         }
 
-        let current_scroll = self.current_scroll_top();
-        self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
+        self.state.snapshot_active_note_settings(current_scroll_f64, self.edit_mode, self.word_wrap, self.source_mode);
         let sidebar_offset_y: f32 = self.sidebar_scroll_handle.offset().y.into();
         self.state.session.sidebar_scroll_top = sidebar_offset_y;
         self.state.session.sidebar_width = self.sidebar_width;
@@ -668,8 +675,10 @@ impl AppView {
         self.state.session.right_sidebar_width = self.right_sidebar_width;
         self.state.session.right_sidebar_collapsed = self.right_sidebar_collapsed;
         self.state.session.recent_files_sort_order = self.recent_files_sort_order;
+        self.state.session.recent_files_edited_only = self.recent_files_edited_only;
         self.state.session.recent_files = self.state.recent_files.clone();
         self.state.session.expanded_bookmark_groups = self.expanded_bookmark_groups.clone();
+        self.state.session.explorer_preview_header_actions = self.explorer_preview_header_actions;
         // Restored on the next launch by `AppView::new`.
         self.state.session.find_replace_open = self.find_bar.replace_open;
         if let Some(graph_scale) = self.current_graph_target_scale() {
@@ -836,6 +845,103 @@ impl AppView {
         }
     }
 
+    /// Polls background code-fence scans and marks windows dirty once the
+    /// checkpoint for their first line is available. Without this a window
+    /// built on a far jump would keep its provisional (default) code-block
+    /// state until the next unrelated repaint.
+    ///
+    /// Called from the 150 ms background loop in `main.rs`, like the search
+    /// and wiki polls.
+    pub fn poll_code_checkpoints(&mut self, cx: &mut Context<Self>) {
+        let crate::state::AppState {
+            ref mut documents,
+            ref mut views,
+            ..
+        } = self.state;
+        let mut changed = false;
+        for doc in documents.values_mut() {
+            let _ = doc.poll_code_checkpoints();
+        }
+        for view in views.values_mut() {
+            if view.checkpoint_pending {
+                let ready = documents
+                    .get(&view.doc_id)
+                    .is_some_and(|doc| doc.checkpoint_state_at(view.window.start_line).is_some());
+                if ready {
+                    view.checkpoint_pending = false;
+                    view.visual_cache_dirty = true;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Starts a lightweight 16 ms poll loop whenever any view is waiting for a
+    /// background code-fence checkpoint, so the window updates on the next
+    /// frame after the checkpoint lands instead of waiting up to 150 ms.
+    pub fn ensure_checkpoint_watch(&mut self, cx: &mut Context<Self>) {
+        if self.checkpoint_watch_active {
+            return;
+        }
+        if !self.state.views.values().any(|v| v.checkpoint_pending) {
+            return;
+        }
+        self.checkpoint_watch_active = true;
+        let entity = cx.weak_entity();
+        let mut async_cx = cx.to_async();
+        let background = cx.background_executor().clone();
+        cx.foreground_executor()
+            .spawn(async move {
+                loop {
+                    background.timer(std::time::Duration::from_millis(16)).await;
+                    let keep_going = entity
+                        .update(&mut async_cx, |this, cx| {
+                            this.poll_code_checkpoints(cx);
+                            let still_pending =
+                                this.state.views.values().any(|v| v.checkpoint_pending);
+                            if !still_pending {
+                                this.checkpoint_watch_active = false;
+                            }
+                            still_pending
+                        })
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            })
+            .detach();
+    }
+
+    /// Installs a finished background figure-number scan and repaints so a
+    /// numbered caption that appeared without a number gets it.
+    pub fn poll_caption_numbers(&mut self, cx: &mut Context<Self>) {
+        let ready = {
+            let pending = self.caption_numbers_pending.borrow();
+            match pending.as_ref() {
+                Some((doc_id, version, generation, rx)) => match rx.try_recv() {
+                    Ok(numbers) => Some((*doc_id, *version, *generation, numbers)),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Some((
+                        *doc_id,
+                        *version,
+                        *generation,
+                        std::sync::Arc::new(std::collections::HashMap::new()),
+                    )),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                },
+                None => None,
+            }
+        };
+        if let Some((doc_id, version, generation, numbers)) = ready {
+            *self.caption_numbers_cache.borrow_mut() = Some((doc_id, version, generation, numbers));
+            *self.caption_numbers_pending.borrow_mut() = None;
+            cx.notify();
+        }
+    }
+
     /// Polls the search worker for finished replies and applies the newest
     /// one per consumer.
     ///
@@ -862,6 +968,7 @@ impl AppView {
                     self.search_dialog.results = reply.results;
                     // Highlights follow the query these results answer.
                     self.search_dialog.results_query = reply.query;
+                    self.search_dialog.hovered_card = None;
                     self.search_dialog.selected_ix = self
                         .search_dialog
                         .selected_ix
@@ -1007,7 +1114,7 @@ impl AppView {
                 view.scroll_x = 0.0;
             }
         }
-        let current_scroll = self.current_scroll_top();
+        let current_scroll = self.current_scroll_top_f64();
         self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         cx.notify();
     }

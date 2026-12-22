@@ -797,7 +797,7 @@ impl GraphViewState {
     /// not suspend it: matches stay highlighted, and the draft's source and
     /// hovered target are lit on top of the search.
     pub(crate) fn search_active(&self) -> bool {
-        self.search.enabled && self.search.has_query()
+        self.search.enabled && self.search_has_query()
     }
 
     /// Whether any search field has text, regardless of the master switch.

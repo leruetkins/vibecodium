@@ -2,19 +2,49 @@ use super::*;
 
 impl AppView {
     pub(super) fn handle_editor_mouse_down(&mut self, click_x: f32, click_y: f32, shift: bool, alt: bool, click_count: usize, window: &Window, cx: &mut Context<Self>) {
+        let editor_rows_top_y = self.editor_rows_top_y();
+        let current_scroll_y = self.current_scroll_top_f64();
+        self.handle_editor_mouse_down_at(
+            click_x,
+            click_y,
+            shift,
+            alt,
+            click_count,
+            editor_rows_top_y,
+            current_scroll_y,
+            window,
+            cx,
+        );
+    }
+
+    /// Handles an editor click using geometry captured from the pane that was
+    /// painted before the event. Clicking an inactive split switches the active
+    /// leaf first while its scroll top and rows origin are still those of the
+    /// background frame, so the caret lands under the pointer on the first click.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn handle_editor_mouse_down_at(
+        &mut self,
+        click_x: f32,
+        click_y: f32,
+        shift: bool,
+        alt: bool,
+        click_count: usize,
+        editor_rows_top_y: f32,
+        current_scroll_y: f64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.mouse_down_pos = Some((click_x, click_y));
         self.mouse_drag_started = false;
         if self.state.active_doc_id().is_none() {
             return;
         }
 
-        let editor_rows_top_y = self.editor_rows_top_y();
         if click_y < editor_rows_top_y {
             return;
         }
         // f64: at the tail of a huge note an f32 scroll position is only good to
         // 16 px, which is enough to pick the neighbouring row.
-        let current_scroll_y = self.current_scroll_top_f64();
         let rel_y = f64::from(click_y) - f64::from(editor_rows_top_y) + current_scroll_y;
 
         let editor_font = self.editor_font_family();
@@ -192,7 +222,7 @@ impl AppView {
                     .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
                     .unwrap_or(0.0);
                 let row_content_top =
-                    view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
+                    view.doc_y_of_local_v_idx(target_v_idx) + f64::from(edge_top);
                 let x_in_row = click_x - active_start_x + tbl_scroll;
                 let column = row_layout.column_for_xy(
                     x_in_row,
@@ -244,6 +274,7 @@ impl AppView {
                         typography: &typography,
                         word_wrap,
                         wrap_cols,
+                        wrap_shaper: view.window.wrap_shaper.as_ref(),
                         reveal_markup: self.edit_mode && !self.ctrl_preview_selection && !self.source_mode,
                         reveal_all: view.reveal_all_line == Some(v.line_idx),
                     },
@@ -570,7 +601,7 @@ impl AppView {
                     .map(|_| crate::markdown::TABLE_EDGE_MARGIN)
                     .unwrap_or(0.0);
                 let row_content_top =
-                    view.above_h + view.window.height_index.top_of(target_v_idx) + f64::from(edge_top);
+                    view.doc_y_of_local_v_idx(target_v_idx) + f64::from(edge_top);
                 let x_in_row = pos_x - active_start_x + tbl_scroll;
                 let column = row_layout.column_for_xy(
                     x_in_row,

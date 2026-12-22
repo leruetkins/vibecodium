@@ -113,6 +113,20 @@ impl AppState {
                 }
             }
         }
+        if self.sidebar_preview_doc_id == Some(ev.doc) {
+            let ver = self.documents.get(&ev.doc).map(|d| d.version).unwrap_or(0);
+            if self.sidebar_preview_edits.len() < 256 {
+                self.sidebar_preview_edits
+                    .push((ev.doc, ver, note_edit.clone()));
+            } else {
+                self.sidebar_preview_edits.clear();
+            }
+        }
+        if !ev.ops.is_empty() {
+            if let Some(doc_path) = self.documents.get(&ev.doc).map(|d| d.path.clone()) {
+                self.record_recent_edited_file(&doc_path);
+            }
+        }
         // The plugin snapshot carries the buffer text: an edit (keyboard, undo,
         // another plugin) invalidates every synchronous editor getter.
         self.publish_snapshot();

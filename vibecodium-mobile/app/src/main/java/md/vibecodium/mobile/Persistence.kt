@@ -54,24 +54,70 @@ object TabStore {
 }
 
 object BookmarkStore {
-    fun load(context: Context, key: String): Set<String> {
-        val raw = prefs(context).getString("bookmarks:$key", null) ?: return emptySet()
+    private const val PREFIX = "bookmarks:"
+    private const val EXPANDED_PREFIX = "bookmark-groups:"
+
+    fun load(context: Context, key: String): Bookmarks {
+        val raw = prefs(context).getString(PREFIX + key, null) ?: return Bookmarks()
         return runCatching {
-            val array = JSONArray(raw)
-            buildSet {
-                for (index in 0 until array.length()) {
-                    add(array.getString(index))
-                }
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                // Legacy flat list: everything becomes a root bookmark.
+                Bookmarks(root = readPaths(JSONArray(trimmed)).distinct())
+            } else {
+                val json = JSONObject(trimmed)
+                val groupsArray = json.optJSONArray("groups") ?: JSONArray()
+                Bookmarks(
+                    root = readPaths(json.optJSONArray("root")).distinct(),
+                    groups = List(groupsArray.length()) { index ->
+                        val group = groupsArray.getJSONObject(index)
+                        BookmarkGroup(
+                            title = group.optString("title").ifBlank { "Folder" },
+                            paths = readPaths(group.optJSONArray("paths")).distinct(),
+                        )
+                    },
+                )
             }
+        }.getOrDefault(Bookmarks())
+    }
+
+    fun save(context: Context, key: String, bookmarks: Bookmarks) {
+        val groups = JSONArray()
+        for (group in bookmarks.groups) {
+            groups.put(
+                JSONObject()
+                    .put("title", group.title)
+                    .put("paths", JSONArray(group.paths)),
+            )
+        }
+        val json = JSONObject()
+            .put("root", JSONArray(bookmarks.root))
+            .put("groups", groups)
+        prefs(context).edit().putString(PREFIX + key, json.toString()).apply()
+    }
+
+    /** Bookmark group titles that stay expanded between launches. */
+    fun loadExpanded(context: Context, key: String): Set<String> {
+        val raw = prefs(context).getString(EXPANDED_PREFIX + key, null) ?: return emptySet()
+        return runCatching {
+            readPaths(JSONArray(raw)).filter { it.isNotBlank() }.toSet()
         }.getOrDefault(emptySet())
     }
 
-    fun save(context: Context, key: String, paths: Set<String>) {
-        val array = JSONArray()
-        for (path in paths) {
-            array.put(path)
+    fun saveExpanded(context: Context, key: String, titles: Set<String>) {
+        prefs(context).edit()
+            .putString(EXPANDED_PREFIX + key, JSONArray(titles.toList()).toString())
+            .apply()
+    }
+
+    private fun readPaths(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val path = array.optString(index)
+                if (path.isNotBlank()) add(path)
+            }
         }
-        prefs(context).edit().putString("bookmarks:$key", array.toString()).apply()
     }
 }
 
@@ -98,16 +144,120 @@ object FolderStore {
     }
 }
 
-/** One recently opened note and when it was last opened. */
-data class RecentEntry(val path: String, val openedAt: Long)
+/** One recent note and when it was last opened or edited. */
+data class RecentEntry(val path: String, val openedAt: Long = 0L, val editedAt: Long = 0L)
 
-/** Recently opened notes, most recent first, persisted per vault. */
+/**
+ * Recently opened and recently edited notes, most recent first, persisted per
+ * vault. The two lists are independent, matching the desktop client's Recent
+ * Files panel and its pencil toggle.
+ */
 object RecentStore {
-    private const val PREFIX = "recent:"
+    private const val OPENED_PREFIX = "recent:"
+    private const val EDITED_PREFIX = "edited:"
+    private const val EDITED_ONLY_KEY = "recentEditedOnly"
     private const val LIMIT = 50
 
-    fun load(context: Context, key: String): List<RecentEntry> {
-        val raw = prefs(context).getString(PREFIX + key, null) ?: return emptyList()
+    fun load(context: Context, key: String): List<RecentEntry> =
+        loadFrom(context, OPENED_PREFIX + key)
+
+    /** Recently edited notes, most recent first, persisted per vault. */
+    fun loadEdited(context: Context, key: String): List<RecentEntry> =
+        loadFrom(context, EDITED_PREFIX + key)
+
+    fun remember(context: Context, key: String, path: String): List<RecentEntry> =
+        rememberIn(context, OPENED_PREFIX + key, path, edited = false)
+
+    /** Records an edited or saved note in the recently edited list. */
+    fun rememberEdited(context: Context, key: String, path: String): List<RecentEntry> =
+        rememberIn(context, EDITED_PREFIX + key, path, edited = true)
+
+    fun rename(context: Context, key: String, oldPath: String, newPath: String): List<RecentEntry> =
+        mutate(context, OPENED_PREFIX + key) { entries ->
+            entries.map { if (it.path == oldPath) it.copy(path = newPath) else it }
+        }
+
+    fun renameEdited(context: Context, key: String, oldPath: String, newPath: String): List<RecentEntry> =
+        mutate(context, EDITED_PREFIX + key) { entries ->
+            entries.map { if (it.path == oldPath) it.copy(path = newPath) else it }
+        }
+
+    /** Rewrites recent entries for a folder rename, including its descendants. */
+    fun renameTree(context: Context, key: String, oldPath: String, newPath: String): List<RecentEntry> =
+        mutate(context, OPENED_PREFIX + key) { entries ->
+            entries.map { it.copy(path = renamePathUnder(it.path, oldPath, newPath)) }
+        }
+
+    fun renameTreeEdited(context: Context, key: String, oldPath: String, newPath: String): List<RecentEntry> =
+        mutate(context, EDITED_PREFIX + key) { entries ->
+            entries.map { it.copy(path = renamePathUnder(it.path, oldPath, newPath)) }
+        }
+
+    /** Drops one exact recent entry while keeping the rest. */
+    fun forget(context: Context, key: String, path: String): List<RecentEntry> =
+        mutate(context, OPENED_PREFIX + key) { entries -> entries.filterNot { it.path == path } }
+
+    fun forgetEdited(context: Context, key: String, path: String): List<RecentEntry> =
+        mutate(context, EDITED_PREFIX + key) { entries -> entries.filterNot { it.path == path } }
+
+    /** Drops recent entries for a deleted file or folder subtree. */
+    fun removeTree(context: Context, key: String, path: String): List<RecentEntry> =
+        mutate(context, OPENED_PREFIX + key) { entries ->
+            entries.filterNot { it.path == path || it.path.startsWith("$path/") }
+        }
+
+    fun removeTreeEdited(context: Context, key: String, path: String): List<RecentEntry> =
+        mutate(context, EDITED_PREFIX + key) { entries ->
+            entries.filterNot { it.path == path || it.path.startsWith("$path/") }
+        }
+
+    fun clear(context: Context, key: String) {
+        prefs(context).edit().remove(OPENED_PREFIX + key).apply()
+    }
+
+    fun clearEdited(context: Context, key: String) {
+        prefs(context).edit().remove(EDITED_PREFIX + key).apply()
+    }
+
+    /** Whether the Recent panel shows edited notes instead of opened ones. */
+    fun isEditedOnly(context: Context): Boolean =
+        prefs(context).getBoolean(EDITED_ONLY_KEY, false)
+
+    fun saveEditedOnly(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(EDITED_ONLY_KEY, value).apply()
+    }
+
+    private fun rememberIn(
+        context: Context,
+        storeKey: String,
+        path: String,
+        edited: Boolean,
+    ): List<RecentEntry> {
+        if (path.isBlank()) return loadFrom(context, storeKey)
+        val now = System.currentTimeMillis()
+        val entry = if (edited) {
+            RecentEntry(path, editedAt = now)
+        } else {
+            RecentEntry(path, openedAt = now)
+        }
+        val updated = (listOf(entry) + loadFrom(context, storeKey).filterNot { it.path == path })
+            .take(LIMIT)
+        saveTo(context, storeKey, updated)
+        return updated
+    }
+
+    private fun mutate(
+        context: Context,
+        storeKey: String,
+        block: (List<RecentEntry>) -> List<RecentEntry>,
+    ): List<RecentEntry> {
+        val updated = block(loadFrom(context, storeKey)).distinctBy { it.path }.take(LIMIT)
+        saveTo(context, storeKey, updated)
+        return updated
+    }
+
+    private fun loadFrom(context: Context, storeKey: String): List<RecentEntry> {
+        val raw = prefs(context).getString(storeKey, null) ?: return emptyList()
         return runCatching {
             val array = JSONArray(raw)
             buildList<RecentEntry> {
@@ -116,10 +266,18 @@ object RecentStore {
                     val entry = when (item) {
                         is JSONObject -> {
                             val path = item.optString("path")
-                            if (path.isNotBlank()) RecentEntry(path, item.optLong("openedAt")) else null
+                            if (path.isNotBlank()) {
+                                RecentEntry(
+                                    path = path,
+                                    openedAt = item.optLong("openedAt"),
+                                    editedAt = item.optLong("editedAt"),
+                                )
+                            } else {
+                                null
+                            }
                         }
 
-                        is String -> item.takeIf { it.isNotBlank() }?.let { RecentEntry(it, 0L) }
+                        is String -> item.takeIf { it.isNotBlank() }?.let { RecentEntry(it) }
                         else -> null
                     } ?: continue
                     if (this.none { it.path == entry.path }) add(entry)
@@ -128,63 +286,17 @@ object RecentStore {
         }.getOrDefault(emptyList())
     }
 
-    fun remember(context: Context, key: String, path: String): List<RecentEntry> {
-        if (path.isBlank()) return load(context, key)
-        val entry = RecentEntry(path, System.currentTimeMillis())
-        val updated = (listOf(entry) + load(context, key).filterNot { it.path == path }).take(LIMIT)
-        save(context, key, updated)
-        return updated
-    }
-
-    fun rename(context: Context, key: String, oldPath: String, newPath: String): List<RecentEntry> {
-        val updated = load(context, key)
-            .map { if (it.path == oldPath) it.copy(path = newPath) else it }
-            .distinctBy { it.path }
-            .take(LIMIT)
-        save(context, key, updated)
-        return updated
-    }
-
-    /** Rewrites recent entries for a folder rename, including its descendants. */
-    fun renameTree(context: Context, key: String, oldPath: String, newPath: String): List<RecentEntry> {
-        val updated = load(context, key)
-            .map { it.copy(path = renamePathUnder(it.path, oldPath, newPath)) }
-            .distinctBy { it.path }
-            .take(LIMIT)
-        save(context, key, updated)
-        return updated
-    }
-
-    /** Drops one exact recent entry while keeping the rest. */
-    fun forget(context: Context, key: String, path: String): List<RecentEntry> {
-        val updated = load(context, key).filterNot { it.path == path }.take(LIMIT)
-        save(context, key, updated)
-        return updated
-    }
-
-    /** Drops recent entries for a deleted file or folder subtree. */
-    fun removeTree(context: Context, key: String, path: String): List<RecentEntry> {
-        val updated = load(context, key)
-            .filterNot { it.path == path || it.path.startsWith("$path/") }
-            .take(LIMIT)
-        save(context, key, updated)
-        return updated
-    }
-
-    fun clear(context: Context, key: String) {
-        prefs(context).edit().remove(PREFIX + key).apply()
-    }
-
-    private fun save(context: Context, key: String, entries: List<RecentEntry>) {
+    private fun saveTo(context: Context, storeKey: String, entries: List<RecentEntry>) {
         val array = JSONArray()
         for (entry in entries) {
             array.put(
                 JSONObject()
                     .put("path", entry.path)
-                    .put("openedAt", entry.openedAt),
+                    .put("openedAt", entry.openedAt)
+                    .put("editedAt", entry.editedAt),
             )
         }
-        prefs(context).edit().putString(PREFIX + key, array.toString()).apply()
+        prefs(context).edit().putString(storeKey, array.toString()).apply()
     }
 }
 

@@ -1,10 +1,10 @@
+use super::Wake;
+use super::threads;
 use crate::speech::{self, Failure, Tier};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-
-use super::threads;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DownloadError {
@@ -34,7 +34,7 @@ impl Downloads {
         self.progress.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub(super) fn start(&self, root: PathBuf, tier: Tier, english: bool) -> Option<JoinHandle<()>> {
+    pub(super) fn start(&self, root: PathBuf, tier: Tier, english: bool, wake: Wake) -> Option<JoinHandle<()>> {
         if matches!(self.progress(), Progress::Running { .. }) {
             return None;
         }
@@ -42,6 +42,7 @@ impl Downloads {
         let (progress, cancel) = (Arc::clone(&self.progress), Arc::clone(&self.cancel));
         let set = move |value: Progress| {
             *progress.lock().unwrap_or_else(|e| e.into_inner()) = value;
+            wake();
         };
         set(Progress::Running { done: 0, total: speech::missing_bytes(&root, tier, english) });
         let job = move || {

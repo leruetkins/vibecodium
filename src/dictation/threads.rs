@@ -4,6 +4,7 @@ use std::thread::JoinHandle;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Work {
+    #[cfg_attr(not(test), allow(dead_code))]
     Background,
     Burst,
 }

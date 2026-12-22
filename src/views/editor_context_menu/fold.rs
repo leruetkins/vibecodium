@@ -5,7 +5,6 @@
 
 use gpui::Context;
 
-use crate::code_scan::SCAN_SLICE_LINES;
 use crate::document_buffer::DocumentBuffer;
 use crate::views::app_view::AppView;
 use crate::views::editor_context_menu::{item, ContextMenuState};
@@ -150,7 +149,7 @@ impl AppView {
 /// The scan is done in slices so a very large note is never copied into a
 /// single string; the checkpoints already hold the resume state.
 fn code_block_count(doc: &mut DocumentBuffer) -> usize {
-    while doc.scan_code_ahead(SCAN_SLICE_LINES) > 0 {}
+    doc.finish_code_checkpoints();
     let state = doc.code_checkpoints.cursor_state();
     state.block_id + usize::from(state.in_code_block)
 }

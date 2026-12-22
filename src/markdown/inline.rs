@@ -56,7 +56,7 @@ pub(crate) fn is_escapable_punctuation(c: char) -> bool {
 /// runs up to whitespace, and trailing sentence punctuation (plus an unbalanced
 /// closing paren) stays outside the link.
 pub(crate) fn scan_bare_url(s: &str) -> Option<usize> {
-    const PREFIXES: [&str; 3] = ["https://", "http://", "www."];
+    const PREFIXES: [&str; 4] = ["https://", "http://", "www.", "vibecodium://"];
     if !PREFIXES.iter().any(|prefix| s.starts_with(prefix)) {
         return None;
     }
@@ -72,7 +72,11 @@ pub(crate) fn scan_bare_url(s: &str) -> Option<usize> {
             break;
         }
     }
-    let host = s[..end]
+    let candidate = &s[..end];
+    if let Some(rest) = candidate.strip_prefix("vibecodium://") {
+        return (!rest.is_empty()).then_some(end);
+    }
+    let host = candidate
         .trim_start_matches("https://")
         .trim_start_matches("http://");
     (host.contains('.') && !host.starts_with('.')).then_some(end)

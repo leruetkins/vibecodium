@@ -576,7 +576,9 @@ pub(crate) fn render_syntax_spans(
 
                     if show_icon {
                         let clean = crate::markdown::clean_link_url(&url);
-                        let external = clean.starts_with("http://")
+                        let is_app_url = crate::ipc::is_vibecodium_url(&clean);
+                        let external = is_app_url
+                            || clean.starts_with("http://")
                             || clean.starts_with("https://")
                             || clean.starts_with("mailto:");
                         let internal = !external
@@ -585,7 +587,9 @@ pub(crate) fn render_syntax_spans(
                         // Ctrl+Shift turns an internal link into a card, so its
                         // arrow is replaced by the card's plain square. A
                         // missing note gets the square with a plus (create).
-                        let icon = if internal && hovered_link_missing {
+                        let icon = if is_app_url {
+                            icons::ICON_SETTINGS
+                        } else if internal && hovered_link_missing {
                             icons::ICON_CARD_PLUS
                         } else if internal && ctrl_shift_held {
                             icons::ICON_CARD

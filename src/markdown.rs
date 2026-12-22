@@ -27,6 +27,9 @@ pub use list::*;
 pub use quote::*;
 mod paint;
 pub use paint::*;
+mod wrap_shape;
+pub use wrap_shape::*;
+pub(crate) use wrap_shape::row_prefix_geometry;
 mod frontmatter;
 pub use frontmatter::*;
 

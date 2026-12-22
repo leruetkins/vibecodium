@@ -104,7 +104,9 @@
       "theme_compat_card": "Compatibility",
       "theme_notes": "Theme notes",
       "graph_3d_mode": "Chế độ đồ thị 3D",
-      "graph_3d_mode_desc": "Hiển thị đồ thị ghi chú ở góc nhìn 3D. Kéo vùng trống để xoay, kéo chuột phải hoặc giữa để di chuyển."
+      "graph_3d_mode_desc": "Hiển thị đồ thị ghi chú ở góc nhìn 3D. Kéo vùng trống để xoay, kéo chuột phải hoặc giữa để di chuyển.",
+      "explorer_preview": "File preview",
+      "explorer_preview_desc": "Show a read-only card under the file tree: a single click previews a note, a double click opens it in the editor."
     },
     "editor": {
       "title": "Trình chỉnh sửa đánh dấu",
@@ -499,6 +501,10 @@
         "hideEmptyLinkSections": {
           "title": "Ẩn các mục liên kết trống",
           "desc": "Ẩn các mục liên kết không có bản ghi trong bảng hợp nhất ở thanh bên phải"
+        },
+        "explorerPreview": {
+          "desc": "Read-only note card under the file tree; single click previews, double click opens the editor",
+          "title": "File Preview"
         }
       },
       "editor": {
@@ -694,7 +700,13 @@
       "unit_mb": "MB",
       "unit_gb": "GB",
       "unit_tb": "TB",
-      "decimal_separator": "."
+      "decimal_separator": ".",
+      "errors_title": "Last sync errors",
+      "log_file": "Log file",
+      "log_title": "Sync log",
+      "verbose_log": "Detailed sync log",
+      "verbose_log_desc": "Write sync decisions, hashes, timestamps and conflict details to the log file.",
+      "open_log": "Open log"
     },
     "folder_hierarchy": {
       "back": "Back to core plugins",
@@ -842,7 +854,12 @@
     "move_attachments": "Di chuyển tệp đính kèm vào thư mục thích hợp",
     "no_matches": "Không có kết quả phù hợp",
     "build_folder_hierarchy": "Build hierarchy from this folder",
-    "remove_folder_hierarchy": "Remove hierarchy links here"
+    "remove_folder_hierarchy": "Remove hierarchy links here",
+    "no_recent_edited_files": "Không có tập tin được chỉnh sửa gần đây",
+    "recent_edited_files": "Đã chỉnh sửa gần đây",
+    "recent_edited_files_cleared": "Đã xóa danh sách tệp đã chỉnh sửa gần đây",
+    "recent_edited_only_off": "Bộ lọc: tất cả các tập tin gần đây",
+    "recent_edited_only_on": "Bộ lọc: các tập tin được chỉnh sửa gần đây"
   },
   "tabs": {
     "fold_tabs": "Tab gấp",
@@ -1535,6 +1552,7 @@
       "thu": "Th",
       "tue": "Tu",
       "wed": "We"
-    }
+    },
+    "add_entry": "Add entry"
   }
 }

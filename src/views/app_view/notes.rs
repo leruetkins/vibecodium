@@ -158,18 +158,21 @@ impl AppView {
         self.create_new_note_placed(window, cx, false);
     }
 
-    /// Opens today's note: resolves the configured name format and folder,
-    /// creates the file when it does not exist yet, and focuses it either way.
+    /// Opens today's note: creates it when missing with a time heading on the
+    /// first body line, or opens the existing file and appends a new time
+    /// section separated by two blank lines at the bottom.
     pub(crate) fn open_daily_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.config.daily_notes.enabled {
             return;
         }
         let now = time::OffsetDateTime::now_local()
             .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-        self.open_or_create_daily_note_at(now, window, cx);
+        self.open_or_create_daily_note_at(now, true, window, cx);
     }
 
     /// Opens or creates the daily note for a specific calendar `date`.
+    /// When `date` is today, behaves like [`open_daily_note`]; other dates
+    /// open without appending a timestamp entry.
     pub(crate) fn open_or_create_daily_note_for_date(
         &mut self,
         date: time::Date,
@@ -178,12 +181,30 @@ impl AppView {
     ) {
         let now = time::OffsetDateTime::now_local()
             .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-        self.open_or_create_daily_note_at(now.replace_date(date), window, cx);
+        let is_today = date == now.date();
+        self.open_or_create_daily_note_at(now.replace_date(date), is_today, window, cx);
+    }
+
+    /// Opens an existing daily note for today and appends a new timestamp entry
+    /// at the bottom, positioning the caret on the following line.
+    pub(crate) fn open_existing_daily_note_with_entry(
+        &mut self,
+        path: PathBuf,
+        now: time::OffsetDateTime,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_note(path.clone(), true, window, cx);
+        let target_doc_id = self.state.find_document_by_path(&path);
+        if target_doc_id.is_some() && self.state.active_doc_id() == target_doc_id {
+            self.focus_daily_note_at_bottom(true, now, window, cx);
+        }
     }
 
     fn open_or_create_daily_note_at(
         &mut self,
         target_dt: time::OffsetDateTime,
+        is_today: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -193,14 +214,14 @@ impl AppView {
 
         let dir = crate::settings::vault_relative_path(&root, &settings.folder);
         if let Err(error) = std::fs::create_dir_all(&dir) {
-            eprintln!("[daily-note] не удалось создать папку {}: {error}", dir.display());
+            eprintln!("[daily-note] failed to create folder {}: {error}", dir.display());
             return;
         }
 
         let path = dir.join(format!("{stem}.md"));
         if !path.exists() {
             let template = settings.template.trim();
-            let content = if template.is_empty() {
+            let mut content = if template.is_empty() {
                 String::new()
             } else {
                 let template_path = crate::settings::vault_relative_path(&root, template);
@@ -220,21 +241,108 @@ impl AppView {
                     }
                     Err(error) => {
                         eprintln!(
-                            "[daily-note] не удалось прочитать шаблон {}: {error}",
+                            "[daily-note] failed to read template {}: {error}",
                             template_path.display()
                         );
                         String::new()
                     }
                 }
             };
+            if is_today {
+                if content.trim().is_empty() {
+                    let heading = crate::settings::format_daily_time_heading(
+                        &self.config.templates.time_format,
+                        target_dt,
+                    );
+                    content = format!("{heading}\n");
+                } else if !content.ends_with('\n') {
+                    content.push('\n');
+                }
+            }
             if let Err(error) = std::fs::write(&path, content) {
-                eprintln!("[daily-note] не удалось создать {}: {error}", path.display());
+                eprintln!("[daily-note] failed to create {}: {error}", path.display());
                 return;
             }
             self.state.apply_folder_hierarchy_on_note_created(&path);
             self.state.reload_file_tree();
+            self.sync_calendar_notes_index();
+            self.select_note(path, true, window, cx);
+            if is_today {
+                self.focus_daily_note_at_bottom(false, target_dt, window, cx);
+            } else {
+                self.sync_calendar_preview();
+            }
+        } else if is_today {
+            self.open_existing_daily_note_with_entry(path, target_dt, window, cx);
+        } else {
+            self.select_note(path, true, window, cx);
         }
-        self.select_note(path, true, window, cx);
+    }
+
+    fn focus_daily_note_at_bottom(
+        &mut self,
+        append_entry: bool,
+        now: time::OffsetDateTime,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_mode = true;
+        if let Some(view) = self.state.active_view_mut() {
+            view.source_mode = self.source_mode;
+        }
+        if append_entry {
+            let heading = crate::settings::format_daily_time_heading(
+                &self.config.templates.time_format,
+                now,
+            );
+            let did_edit = if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
+                let (range, new_text, new_cursor) = compute_daily_entry_edit(doc, &heading);
+                if doc.slice_to_string(range.clone()) == new_text {
+                    view.cursor_offset = doc.len();
+                    view.selection_anchor = None;
+                    view.block_selection = None;
+                    false
+                } else {
+                    let (_, note_edit, edit_event) =
+                        view.replace_range(doc, range, new_text, new_cursor);
+                    view.visual_cache_dirty = true;
+                    self.state.dispatch_edit_event(&edit_event, &note_edit);
+                    true
+                }
+            } else {
+                false
+            };
+            if did_edit {
+                self.properties_state.doc_cache.borrow_mut().take();
+                self.schedule_auto_save(cx);
+            }
+            self.sync_calendar_preview();
+        } else if let Some(doc_len) = self.state.active_document().map(|d| d.len()) {
+            self.state.active_set_cursor_offset(doc_len);
+            self.sync_calendar_preview();
+        }
+
+        self.clamp_cursor_past_hidden_frontmatter();
+        self.pending_editor_restore = None;
+        self.need_center_cursor = false;
+        self.refresh_view_after_cursor_move();
+
+        let total_h = self.state.active_view().map(|v| v.total_height()).unwrap_or(0.0);
+        let window_h = f32::from(window.viewport_size().height);
+        let (_, _, max_scroll, _) = self.editor_scroll_metrics(total_h, window_h);
+        if max_scroll > 0.0 {
+            self.set_editor_scroll_top_f64(max_scroll);
+            if let Some((view, doc)) = self.state.active_view_and_doc_mut() {
+                view.viewport.offset = view.line_at_doc_y(doc.line_index.lines(), max_scroll);
+            }
+        }
+
+        self.scroll_cursor_horizontally_into_view(window.text_system(), window.scale_factor());
+        self.need_reveal_cursor = true;
+        self.layout_settle_frames.set(SCROLL_SETTLE_FRAMES);
+        window.focus(&self.focus_handle);
+        self.reset_editor_cursor_blink(cx);
+        cx.notify();
     }
 
     /// Same as [`create_new_note`], but the new tab opens first in the tab
@@ -247,7 +355,7 @@ impl AppView {
     pub(super) fn create_new_note_placed(&mut self, window: &mut Window, cx: &mut Context<Self>, at_front: bool) {
         self.commit_title_rename_internal();
         self.flush_active_note_now(cx);
-        let current_scroll = self.current_scroll_top();
+        let current_scroll = self.current_scroll_top_f64();
         self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         let created = if at_front {
             self.state.create_new_note_at_front()
@@ -301,9 +409,27 @@ impl AppView {
             self.select_empty_tab(path, center_in_sidebar, window, cx);
             return;
         }
+        // Re-selecting the already-active note from Explorer or Recent Files
+        // must not reset scroll, drop its measured properties height, or jump.
+        if !new_tab
+            && self
+                .state
+                .active_document()
+                .is_some_and(|d| d.path == path)
+        {
+            self.active_center_leaf = None;
+            self.state.reveal_path_in_tree(&path);
+            if center_in_sidebar {
+                self.need_scroll_sidebar_to_active.set(true);
+            }
+            window.focus(&self.focus_handle);
+            self.reset_editor_cursor_blink(cx);
+            cx.notify();
+            return;
+        }
         self.commit_title_rename_internal();
         self.flush_active_note_now(cx);
-        let current_scroll = self.current_scroll_top();
+        let current_scroll = self.current_scroll_top_f64();
         self.state.snapshot_active_note_settings(current_scroll, self.edit_mode, self.word_wrap, self.source_mode);
         let sidebar_offset_y: f32 = self.sidebar_scroll_handle.offset().y.into();
         self.state.session.sidebar_scroll_top = sidebar_offset_y;
@@ -417,5 +543,138 @@ impl AppView {
         }
         self.state.save_session_state();
         cx.notify();
+    }
+}
+
+/// Computes `(byte_range, replacement, new_cursor)` to append a new time
+/// heading at the bottom of an existing daily note.
+///
+/// When the last `## ` heading in the body already matches `heading`, no
+/// duplicate heading is inserted — a single trailing newline is ensured so
+/// the caret moves onto a fresh line below the existing text. Otherwise,
+/// trailing empty lines are normalized to two blank lines before `heading`,
+/// with a trailing newline so the caret lands right below `heading`. When the
+/// body (after optional frontmatter) is empty, `heading` is placed on its
+/// first line without extra leading blank lines.
+pub(crate) fn compute_daily_entry_edit(
+    doc: &crate::document_buffer::DocumentBuffer,
+    heading: &str,
+) -> (std::ops::Range<usize>, String, usize) {
+    let doc_len = doc.len();
+    let total_lines = doc.line_index.lines();
+    let fm_end = crate::markdown::frontmatter_end_line_from_doc(doc);
+    let body_start_line = fm_end.map(|end| end + 1).unwrap_or(0);
+
+    let last_non_empty_line = (body_start_line..total_lines)
+        .rev()
+        .find(|&line| !doc.line_text(line).trim().is_empty());
+
+    let last_h2_matches = (body_start_line..total_lines)
+        .rev()
+        .find_map(|line| {
+            let text = doc.line_text(line);
+            let trimmed = text.trim();
+            trimmed.starts_with("## ").then(|| trimmed == heading)
+        })
+        .unwrap_or(false);
+
+    let (replace_start, new_text) = match last_non_empty_line {
+        Some(last_line) => {
+            let line_start = doc.line_start_byte(last_line);
+            let line_str = doc.line_text(last_line);
+            let replace_start = line_start + line_str.trim_end_matches('\r').len();
+            if last_h2_matches {
+                (replace_start, "\n".to_string())
+            } else {
+                (replace_start, format!("\n\n\n{heading}\n"))
+            }
+        }
+        None => match fm_end {
+            Some(end_line) if end_line + 1 < total_lines => {
+                (doc.line_start_byte(end_line + 1), format!("{heading}\n"))
+            }
+            Some(_) => (doc_len, format!("\n{heading}\n")),
+            None => (0, format!("{heading}\n")),
+        },
+    };
+    let new_cursor = replace_start + new_text.len();
+    (replace_start..doc_len, new_text, new_cursor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_daily_entry_edit;
+    use crate::document_buffer::DocumentBuffer;
+    use crate::workspace::session_core::DocumentId;
+    use std::path::PathBuf;
+
+    fn apply_entry(initial: &str, heading: &str) -> (String, usize, bool) {
+        let mut doc = DocumentBuffer::new(
+            DocumentId(uuid::Uuid::nil()),
+            PathBuf::from("today.md"),
+            "today".to_string(),
+            initial.to_string(),
+            1,
+        );
+        let (range, repl, cursor) = compute_daily_entry_edit(&doc, heading);
+        let changed = doc.slice_to_string(range.clone()) != repl;
+        if changed {
+            let removed = doc.slice_to_string(range.clone());
+            doc.record_change(range.start, removed, repl, 0, cursor, None);
+        }
+        assert_eq!(cursor, doc.len());
+        (doc.content(), cursor, changed)
+    }
+
+    #[test]
+    fn appends_two_blank_lines_after_non_empty_body() {
+        let (out, cursor, changed) = apply_entry("## 09:00\nПервая запись", "## 14:30");
+        assert!(changed);
+        assert_eq!(out, "## 09:00\nПервая запись\n\n\n## 14:30\n");
+        assert_eq!(cursor, out.len());
+    }
+
+    #[test]
+    fn normalizes_existing_trailing_newlines_and_crlf() {
+        let (out_one_nl, _, _) = apply_entry("## 09:00\nЗаметка\n", "## 14:30");
+        assert_eq!(out_one_nl, "## 09:00\nЗаметка\n\n\n## 14:30\n");
+
+        let (out_many_nl, _, _) = apply_entry("## 09:00\nЗаметка\n\n\n\n", "## 14:30");
+        assert_eq!(out_many_nl, "## 09:00\nЗаметка\n\n\n## 14:30\n");
+
+        let (out_crlf, _, _) = apply_entry("## 09:00\r\nЗаметка\r\n", "## 14:30");
+        assert_eq!(out_crlf, "## 09:00\r\nЗаметка\n\n\n## 14:30\n");
+    }
+
+    #[test]
+    fn skips_duplicate_heading_when_last_time_matches() {
+        let (out_no_nl, cursor, changed) = apply_entry("## 09:00\nПервая запись", "## 09:00");
+        assert!(changed);
+        assert_eq!(out_no_nl, "## 09:00\nПервая запись\n");
+        assert_eq!(cursor, out_no_nl.len());
+
+        let (out_with_nl, _, changed_nl) = apply_entry("## 09:00\n", "## 09:00");
+        assert!(!changed_nl);
+        assert_eq!(out_with_nl, "## 09:00\n");
+
+        let (out_subh, _, changed_subh) =
+            apply_entry("## 09:00\n### Детали\nТекст", "## 09:00");
+        assert!(changed_subh);
+        assert_eq!(out_subh, "## 09:00\n### Детали\nТекст\n");
+
+        let (out_other_h2, _, _) = apply_entry("## 09:00\n## Итоги\nТекст", "## 09:00");
+        assert_eq!(out_other_h2, "## 09:00\n## Итоги\nТекст\n\n\n## 09:00\n");
+    }
+
+    #[test]
+    fn inserts_on_first_body_line_when_body_is_empty() {
+        let (out_empty, _, _) = apply_entry("", "## 09:00");
+        assert_eq!(out_empty, "## 09:00\n");
+
+        let (out_fm_nl, _, _) = apply_entry("---\ntags: [a]\n---\n\n", "## 09:00");
+        assert_eq!(out_fm_nl, "---\ntags: [a]\n---\n## 09:00\n");
+
+        let (out_fm_no_nl, _, _) = apply_entry("---\ntags: [a]\n---", "## 09:00");
+        assert_eq!(out_fm_no_nl, "---\ntags: [a]\n---\n## 09:00\n");
     }
 }
