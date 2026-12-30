@@ -494,6 +494,7 @@ impl AppView {
 
     /// Renders the right sidebar container (Obsidian-style).
     pub fn render_right_sidebar(&self, theme: &Theme, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        crate::perf::RedrawCounters::record(&crate::perf::REDRAW.right_sidebar);
         let line_px = crate::snap::frame_border_px(window.scale_factor());
         let win_w: f32 = window.viewport_size().width.into();
         let (_, right_w) = self.effective_sidebar_widths(win_w);

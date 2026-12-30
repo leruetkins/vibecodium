@@ -671,6 +671,119 @@ and more filler text
     /// file the worker writes (a copied path pointing elsewhere is useless),
     /// and follow a vault switch.
     #[test]
+    fn tag_search_index_skips_plain_word_files_without_reading_them() {
+        let dir = tmp_dir("tag_index_skip");
+        let tagged = write_tmp(&dir, "tagged.md", "note with #rust tag\n");
+        let plain = write_tmp(&dir, "plain.md", "rust rust rust without hash\n");
+        let files = vec![tagged.clone(), plain.clone()];
+
+        let mut builder = Builder::with_base(Index::empty(Some(dir.clone())), Some(dir.clone()));
+        builder.sync(&files);
+        while builder.step(10) {}
+        let index = builder.take_index();
+
+        let mut cache = SearchContentCache::new();
+        let params = GotoSearchParams {
+            case_sensitive: false,
+            rel_base: Some(dir.as_path()),
+            cancel: Default::default(),
+        };
+        let results = crate::views::goto_search::search_with_index(
+            &files,
+            "#rust",
+            crate::views::goto_search::SearchOp::Tag,
+            &params,
+            50,
+            &mut cache,
+            &index,
+            64,
+            8,
+            Bm25::from_settings(&settings().get_config().analysis.bm25f_params),
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].path, tagged);
+        assert!(cache.contains(&tagged), "tagged candidate is verified");
+        assert!(
+            !cache.contains(&plain),
+            "plain-word file must never be read from disk during tag search"
+        );
+
+        // Case-sensitive tag search must also use the `#tag` index filter.
+        let mut cs_cache = SearchContentCache::new();
+        let cs_params = GotoSearchParams {
+            case_sensitive: true,
+            rel_base: Some(dir.as_path()),
+            cancel: Default::default(),
+        };
+        let cs_results = crate::views::goto_search::search_with_index(
+            &files,
+            "#Rust",
+            crate::views::goto_search::SearchOp::Tag,
+            &cs_params,
+            50,
+            &mut cs_cache,
+            &index,
+            64,
+            8,
+            Bm25::from_settings(&settings().get_config().analysis.bm25f_params),
+        );
+        assert!(cs_results.is_empty());
+        assert!(
+            !cs_cache.contains(&plain),
+            "case-sensitive tag search must still skip plain-word files"
+        );
+    }
+
+    #[test]
+    fn tag_search_finds_frontmatter_and_inline_with_exact_count() {
+        let dir = tmp_dir("tag_index");
+        let fm_and_body = write_tmp(
+            &dir,
+            "tagged.md",
+            "---\ntags:\n  - rust\n---\nplain rust rust rust and #rust\n",
+        );
+        let plain_only = write_tmp(&dir, "plain.md", "just rust rust rust without any tag\n");
+        let worker = SearchWorker::spawn(Some(dir.clone()), settings());
+        worker.set_files(vec![fm_and_body.clone(), plain_only]);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let reply = loop {
+            worker.ask(SearchRequest {
+                consumer: SearchConsumer::Panel,
+                seq: 1,
+                query: "#rust".into(),
+                op: crate::views::goto_search::SearchOp::Tag,
+                case_sensitive: false,
+                limit: 50,
+            });
+            let r = wait_reply(&worker);
+            if r.index_progress.is_none() {
+                break r;
+            }
+            assert!(std::time::Instant::now() < deadline, "build never settled");
+        };
+
+        assert_eq!(reply.results.len(), 1, "only tagged note must match");
+        let hit = &reply.results[0];
+        assert_eq!(hit.path, fm_and_body);
+        assert_eq!(
+            hit.match_count, 2,
+            "1 frontmatter tag + 1 inline #rust; plain words must not inflate count"
+        );
+        let lines: Vec<usize> = hit.matches.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![3, 5]);
+        let content = std::fs::read_to_string(&fm_and_body).unwrap();
+        assert_eq!(
+            &content[hit.matches[0].offset..hit.matches[0].offset + hit.matches[0].length],
+            "rust"
+        );
+        assert_eq!(
+            &content[hit.matches[1].offset..hit.matches[1].offset + hit.matches[1].length],
+            "#rust"
+        );
+    }
+
+    #[test]
     fn index_file_path_follows_the_vault() {
         let dir = tmp_dir("path");
         let worker = SearchWorker::spawn(Some(dir.clone()), settings());

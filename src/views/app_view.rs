@@ -20,6 +20,7 @@ mod table_layout;
 mod row_shape;
 mod paint;
 mod render;
+mod root_shell;
 mod sidebar_toggle;
 mod central_editor;
 mod dictation;
@@ -41,6 +42,8 @@ mod lifecycle;
 pub(crate) mod link_picker;
 
 pub use self::physics::WheelEase;
+pub use self::root_shell::{RootView, SyncIndicatorView};
+pub(crate) use self::sidebar_toggle::macos_traffic_light_inset;
 pub(crate) use self::table_layout::*;
 pub(crate) use self::row_shape::{shape_row, RowShapedLayout};
 use self::row_shape::{headings_cache_key, selection_chars_in_line, LineKindTag};
@@ -345,6 +348,12 @@ pub struct AppView {
     /// Last sync status shown in the status bar (`None` until the first
     /// poll); change detection for the same 150 ms notify.
     last_sync_status: Option<crate::sync::SyncStatus>,
+    /// Isolated sync indicator entity inside `RootView` (updated without notifying `AppView`).
+    pub(crate) sync_indicator: Option<gpui::WeakEntity<SyncIndicatorView>>,
+    /// Window-space bounds of the sidebar reload icon slot (drawn as an overlay by `RootView`).
+    pub(crate) reload_btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Number of user-triggered `btn-reload-vault` tree rebuilds currently running.
+    pub(crate) reload_in_flight: usize,
     /// Last observed sync revision. The service bumps it on real state
     /// changes, so polling avoids locking and filesystem checks while idle.
     last_sync_revision: Option<u64>,
@@ -453,6 +462,8 @@ pub struct AppView {
     pub sidebar_move_flash: Option<PathBuf>,
     /// Increments per flash so the fade animation restarts when the same path is moved again.
     pub sidebar_move_flash_seq: u64,
+    /// True only during the fade-out phase after the static hold timer finishes.
+    pub sidebar_move_flash_fading: bool,
     pub expanded_bookmark_groups: std::collections::HashSet<String>,
     /// Bookmark group index whose chevron is currently hovered.
     pub(crate) bookmark_chevron_hovered: Option<usize>,
@@ -772,6 +783,9 @@ impl AppView {
             sidebar_chevron_hovered: None,
             pending_memory_reclaim: Cell::new(0),
             last_sync_status: None,
+            sync_indicator: None,
+            reload_btn_bounds: Rc::new(Cell::new(None)),
+            reload_in_flight: 0,
             last_sync_revision: None,
             last_sync_done: None,
             sidebar_middle_active: false,
@@ -845,6 +859,7 @@ impl AppView {
             sidebar_tree_drag: None,
             sidebar_move_flash: None,
             sidebar_move_flash_seq: 0,
+            sidebar_move_flash_fading: false,
             expanded_bookmark_groups,
             bookmark_chevron_hovered: None,
             selected_bookmark_item: None,
@@ -981,8 +996,9 @@ impl AppView {
             }
         }).detach();
 
-        if this.config.ui.explorer_preview {
-            // The feature was left on: the card starts open with the restored note.
+        if this.config.ui.explorer_preview && this.state.session.explorer_preview_open {
+            // The feature is on and the pane was open when the app closed:
+            // the card starts open with the restored note.
             this.explorer_preview_enabled = true;
             this.explorer_preview_active_path =
                 this.state.active_document().map(|doc| doc.path.clone());

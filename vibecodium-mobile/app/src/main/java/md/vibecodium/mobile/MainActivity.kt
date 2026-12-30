@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -31,11 +32,14 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val ACTION_NOTE = "md.vibecodium.mobile.NOTE"
-        private const val ACTION_DICTATE = "md.vibecodium.mobile.DICTATE"
+        private const val ACTION_DAILY = "md.vibecodium.mobile.DAILY"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        }
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -83,8 +87,8 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         when (intent.action) {
-            ACTION_NOTE -> controller.handleQuickAction(dictate = false)
-            ACTION_DICTATE -> controller.handleQuickAction(dictate = true)
+            ACTION_NOTE -> controller.handleQuickAction(QuickAction.NewNote)
+            ACTION_DAILY -> controller.handleQuickAction(QuickAction.DailyNote)
         }
     }
 
@@ -94,6 +98,13 @@ class MainActivity : ComponentActivity() {
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         )
+    }
+
+    override fun onPause() {
+        // Capture while the window and TextureView buffer are still live;
+        // on Android 12+/MIUI, TextureView.bitmap can return zeros in onStop().
+        controller.saveColdStartSnapshot()
+        super.onPause()
     }
 
     override fun onStop() {

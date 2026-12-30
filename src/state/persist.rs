@@ -1,15 +1,54 @@
 use super::*;
 
 impl AppState {
+    /// Builds a persisted code-fence checkpoint for `doc`/`view` when the
+    /// buffer matches disk and its window starts past the first checkpoint block.
+    fn saved_code_checkpoint_for(
+        doc: &DocumentBuffer,
+        view: &crate::workspace::EditorViewState,
+    ) -> Option<SavedCodeCheckpoint> {
+        if doc.is_dirty || view.window.is_empty() {
+            return None;
+        }
+        let (file_len, mtime_ms) = disk_stamp_pair(doc.disk_stamp)?;
+        // Anchor one block before the current window start so a small shift in
+        // viewport height or anchor line on reopen still falls forward of the hint.
+        let target = view
+            .window
+            .start_line
+            .saturating_sub(crate::code_scan::CHECKPOINT_LINES);
+        let (line, state) = doc
+            .code_checkpoints
+            .best_checkpoint_at_or_before(target)
+            .or_else(|| doc.code_checkpoints.best_checkpoint_at_or_before(view.window.start_line))?;
+        if line == 0 {
+            return None;
+        }
+        Some(SavedCodeCheckpoint {
+            line,
+            in_code_block: state.in_code_block,
+            block_id: state.block_id,
+            file_len,
+            mtime_ms,
+        })
+    }
+
     pub fn snapshot_active_note_settings(&mut self, scroll_top: f64, edit_mode: bool, word_wrap: bool, source_mode: bool) {
         let Some(tab_id) = self.active_tab_id() else { return; };
         let Some(doc_id) = self.active_doc_id() else { return; };
-        let Some(path) = self.documents.get(&doc_id).map(|d| d.path.clone()) else { return; };
-        let Some(view) = self.views.get_mut(&tab_id) else { return; };
+        let Some(doc) = self.documents.get(&doc_id) else { return; };
+        let path = doc.path.clone();
+        let is_dirty = doc.is_dirty;
+        let Some(view) = self.views.get(&tab_id) else { return; };
+        let next_cp = Self::saved_code_checkpoint_for(doc, view);
         let cursor_offset = view.cursor_offset;
         let selection_anchor = view.selection_anchor;
         let scroll_top = scroll_top.max(0.0);
-        view.scroll_top = scroll_top;
+        let prev_cp = self.note_states.get(&path).and_then(|s| s.code_checkpoint);
+        let code_checkpoint = if is_dirty { None } else { next_cp.or(prev_cp) };
+        if let Some(view) = self.views.get_mut(&tab_id) {
+            view.scroll_top = scroll_top;
+        }
         let settings = NoteSettings {
             cursor_offset,
             selection_anchor,
@@ -17,6 +56,7 @@ impl AppState {
             edit_mode,
             word_wrap,
             source_mode,
+            code_checkpoint,
         };
         self.note_states.insert(path.clone(), settings.clone());
         self.session.note_states.insert(path.clone(), settings);
@@ -48,10 +88,21 @@ impl AppState {
         let cursor_offset = view.cursor_offset;
         let selection_anchor = view.selection_anchor;
         let scroll_top = view.scroll_top.max(0.0);
+        let doc_cp = self
+            .documents
+            .get(&doc_id)
+            .map(|doc| (doc.is_dirty, Self::saved_code_checkpoint_for(doc, view)));
         let entry = self.note_states.entry(path.clone()).or_default();
         entry.cursor_offset = cursor_offset;
         entry.selection_anchor = selection_anchor;
         entry.scroll_top = scroll_top;
+        if let Some((is_dirty, next_cp)) = doc_cp {
+            if is_dirty {
+                entry.code_checkpoint = None;
+            } else if next_cp.is_some() {
+                entry.code_checkpoint = next_cp;
+            }
+        }
         self.session.note_states.insert(path.clone(), entry.clone());
         self.session.cursor_positions.insert(path, cursor_offset);
     }
@@ -377,13 +428,27 @@ impl AppState {
             return;
         }
         let active_info = self.active_view().and_then(|v| {
-            self.active_document().map(|d| (d.path.clone(), v.cursor_offset, v.selection_anchor, v.scroll_top))
+            self.active_document().map(|d| {
+                (
+                    d.path.clone(),
+                    v.cursor_offset,
+                    v.selection_anchor,
+                    v.scroll_top,
+                    d.is_dirty,
+                    Self::saved_code_checkpoint_for(d, v),
+                )
+            })
         });
-        if let Some((path, cursor, anchor, scroll_top)) = active_info {
+        if let Some((path, cursor, anchor, scroll_top, is_dirty, next_cp)) = active_info {
             let entry = self.note_states.entry(path.clone()).or_default();
             entry.cursor_offset = cursor;
             entry.selection_anchor = anchor;
             entry.scroll_top = scroll_top.max(0.0);
+            if is_dirty {
+                entry.code_checkpoint = None;
+            } else if next_cp.is_some() {
+                entry.code_checkpoint = next_cp;
+            }
             self.session.note_states.insert(path.clone(), entry.clone());
             self.session.cursor_positions.insert(path.clone(), cursor);
             self.session.active_note = Some(path);

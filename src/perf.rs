@@ -127,6 +127,98 @@ pub static PERF_LOG_ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::ne
     cfg!(debug_assertions) || std::env::var_os("VIBECODIUM_PERF").is_some()
 });
 
+/// Per-region render counters for redraw audits (`VIBECODIUM_REDRAW_TRACE=1`).
+pub static REDRAW_TRACE_ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var_os("VIBECODIUM_REDRAW_TRACE").is_some()
+});
+
+#[derive(Default)]
+pub struct RedrawCounters {
+    pub root_view: AtomicU64,
+    pub app_view: AtomicU64,
+    pub sidebar_tree: AtomicU64,
+    pub workspace_node: AtomicU64,
+    pub central_editor: AtomicU64,
+    pub properties_panel: AtomicU64,
+    pub right_sidebar: AtomicU64,
+    pub status_bar: AtomicU64,
+    pub sync_indicator: AtomicU64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RedrawSnapshot {
+    pub root_view: u64,
+    pub app_view: u64,
+    pub sidebar_tree: u64,
+    pub workspace_node: u64,
+    pub central_editor: u64,
+    pub properties_panel: u64,
+    pub right_sidebar: u64,
+    pub status_bar: u64,
+    pub sync_indicator: u64,
+}
+
+pub static REDRAW: RedrawCounters = RedrawCounters {
+    root_view: AtomicU64::new(0),
+    app_view: AtomicU64::new(0),
+    sidebar_tree: AtomicU64::new(0),
+    workspace_node: AtomicU64::new(0),
+    central_editor: AtomicU64::new(0),
+    properties_panel: AtomicU64::new(0),
+    right_sidebar: AtomicU64::new(0),
+    status_bar: AtomicU64::new(0),
+    sync_indicator: AtomicU64::new(0),
+};
+
+impl RedrawCounters {
+    #[inline]
+    pub fn record(counter: &AtomicU64) {
+        counter.fetch_add(1, Relaxed);
+    }
+
+    pub fn snapshot_and_reset(&self) -> RedrawSnapshot {
+        RedrawSnapshot {
+            root_view: self.root_view.swap(0, Relaxed),
+            app_view: self.app_view.swap(0, Relaxed),
+            sidebar_tree: self.sidebar_tree.swap(0, Relaxed),
+            workspace_node: self.workspace_node.swap(0, Relaxed),
+            central_editor: self.central_editor.swap(0, Relaxed),
+            properties_panel: self.properties_panel.swap(0, Relaxed),
+            right_sidebar: self.right_sidebar.swap(0, Relaxed),
+            status_bar: self.status_bar.swap(0, Relaxed),
+            sync_indicator: self.sync_indicator.swap(0, Relaxed),
+        }
+    }
+
+    pub fn maybe_log_tick(&self) {
+        if !*REDRAW_TRACE_ENABLED {
+            return;
+        }
+        static LAST: std::sync::OnceLock<Mutex<Instant>> = std::sync::OnceLock::new();
+        let mutex = LAST.get_or_init(|| Mutex::new(Instant::now()));
+        if let Ok(mut last) = mutex.try_lock() {
+            if last.elapsed() >= std::time::Duration::from_secs(1) {
+                let elapsed = last.elapsed();
+                *last = Instant::now();
+                let s = self.snapshot_and_reset();
+                eprintln!(
+                    "[redraw_trace] {:?} root={} app={} sidebar={} ws={} editor={} props={} right_sb={} status={} sync={}",
+                    elapsed,
+                    s.root_view,
+                    s.app_view,
+                    s.sidebar_tree,
+                    s.workspace_node,
+                    s.central_editor,
+                    s.properties_panel,
+                    s.right_sidebar,
+                    s.status_bar,
+                    s.sync_indicator,
+                );
+            }
+        }
+    }
+}
+
 /// Per-phase trace of editor window rebuilds (checkpoint scan, slice copy,
 /// table scan, visual-row build) and scrollbar drag events. Gated separately
 /// because a scrollbar drag emits one event per pointer move.

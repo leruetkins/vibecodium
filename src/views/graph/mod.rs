@@ -201,6 +201,12 @@ pub struct GraphPanelState {
     pub handshake_to: GraphPanelField,
     #[serde(default)]
     pub handshake_excludes: Vec<GraphPanelField>,
+    /// Saved 2D zoom scale (`GraphCamera::target_scale`).
+    #[serde(default)]
+    pub scale: Option<f32>,
+    /// Saved 3D zoom ratio (`default_distance / target_distance`).
+    #[serde(default)]
+    pub scale_3d: Option<f32>,
 }
 
 impl Default for GraphPanelState {
@@ -221,6 +227,8 @@ impl Default for GraphPanelState {
             handshake_from: GraphPanelField::default(),
             handshake_to: GraphPanelField::default(),
             handshake_excludes: Vec::new(),
+            scale: None,
+            scale_3d: None,
         }
     }
 }
@@ -288,10 +296,6 @@ impl GraphSearchField {
             exact: self.exact_title,
             enabled: true,
         }
-    }
-
-    pub(crate) fn to_panel_field_opt(field: &Option<Self>) -> GraphPanelField {
-        field.as_ref().map(Self::to_panel_field).unwrap_or_default()
     }
 }
 
@@ -433,20 +437,23 @@ pub(crate) struct GraphViewState {
 }
 
 impl GraphViewState {
+    #[cfg(test)]
     pub(crate) fn new(index: &WikiIndex, root: &Path) -> Self {
+        Self::new_with_panels(index, root, &GraphPanelState::default())
+    }
+
+    /// Builds graph state with persisted panel settings applied before the
+    /// initial snapshot, avoiding a throwaway full-graph build when filters exist.
+    pub(crate) fn new_with_panels(
+        index: &WikiIndex,
+        root: &Path,
+        panels: &GraphPanelState,
+    ) -> Self {
         let rev = index.revision();
-        let snapshot = GraphSnapshot::build(root, index.graph_data());
-        let sim = GraphSim::from_snapshot(&snapshot);
-        let fade = snapshot
-            .nodes
-            .iter()
-            .map(|n| (n.id.clone(), 1.0_f32))
-            .collect();
-        let node_count = snapshot.nodes.len();
-        let edge_count = snapshot.edges.len();
-        Self {
-            snapshot,
-            sim,
+        let data = index.graph_data();
+        let mut state = Self {
+            snapshot: GraphSnapshot::default(),
+            sim: GraphSim::from_snapshot(&GraphSnapshot::default()),
             camera: GraphCamera::default(),
             camera_3d: OrbitCamera3D::default(),
             hover: None,
@@ -463,40 +470,62 @@ impl GraphViewState {
             drag: None,
             link_draft: None,
             link_notice: None,
-            fade,
-            node_vis: vec![1.0; node_count],
-            node_accent: vec![0.0; node_count],
-            node_ring: vec![0.0; node_count],
-            edge_vis: vec![1.0; edge_count],
-            edge_accent: vec![0.0; edge_count],
-            edge_common: vec![false; edge_count],
+            fade: HashMap::new(),
+            node_vis: Vec::new(),
+            node_accent: Vec::new(),
+            node_ring: Vec::new(),
+            edge_vis: Vec::new(),
+            edge_accent: Vec::new(),
+            edge_common: Vec::new(),
             common_dash_enabled: true,
             link_direction_markers_enabled: true,
             has_common_edges: false,
             dash_phase: 0.0,
             labels: HashMap::new(),
-            label_overlap_vis: vec![1.0; node_count],
-            label_overlap_target: vec![1.0; node_count],
+            label_overlap_vis: Vec::new(),
+            label_overlap_target: Vec::new(),
             labels_color: None,
             revision: rev,
             pending_since: None,
             last_tick: Instant::now(),
-            was_animating: node_count > 0,
+            was_animating: false,
             accum: 0.0,
             viewport: (0.0, 0.0),
             origin: (0.0, 0.0),
+        };
+        state.apply_panel_state(panels);
+        state.ensure_tags_loaded(&data.documents, rev, root);
+        let snapshot = GraphSnapshot::build_filtered(
+            root,
+            data,
+            &state.filter_panel.config,
+            &state.note_tags,
+        );
+        let node_count = snapshot.nodes.len();
+        let edge_count = snapshot.edges.len();
+        state.sim = GraphSim::from_snapshot(&snapshot);
+        state.fade = snapshot
+            .nodes
+            .iter()
+            .map(|n| (n.id.clone(), 1.0_f32))
+            .collect();
+        state.snapshot = snapshot;
+        if let Some(scale_3d) = panels.scale_3d {
+            state.camera_3d.set_zoom_scale(scale_3d, node_count);
         }
+        state.node_vis = vec![1.0; node_count];
+        state.node_accent = vec![0.0; node_count];
+        state.node_ring = vec![0.0; node_count];
+        state.edge_vis = vec![1.0; edge_count];
+        state.edge_accent = vec![0.0; edge_count];
+        state.edge_common = vec![false; edge_count];
+        state.label_overlap_vis = vec![1.0; node_count];
+        state.label_overlap_target = vec![1.0; node_count];
+        state.was_animating = node_count > 0;
+        state
     }
 
-    /// Applies panel values saved in the session. Filter queries are set
-    /// before the first filtered rebuild; search and handshake text waits for
-    /// focus handles, so it is stored until the first render creates fields.
-    pub(crate) fn restore_panels(
-        &mut self,
-        index: &WikiIndex,
-        root: &Path,
-        panels: &GraphPanelState,
-    ) {
+    fn apply_panel_state(&mut self, panels: &GraphPanelState) {
         let config = &mut self.filter_panel.config;
         config.queries = panels.filters.iter().map(|f| f.text.clone()).collect();
         config.query_exact = panels.filters.iter().map(|f| f.exact).collect();
@@ -515,6 +544,9 @@ impl GraphViewState {
         self.search.visible = panels.search_visible;
         self.search.collapsed = panels.search_collapsed;
         self.handshake.enabled = panels.handshake_enabled;
+        if let Some(scale) = panels.scale {
+            self.camera = GraphCamera::with_scale(scale);
+        }
 
         if !panels.search.is_empty() {
             self.search.pending = Some(panels.search.clone());
@@ -534,9 +566,106 @@ impl GraphViewState {
         if !panels.handshake_excludes.is_empty() {
             self.handshake.pending_excludes = Some(panels.handshake_excludes.clone());
         }
+    }
+
+    /// Snapshots the current search, filter and handshake panel state for
+    /// persistence, keeping unmaterialized `pending_*` values intact so
+    /// closing a tab whose panel was never opened does not erase them.
+    pub(crate) fn to_panel_state(&self) -> GraphPanelState {
+        let filter_fields = |queries: &[String], exact: &[bool], enabled: &[bool]| {
+            queries
+                .iter()
+                .enumerate()
+                .map(|(i, text)| GraphPanelField {
+                    text: text.clone(),
+                    exact: exact.get(i).copied().unwrap_or(false),
+                    enabled: enabled.get(i).copied().unwrap_or(true),
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let search = if !self.search.fields.is_empty() {
+            self.search
+                .fields
+                .iter()
+                .map(GraphSearchField::to_panel_field)
+                .collect()
+        } else {
+            self.search.pending.clone().unwrap_or_default()
+        };
+
+        let handshake_from = self
+            .handshake
+            .from
+            .as_ref()
+            .map(GraphSearchField::to_panel_field)
+            .or_else(|| self.handshake.pending_from.clone())
+            .unwrap_or_default();
+        let handshake_to = self
+            .handshake
+            .to
+            .as_ref()
+            .map(GraphSearchField::to_panel_field)
+            .or_else(|| self.handshake.pending_to.clone())
+            .unwrap_or_default();
+        let handshake_excludes = if !self.handshake.exclude_fields.is_empty() {
+            self.handshake
+                .exclude_fields
+                .iter()
+                .map(GraphSearchField::to_panel_field)
+                .collect()
+        } else {
+            self.handshake.pending_excludes.clone().unwrap_or_default()
+        };
+
+        GraphPanelState {
+            search,
+            search_enabled: self.search.enabled,
+            search_visible: self.search.visible,
+            search_collapsed: self.search.collapsed,
+            filters: filter_fields(
+                &self.filter_panel.config.queries,
+                &self.filter_panel.config.query_exact,
+                &self.filter_panel.config.query_enabled,
+            ),
+            filtering_enabled: self.filter_panel.config.enabled,
+            filters_enabled: self.filter_panel.config.filters_enabled,
+            filter_excludes: filter_fields(
+                &self.filter_panel.config.exclude_queries,
+                &self.filter_panel.config.exclude_exact,
+                &self.filter_panel.config.exclude_enabled,
+            ),
+            filter_excludes_enabled: self.filter_panel.config.exclude_filters_enabled,
+            handshake_enabled: self.handshake.enabled,
+            handshake_from,
+            handshake_to,
+            handshake_excludes,
+            scale: Some(self.camera.target_scale),
+            scale_3d: self
+                .camera_3d
+                .is_initialized()
+                .then(|| self.camera_3d.zoom_scale()),
+        }
+    }
+
+    /// Applies panel values saved in the session. Filter queries are set
+    /// before the first filtered rebuild; search and handshake text waits for
+    /// focus handles, so it is stored until the first render creates fields.
+    #[cfg(test)]
+    pub(crate) fn restore_panels(
+        &mut self,
+        index: &WikiIndex,
+        root: &Path,
+        panels: &GraphPanelState,
+    ) {
+        self.apply_panel_state(panels);
 
         if !self.filter_panel.config.is_default() {
             self.rebuild_filtered(index, root);
+        }
+        if let Some(scale_3d) = panels.scale_3d {
+            self.camera_3d
+                .set_zoom_scale(scale_3d, self.snapshot.nodes.len());
         }
     }
 

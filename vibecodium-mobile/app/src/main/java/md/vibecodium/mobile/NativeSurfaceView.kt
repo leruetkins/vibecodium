@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -211,6 +212,8 @@ private const val BAND_MIN_MOVE_RATIO = 0.15f
 
 /** Safety timeout to release an in-flight band slot if TextureView stops drawing. */
 private const val BAND_TEX_UPDATE_TIMEOUT_MS = 100L
+/** Maximum cached 1x viewport snapshots kept for instant tab switching. */
+private const val TAB_SNAPSHOT_MAX_ENTRIES = 6
 
 /** Largest edge stretch, as a fraction of the viewport height. */
 private const val OVERSCROLL_MAX_RATIO = 0.30f
@@ -279,6 +282,11 @@ internal class EdgeOverscroll {
      * remembered raw travel in pixels.
      */
     fun drag(delta: Float, scroll: Float, maxScroll: Float, pullLimit: Float): Float {
+        if (pull != 0f && ((pull < 0f && scroll > 1f) || (pull > 0f && scroll < maxScroll - 1f))) {
+            // A pull belonging to the opposite edge (or mid-document) must
+            // never trap the gesture against a boundary it isn't on.
+            pull = 0f
+        }
         if (pull == 0f) {
             val raw = scroll + delta
             return when {
@@ -381,8 +389,14 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
             val layoutW = width.coerceAtLeast(1)
             val layoutH = height.coerceAtLeast(1)
             val margin = computeBandMargin(layoutH)
+            // `textureView` is laid out from `-margin` to `layoutH + margin`,
+            // so its full height is `layoutH + 2 * margin`. Using `layoutH + margin`
+            // falsely triggered a resize snapshot when the size stayed unchanged
+            // (for example, resizing a pinned sidebar while portrait-width mode
+            // keeps the editor capped), leaving the frozen snapshot stuck over
+            // the live TextureView because onSurfaceTextureSizeChanged never fires.
             val textureWillResize =
-                textureView.width != layoutW || textureView.height != layoutH + margin
+                textureView.width != layoutW || textureView.height != layoutH + 2 * margin
             if (needsResizeSnapshot() && textureWillResize) beginResizeSnapshot()
             frozenViewportHeight = 0
             frozenViewportWidth = 0
@@ -503,11 +517,15 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
             // frame, so a recreated Surface never flashes the top of the note.
             CoreBridge.nativeSurfaceBeginUpdate(surfaceId)
             onSurfaceReady()
+            val hadPendingState = pendingState != null
             pendingState?.let { update ->
                 pendingState = null
                 update()
             }
             CoreBridge.nativeSurfaceEndUpdate(surfaceId)
+            if (!hadPendingState && shouldSkipEmptyInitialRender()) {
+                return@execute
+            }
             val rendered = CoreBridge.nativeSurfaceRender(surfaceId)
             if (restoreSnapshotAfterResizeFrame) resizeFrameRendered = true
             onRenderFinished(rendered)
@@ -585,9 +603,13 @@ abstract class NativeSurfaceView(context: Context) : FrameLayout(context), Textu
     /** Re-publishes Kotlin-owned state after a Surface is recreated. */
     protected open fun onSurfaceReady() = Unit
 
+    /** Allows an editor surface to skip a redundant full 3x empty render when
+     *  `setEditor` is about to arrive with the real document. */
+    protected open fun shouldSkipEmptyInitialRender(): Boolean = false
+
     protected fun isSurfaceAttached(): Boolean = attached
 
-    private var editorBackgroundColor = 0
+    protected var editorBackgroundColor = 0
 
     /**
      * Paints the strip an edge overscroll reveals with the editor colour, so
@@ -858,6 +880,7 @@ class NativeTreeView(
         @Volatile var renderDone: Boolean = false
         @Volatile var texDone: Boolean = false
         @Volatile var finished: Boolean = false
+        @Volatile var tableScrollApplied: Boolean = false
         @Volatile var timeout: Runnable? = null
     }
     private data class TreePendingBand(val origin: Float, val generation: Int)
@@ -891,7 +914,31 @@ class NativeTreeView(
             val damping = 2f * OVERSCROLL_DAMPING_RATIO * kotlin.math.sqrt(OVERSCROLL_STIFFNESS)
             treeOverscrollVelocity +=
                 (-OVERSCROLL_STIFFNESS * treeOverscroll - damping * treeOverscrollVelocity) * dt
-            treeOverscroll += treeOverscrollVelocity * dt
+            val viewportH = safeTreeViewportHeight()
+            val maxStretch = rubberBandOffset(
+                viewportH * OVERSCROLL_PULL_RANGE_VIEWPORTS,
+                viewportH,
+            )
+            val prevOverscroll = treeOverscroll
+            val next = treeOverscroll + treeOverscrollVelocity * dt
+            if (prevOverscroll != 0f && (next == 0f || (next < 0f) != (prevOverscroll < 0f))) {
+                // Never cross zero into the opposite edge's stretch sign.
+                treeOverscroll = 0f
+                treeOverscrollVelocity = 0f
+                treeSettling = false
+                applyTreeOverscroll()
+                helper.invalidateRoot()
+                return
+            }
+            if (next > maxStretch) {
+                treeOverscroll = maxStretch
+                if (treeOverscrollVelocity > 0f) treeOverscrollVelocity = 0f
+            } else if (next < -maxStretch) {
+                treeOverscroll = -maxStretch
+                if (treeOverscrollVelocity < 0f) treeOverscrollVelocity = 0f
+            } else {
+                treeOverscroll = next
+            }
             if (kotlin.math.abs(treeOverscroll) < 0.5f &&
                 kotlin.math.abs(treeOverscrollVelocity) < 24f
             ) {
@@ -1444,12 +1491,24 @@ class NativeTreeView(
             stopTreeFling()
             // Catch a spring-back mid-flight, then let the drag continue from
             // the same stretch instead of snapping to the edge.
-            if (treeOverscroll != 0f) {
-                edgeOverscroll.restore(rubberBandPull(-treeOverscroll, height))
+            gestureMaxScroll = treeMaxScrollForGesture()
+            val atTopEdge = knownTreeScroll <= 1f
+            val atBottomEdge = knownTreeScroll >= gestureMaxScroll - 1f
+            if ((treeOverscroll > 0f && atTopEdge) || (treeOverscroll < 0f && atBottomEdge)) {
+                val viewportH = safeTreeViewportHeight()
+                val pullLimit = viewportH * OVERSCROLL_PULL_RANGE_VIEWPORTS
+                edgeOverscroll.restore(
+                    rubberBandPull(-treeOverscroll, viewportH).coerceIn(-pullLimit, pullLimit)
+                )
+            } else {
+                edgeOverscroll.reset()
+                if (treeOverscroll != 0f) {
+                    treeOverscroll = 0f
+                    applyTreeOverscroll()
+                }
             }
             stopTreeSettle()
             treeOverscrollVelocity = 0f
-            gestureMaxScroll = treeMaxScrollForGesture()
             knownTreeScroll = knownTreeScroll.coerceIn(0f, gestureMaxScroll)
             CoreBridge.nativeTreeSetScroll(surfaceId, knownTreeScroll)
             gestureStartScroll = knownTreeScroll
@@ -1864,20 +1923,36 @@ class NativeEditorView(
         when (action.optString("kind")) {
             "copy_code" -> {
                 val text = action.optString("text")
+                val key = action.optInt("key", -1)
                 val clipboard =
                     context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clipboard?.setPrimaryClip(ClipData.newPlainText("Code", text))
-                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                android.util.Log.d("VibecodiumTap", "copied code block: ${text.length} chars")
+                val ok = clipboard != null && runCatching {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Code", text))
+                }.isSuccess
+                if (ok) {
+                    if (key >= 0) {
+                        CoreBridge.nativeEditorMarkCodeCopied(surfaceId, key)
+                        removeCallbacks(resetCopiedCode)
+                        postDelayed(resetCopiedCode, 1550L)
+                        requestRender()
+                    }
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                    android.util.Log.d("VibecodiumTap", "copied code block: ${text.length} chars")
+                }
             }
-            "code_toggle" -> requestRender()
+            "code_toggle" -> {
+                val scrollScheduled = syncScrollFromNative()
+                refreshLayoutInfo()
+                syncHandles()
+                if (!scrollScheduled) requestRender()
+            }
             // The reading view's properties panel toggled its collapse; the
             // content height changed, so refresh the viewport metrics too.
             "properties_toggle" -> {
-                syncScrollFromNative()
+                val scrollScheduled = syncScrollFromNative()
                 refreshLayoutInfo()
                 syncHandles()
-                requestRender()
+                if (!scrollScheduled) requestRender()
                 onPropertiesCollapsedChanged?.invoke(
                     CoreBridge.nativeEditorPropertiesCollapsed(surfaceId),
                 )
@@ -1945,7 +2020,7 @@ class NativeEditorView(
         return maxOf(scrollMaxY, knownScroll)
     }
 
-    private var bandOrigin = 0f
+    @Volatile private var bandOrigin = 0f
     /** Pending band for a programmatic scroll jump; old texture stays until rendered. */
     @Volatile
     private var rebaseOrigin: Float? = null
@@ -1958,6 +2033,7 @@ class NativeEditorView(
         @Volatile var renderDone: Boolean = false
         @Volatile var texDone: Boolean = false
         @Volatile var finished: Boolean = false
+        @Volatile var tableScrollApplied: Boolean = false
         @Volatile var timeout: Runnable? = null
     }
     private data class PendingBand(val origin: Float, val generation: Int)
@@ -2032,6 +2108,7 @@ class NativeEditorView(
             val clip = Rect(0, top, textureW, bottom)
             if (textureView.clipBounds != clip) textureView.clipBounds = clip
         }
+        updateCaretOverlayScreenY()
     }
 
     override fun needsResizeSnapshot(): Boolean = true
@@ -2144,7 +2221,14 @@ class NativeEditorView(
     }
 
     override fun onBandLayoutChanged() {
+        // If setEditor ran before the first layout (height == 0), bandOrigin was
+        // deferred or computed against a fallback height. Recompute it once the
+        // real viewport height is known and before the first live frame latches.
+        if (!liveFrameReady && pendingRenderedOrigin.get() == null && height > 0) {
+            bandOrigin = bandTargetOrigin(knownScroll, maxOf(scrollMaxY, knownScroll))
+        }
         applyScrollTranslation()
+        maybeApplyColdStartSnapshot()
     }
 
     /**
@@ -2180,11 +2264,17 @@ class NativeEditorView(
             pending.texDone = true
             if (pending.generation == bandGeneration.get()) {
                 applyRenderedBand(pending.finalOrigin)
+                if (tablePanHidePending && !tableDragX && pending.tableScrollApplied &&
+                    !pendingTableScrollDirty && pending.generation >= tablePanHideGeneration
+                ) {
+                    clearTablePanStrip()
+                }
             }
             if (pending.renderDone) {
                 finishBandFlight(pending)
             }
         }
+        syncCaretOverlay()
     }
 
     private fun finishBandFlight(flight: RenderedBand?) {
@@ -2203,7 +2293,11 @@ class NativeEditorView(
             pending.generation == bandGeneration.get() &&
             (force || kotlin.math.abs(pending.origin - lastOrigin) > m * BAND_MIN_MOVE_RATIO)
         if (shouldRender && pending != null) {
-            scheduleBandRender(pending.origin, force = force)
+            scheduleBandRender(
+                pending.origin,
+                force = force,
+                queryMaxY = !pendingTableScrollDirty,
+            )
         } else {
             pendingBandOrigin = null
         }
@@ -2253,8 +2347,12 @@ class NativeEditorView(
         }
     }
 
-    private fun scheduleBandRender(targetOrigin: Float, force: Boolean = false) {
-        val maxOrigin = maxOf(ensureScrollMaxY(), knownScroll)
+    private fun scheduleBandRender(
+        targetOrigin: Float,
+        force: Boolean = false,
+        queryMaxY: Boolean = true,
+    ) {
+        val maxOrigin = if (queryMaxY) maxOf(ensureScrollMaxY(), knownScroll) else maxOf(scrollMaxY, knownScroll)
         val origin = targetOrigin.coerceIn(0f, maxOrigin).roundToInt().toFloat()
         if (force) {
             forcePendingBandRender = true
@@ -2267,6 +2365,13 @@ class NativeEditorView(
             forcePendingBandRender = false
             dispatchBandRender(origin, generation)
         }
+    }
+
+    private fun scheduleTablePanRender(y: Float, x: Float) {
+        pendingTableScrollY = y
+        pendingTableScrollX = x
+        pendingTableScrollDirty = true
+        scheduleBandRender(rebaseOrigin ?: bandOrigin, force = true, queryMaxY = false)
     }
 
     protected override fun requestRender() {
@@ -2289,11 +2394,21 @@ class NativeEditorView(
                 if (generation != bandGeneration.get()) {
                     return@execute
                 }
+                val appliedTableScroll = pendingTableScrollDirty
+                if (appliedTableScroll) {
+                    pendingTableScrollDirty = false
+                    CoreBridge.nativeEditorSetTableScroll(
+                        surfaceId,
+                        pendingTableScrollY,
+                        pendingTableScrollX,
+                    )
+                }
                 CoreBridge.nativeEditorSetBand(surfaceId, roundedOrigin)
                 if (generation != bandGeneration.get()) {
                     return@execute
                 }
                 val created = RenderedBand(roundedOrigin, generation)
+                created.tableScrollApplied = appliedTableScroll
                 flight = created
                 pendingRenderedOrigin.set(created)
                 val rendered = CoreBridge.nativeSurfaceRender(surfaceId)
@@ -2363,6 +2478,8 @@ class NativeEditorView(
     private var draggingHandle = -1
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
+    private var dragLastX = 0f
+    private var dragMirrorOffsetX = 0f
     private var dragRowHeight = 0f
     private var dragLockedRowTop = 0f
     private var dragLockedRowBottom = 0f
@@ -2371,6 +2488,7 @@ class NativeEditorView(
     private var onSelectionToolbarChange: ((SelectionToolbarState?) -> Unit)? = null
     private var magnifier: Magnifier? = null
     private val hideInsertionRunnable = Runnable { applyInsertionHandleVisible(false) }
+    private val resetCopiedCode = Runnable { requestRender() }
     private var bottomInset = -1f
     private var topInset = -1f
     private var inPreview = false
@@ -2396,6 +2514,86 @@ class NativeEditorView(
     private var reportedCanUndo = false
     private var reportedCanRedo = false
     private var caretVisible = true
+    private val caretRectBuf = FloatArray(4)
+    private val caretColorBuf = IntArray(1)
+    private val caretOverlay = CaretOverlayView(context).apply {
+        isClickable = false
+        isFocusable = false
+    }
+
+    /**
+     * Draws the blinking caret bar on the GPU above the editor texture so each
+     * 500 ms blink tick updates a single rectangle instead of repainting the
+     * entire 3x viewport CPU band.
+     */
+    private inner class CaretOverlayView(context: Context) : View(context) {
+        private val paint = Paint()
+        var blinkOn = true
+        var present = false
+        var caretX = 0f
+        var caretDocY = 0f
+        var caretW = 0f
+        var caretH = 0f
+        var screenY = 0f
+
+        override fun onDraw(canvas: Canvas) {
+            if (!blinkOn || !present || readOnly || inPreview || !this@NativeEditorView.isFocused || selectionNonEmpty()) {
+                return
+            }
+            if (caretW <= 0f || caretH <= 0f) return
+            val y = screenY
+            if (y + caretH < 0f || y > height.toFloat()) return
+            // Match Rust rect(): floor start, ceil end.
+            val x0 = kotlin.math.floor(caretX)
+            val y0 = kotlin.math.floor(y)
+            val x1 = kotlin.math.ceil(caretX + caretW)
+            val y1 = kotlin.math.ceil(y + caretH)
+            canvas.drawRect(x0, y0, x1, y1, paint)
+        }
+
+        fun setColor(argb: Int) {
+            paint.color = argb
+        }
+    }
+
+    private fun updateCaretOverlayScreenY() {
+        val displayScroll = rebaseDisplayScroll ?: knownScroll
+        val nextY = caretOverlay.caretDocY - displayScroll + overscroll
+        if (nextY != caretOverlay.screenY) {
+            caretOverlay.screenY = nextY
+            if (caretOverlay.present && caretOverlay.blinkOn) {
+                caretOverlay.invalidate()
+            }
+        }
+    }
+
+    private fun syncCaretOverlay() {
+        val present = runCatching {
+            CoreBridge.nativeEditorCaretRect(surfaceId, caretRectBuf, caretColorBuf)
+        }.getOrDefault(false)
+        val prevPresent = caretOverlay.present
+        val prevX = caretOverlay.caretX
+        val prevDocY = caretOverlay.caretDocY
+        val prevW = caretOverlay.caretW
+        val prevH = caretOverlay.caretH
+        caretOverlay.present = present
+        if (present) {
+            caretOverlay.caretX = caretRectBuf[0]
+            caretOverlay.caretDocY = caretRectBuf[1]
+            caretOverlay.caretW = caretRectBuf[2]
+            caretOverlay.caretH = caretRectBuf[3]
+            caretOverlay.setColor(caretColorBuf[0])
+            val displayScroll = rebaseDisplayScroll ?: knownScroll
+            caretOverlay.screenY = caretOverlay.caretDocY - displayScroll + overscroll
+        }
+        if (present != prevPresent || prevX != caretOverlay.caretX ||
+            prevDocY != caretOverlay.caretDocY || prevW != caretOverlay.caretW ||
+            prevH != caretOverlay.caretH
+        ) {
+            caretOverlay.invalidate()
+        }
+    }
+
     private val caretBlink = object : Runnable {
         override fun run() {
             if ((!isFocused && !inPreview) || selectionNonEmpty()) {
@@ -2430,7 +2628,32 @@ class NativeEditorView(
             val damping = 2f * OVERSCROLL_DAMPING_RATIO * kotlin.math.sqrt(OVERSCROLL_STIFFNESS)
             overscrollVelocity +=
                 (-OVERSCROLL_STIFFNESS * overscroll - damping * overscrollVelocity) * dt
-            overscroll += overscrollVelocity * dt
+            val viewportH = safeViewportHeight()
+            val maxStretch = rubberBandOffset(
+                viewportH * OVERSCROLL_PULL_RANGE_VIEWPORTS,
+                viewportH,
+            )
+            val prevOverscroll = overscroll
+            val next = overscroll + overscrollVelocity * dt
+            if (prevOverscroll != 0f && (next == 0f || (next < 0f) != (prevOverscroll < 0f))) {
+                // Never cross zero into the opposite edge's stretch sign.
+                overscroll = 0f
+                overscrollVelocity = 0f
+                settling = false
+                applyScrollTranslation()
+                saveViewport()
+                helper.invalidateRoot()
+                return
+            }
+            if (next > maxStretch) {
+                overscroll = maxStretch
+                if (overscrollVelocity > 0f) overscrollVelocity = 0f
+            } else if (next < -maxStretch) {
+                overscroll = -maxStretch
+                if (overscrollVelocity < 0f) overscrollVelocity = 0f
+            } else {
+                overscroll = next
+            }
             if (kotlin.math.abs(overscroll) < 0.5f && kotlin.math.abs(overscrollVelocity) < 24f) {
                 overscroll = 0f
                 overscrollVelocity = 0f
@@ -2460,12 +2683,411 @@ class NativeEditorView(
     private var onTabFrameShown: ((String) -> Unit)? = null
     /** Path whose first painted frame should notify [onTabFrameShown]. */
     @Volatile private var pendingShownPath: String? = null
+    /** Set once the new tab's state is applied; promoted to [pendingShownArmed] after render completes. */
+    @Volatile private var pendingShownReady = false
+    /** Armed right after the new tab's render finishes so stale frames never fire [onTabFrameShown]. */
+    @Volatile private var pendingShownArmed = false
     @Volatile private var knownScroll = 0f
     /** Horizontal pan of a table wider than the viewport. */
     private var knownScrollX = 0f
     private var tableScrollMaxX = 0f
+    private var tableScrollX = 0f
+    private var tableDragStartX = 0f
+    @Volatile
+    private var pendingTableScrollDirty = false
+    @Volatile
+    private var pendingTableScrollY = 0f
+    @Volatile
+    private var pendingTableScrollX = 0f
     private var tableDragX = false
     private var downScrollX = 0f
+    private var tablePanSession = 0
+    private var tablePanReady = false
+    private var tablePanHidePending = false
+    private var tablePanHideGeneration = 0
+    private val tablePanView = TablePanOverlayView(context).apply {
+        visibility = View.GONE
+        isClickable = false
+        isFocusable = false
+    }
+
+    private data class TabSnapshotKey(
+        val path: String,
+        val textLen: Int,
+        val textHash: Int,
+        val language: String,
+        val preview: Boolean,
+        val scrollY: Int,
+        val width: Int,
+        val height: Int,
+        val bgColor: Int,
+        val fontDp: Float,
+        val codeFontDp: Float,
+        val textFace: EditorFontFace?,
+        val codeFace: EditorFontFace?,
+        val headings: HeadingsSettings?,
+        val highlightCurrentLine: Boolean,
+        val gutterWrappedLineHighlight: Boolean,
+        val propertiesCollapsed: Boolean?,
+    )
+
+    private class TabSnapshotOverlayView(context: Context) : View(context) {
+        var bitmap: Bitmap? = null
+
+        override fun onDraw(canvas: Canvas) {
+            val bmp = bitmap ?: return
+            if (!bmp.isRecycled) {
+                canvas.drawBitmap(bmp, 0f, 0f, null)
+            }
+        }
+    }
+
+    private val tabSnapshotView = TabSnapshotOverlayView(context).apply {
+        visibility = View.GONE
+        isClickable = false
+        isFocusable = false
+    }
+    private val tabSnapshots = LinkedHashMap<TabSnapshotKey, Bitmap>(8, 0.75f, true)
+    private var lastPropertiesCollapsed: Boolean? = null
+    @Volatile private var snapshotHidePath: String? = null
+    private val pendingRecycleSnapshots = mutableListOf<Bitmap>()
+    private var coldStartSnapshot: ColdStartEditorSnapshot.Loaded? = null
+    private var coldStartPendingCheck = false
+    private var coldStartConsumed = false
+    @Volatile private var liveFrameReady = false
+
+    private fun tabSnapshotKeyFor(
+        path: String,
+        text: String,
+        language: String,
+        preview: Boolean,
+        scrollY: Int,
+        propertiesCollapsed: Boolean?,
+    ): TabSnapshotKey = TabSnapshotKey(
+        path = path,
+        textLen = text.length,
+        textHash = text.hashCode(),
+        language = language,
+        preview = preview,
+        scrollY = scrollY,
+        width = width,
+        height = height,
+        bgColor = editorBackgroundColor,
+        fontDp = editorFontDp,
+        codeFontDp = codeFontDp,
+        textFace = textFace,
+        codeFace = codeFace,
+        headings = headingStyles,
+        highlightCurrentLine = highlightCurrentLine,
+        gutterWrappedLineHighlight = gutterWrappedLineHighlight,
+        propertiesCollapsed = propertiesCollapsed,
+    )
+
+    private fun captureViewportBitmap(): Bitmap? {
+        if (!isSurfaceAttached() || readOnly) return null
+        if (tabSnapshotView.visibility == View.VISIBLE || tableDragX) return null
+        if (width <= 0 || height <= 0) return null
+        val full = textureView.bitmap ?: return null
+        val fw = full.width
+        val fh = full.height
+        val visW = width.coerceAtMost(fw)
+        val visH = height.coerceAtMost(fh)
+        // `textureView` is laid out at `top = -bandMargin`, so parent y=0 maps
+        // to `-(top + translationY)` inside the band bitmap.
+        val srcTop = (-(textureView.top + textureView.translationY))
+            .roundToInt()
+            .coerceIn(0, (fh - visH).coerceAtLeast(0))
+        return runCatching {
+            if (srcTop == 0 && visW == fw && visH == fh) {
+                full
+            } else {
+                Bitmap.createBitmap(full, 0, srcTop, visW, visH).also {
+                    if (it !== full) full.recycle()
+                }
+            }
+        }.getOrElse {
+            full.recycle()
+            null
+        }
+    }
+
+    /** Captures the currently displayed viewport into the LRU cache so returning
+     *  to this tab from the dropdown can close the menu in a single frame. */
+    fun captureCurrentTabSnapshot() {
+        val path = lastPath ?: return
+        if (path.isEmpty()) return
+        val key = tabSnapshotKeyFor(
+            path = path,
+            text = mirrorText,
+            language = lastLanguage,
+            preview = inPreview,
+            scrollY = knownScroll.roundToInt(),
+            propertiesCollapsed = lastPropertiesCollapsed,
+        )
+        if (tabSnapshots.containsKey(key)) {
+            // Touch LRU order.
+            tabSnapshots[key]
+            return
+        }
+        val cropped = captureViewportBitmap() ?: return
+        tabSnapshots[key] = cropped
+        val iter = tabSnapshots.entries.iterator()
+        while (tabSnapshots.size > TAB_SNAPSHOT_MAX_ENTRIES && iter.hasNext()) {
+            val evicted = iter.next().value
+            iter.remove()
+            if (evicted === tabSnapshotView.bitmap) {
+                pendingRecycleSnapshots.add(evicted)
+            } else if (!evicted.isRecycled) {
+                evicted.recycle()
+            }
+        }
+    }
+
+    /** Persists the current viewport bitmap to `cacheDir` so the next cold start
+     *  can show the active note on the first shell frame. */
+    fun saveColdStartSnapshot(vaultKey: String) {
+        if (vaultKey.isEmpty() || !liveFrameReady) return
+        val path = lastPath ?: return
+        if (path.isEmpty() || mirrorText.isEmpty()) return
+        val cropped = captureViewportBitmap() ?: return
+        val meta = ColdStartEditorSnapshot.Meta(
+            vaultKey = vaultKey,
+            path = path,
+            textLen = mirrorText.length,
+            textHash = mirrorText.hashCode(),
+            language = lastLanguage,
+            preview = inPreview,
+            scrollY = knownScroll.roundToInt(),
+            width = cropped.width,
+            height = cropped.height,
+            bgColor = editorBackgroundColor,
+            fontDp = editorFontDp,
+            codeFontDp = codeFontDp,
+            textFace = textFace?.nativeValue?.toString().orEmpty(),
+            codeFace = codeFace?.nativeValue?.toString().orEmpty(),
+            highlightCurrentLine = highlightCurrentLine,
+            gutterWrappedLineHighlight = gutterWrappedLineHighlight,
+            propertiesCollapsed = lastPropertiesCollapsed?.toString() ?: "null",
+            headingsHash = headingStyles?.hashCode() ?: 0,
+        )
+        ColdStartEditorSnapshot.saveAsync(context, cropped, meta)
+    }
+
+    /** Supplies a preloaded disk snapshot for the initial cold-start document. */
+    fun setColdStartSnapshot(loaded: ColdStartEditorSnapshot.Loaded?) {
+        if (loaded == null) return
+        if (coldStartConsumed || readOnly) {
+            if (!loaded.bitmap.isRecycled) loaded.bitmap.recycle()
+            return
+        }
+        coldStartSnapshot?.bitmap?.let { if (it !== loaded.bitmap && !it.isRecycled) it.recycle() }
+        coldStartSnapshot = loaded
+        maybeApplyColdStartSnapshot()
+    }
+
+    private fun discardColdStartSnapshot() {
+        val stale = coldStartSnapshot ?: return
+        coldStartSnapshot = null
+        if (stale.bitmap === tabSnapshotView.bitmap) {
+            pendingRecycleSnapshots.add(stale.bitmap)
+        } else if (!stale.bitmap.isRecycled) {
+            stale.bitmap.recycle()
+        }
+    }
+
+    private fun maybeApplyColdStartSnapshot() {
+        if (!coldStartPendingCheck || coldStartConsumed || readOnly) return
+        val loaded = coldStartSnapshot ?: return
+        if (width <= 0 || height <= 0) return
+        val path = lastPath ?: return
+        if (path.isEmpty()) return
+        coldStartPendingCheck = false
+        coldStartConsumed = true
+        val m = loaded.meta
+        val matches = m.path == path &&
+            m.textLen == mirrorText.length &&
+            m.textHash == mirrorText.hashCode() &&
+            m.language == lastLanguage &&
+            m.preview == inPreview &&
+            m.scrollY == knownScroll.roundToInt() &&
+            m.width == width &&
+            m.height == height &&
+            m.bgColor == editorBackgroundColor &&
+            m.fontDp == editorFontDp &&
+            m.codeFontDp == codeFontDp &&
+            m.textFace == textFace?.nativeValue?.toString().orEmpty() &&
+            m.codeFace == codeFace?.nativeValue?.toString().orEmpty() &&
+            m.highlightCurrentLine == highlightCurrentLine &&
+            m.gutterWrappedLineHighlight == gutterWrappedLineHighlight &&
+            m.propertiesCollapsed == (lastPropertiesCollapsed?.toString() ?: "null") &&
+            m.headingsHash == (headingStyles?.hashCode() ?: 0) &&
+            !loaded.bitmap.isRecycled
+        if (!matches) {
+            discardColdStartSnapshot()
+            return
+        }
+        coldStartSnapshot = null
+        pendingRecycleSnapshots.add(loaded.bitmap)
+        tabSnapshotView.bitmap = loaded.bitmap
+        tabSnapshotView.visibility = View.VISIBLE
+        tabSnapshotView.invalidate()
+        snapshotHidePath = path
+    }
+
+    /** Displays a cached 1:1 viewport snapshot for the target tab immediately if
+     *  all visual inputs match; returns true when the menu can dismiss right away. */
+    fun showTabSnapshotIfCached(
+        text: String,
+        language: String?,
+        preview: Boolean,
+        path: String,
+        propertiesCollapsed: Boolean?,
+    ): Boolean {
+        if (readOnly || !isSurfaceAttached() || width <= 0 || height <= 0) return false
+        val scrollY = (loadViewport(path)?.first ?: 0f).roundToInt()
+        val key = tabSnapshotKeyFor(
+            path = path,
+            text = text,
+            language = language.orEmpty(),
+            preview = preview,
+            scrollY = scrollY,
+            propertiesCollapsed = propertiesCollapsed,
+        )
+        val bmp = tabSnapshots[key] ?: return false
+        if (bmp.isRecycled) {
+            tabSnapshots.remove(key)
+            return false
+        }
+        tabSnapshotView.bitmap = bmp
+        tabSnapshotView.visibility = View.VISIBLE
+        tabSnapshotView.invalidate()
+        snapshotHidePath = path
+        return true
+    }
+
+    private fun clearTabSnapshotOverlay(onlyPath: String? = null) {
+        if (onlyPath != null && snapshotHidePath != null && snapshotHidePath != onlyPath) return
+        snapshotHidePath = null
+        if (tabSnapshotView.visibility != View.GONE || tabSnapshotView.bitmap != null) {
+            val old = tabSnapshotView.bitmap
+            tabSnapshotView.bitmap = null
+            tabSnapshotView.visibility = View.GONE
+            tabSnapshotView.invalidate()
+            if (old != null && pendingRecycleSnapshots.remove(old) && !old.isRecycled) {
+                old.recycle()
+            }
+        }
+    }
+
+    private fun recycleAllTabSnapshots() {
+        discardColdStartSnapshot()
+        clearTabSnapshotOverlay()
+        for (bmp in tabSnapshots.values) {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+        tabSnapshots.clear()
+        for (bmp in pendingRecycleSnapshots) {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+        pendingRecycleSnapshots.clear()
+    }
+
+    /**
+     * Draws a pre-rasterized wide table strip on the GPU during horizontal drag
+     * so panning stays locked to display refresh instead of repainting the full
+     * 3x viewport CPU band on every move.
+     */
+    private class TablePanOverlayView(context: Context) : View(context) {
+        var strip: Bitmap? = null
+        var btn: Bitmap? = null
+        var gutter = 0f
+        var visTop = 0f
+        var stripH = 0f
+        var indent = 0f
+        var scrollX = 0f
+        var btnX = 0f
+        var btnY = 0f
+
+        override fun onDraw(canvas: Canvas) {
+            val bmp = strip ?: return
+            if (bmp.isRecycled) return
+            canvas.save()
+            canvas.clipRect(gutter, visTop, width.toFloat(), visTop + stripH)
+            canvas.drawBitmap(bmp, (gutter + indent - scrollX).roundToInt().toFloat(), visTop, null)
+            val b = btn
+            if (b != null && !b.isRecycled) {
+                canvas.drawBitmap(b, btnX.roundToInt().toFloat(), btnY.roundToInt().toFloat(), null)
+            }
+            canvas.restore()
+        }
+    }
+
+    private fun clearTablePanStrip() {
+        tablePanReady = false
+        tablePanHidePending = false
+        tablePanView.visibility = View.GONE
+        val oldStrip = tablePanView.strip
+        val oldBtn = tablePanView.btn
+        tablePanView.strip = null
+        tablePanView.btn = null
+        if (oldStrip != null && !oldStrip.isRecycled) oldStrip.recycle()
+        if (oldBtn != null && !oldBtn.isRecycled) oldBtn.recycle()
+    }
+
+    private fun prepareTablePanStrip(y: Float, session: Int, scrollForRust: Float) {
+        postRenderTask {
+            if (!isSurfaceAttached() || session != tablePanSession) return@postRenderTask
+            if (pendingTableScrollDirty) {
+                pendingTableScrollDirty = false
+                CoreBridge.nativeEditorSetTableScroll(surfaceId, pendingTableScrollY, pendingTableScrollX)
+            }
+            CoreBridge.nativeEditorSetScroll(surfaceId, scrollForRust, knownScrollX)
+            val packed = runCatching {
+                CoreBridge.nativeEditorRenderTableStrip(surfaceId, y)
+            }.getOrNull() ?: return@postRenderTask
+            val stripPixels = packed.getOrNull(0) as? IntArray ?: return@postRenderTask
+            val meta = packed.getOrNull(1) as? FloatArray ?: return@postRenderTask
+            if (meta.size < 11) return@postRenderTask
+            val stripW = meta[0].roundToInt()
+            val stripH = meta[1].roundToInt()
+            if (stripW <= 0 || stripH <= 0 || stripPixels.size < stripW * stripH) return@postRenderTask
+            val stripBmp = Bitmap.createBitmap(stripPixels, stripW, stripH, Bitmap.Config.ARGB_8888)
+            val btnPixels = packed.getOrNull(2) as? IntArray
+            val btnW = meta[9].roundToInt()
+            val btnH = meta[10].roundToInt()
+            val btnBmp = if (btnPixels != null && btnW > 0 && btnH > 0 && btnPixels.size >= btnW * btnH) {
+                Bitmap.createBitmap(btnPixels, btnW, btnH, Bitmap.Config.ARGB_8888)
+            } else {
+                null
+            }
+            mainHandler.post {
+                if (session != tablePanSession || !isSurfaceAttached() || (!tableDragX && dragged)) {
+                    stripBmp.recycle()
+                    btnBmp?.recycle()
+                    return@post
+                }
+                val oldStrip = tablePanView.strip
+                val oldBtn = tablePanView.btn
+                tablePanView.strip = stripBmp
+                tablePanView.btn = btnBmp
+                tablePanView.visTop = meta[2]
+                tablePanView.gutter = meta[3]
+                tablePanView.indent = meta[4]
+                tablePanView.stripH = stripH.toFloat()
+                tablePanView.btnX = meta[7]
+                tablePanView.btnY = meta[8]
+                tablePanView.scrollX = tableScrollX.roundToInt().toFloat()
+                tablePanReady = true
+                if (tableDragX) {
+                    tablePanView.visibility = View.VISIBLE
+                    tablePanView.invalidate()
+                }
+                if (oldStrip != null && !oldStrip.isRecycled) oldStrip.recycle()
+                if (oldBtn != null && !oldBtn.isRecycled) oldBtn.recycle()
+            }
+        }
+    }
+
     private var wasHidden = false
     private val flingRunnable = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -2771,6 +3393,9 @@ class NativeEditorView(
 
     init {
         textureView.isOpaque = true
+        addView(caretOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(tablePanView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(tabSnapshotView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         ViewCompat.setAccessibilityDelegate(this, helper)
         bottomInset = idleBottomInsetPx
         if (readOnly) {
@@ -3077,8 +3702,8 @@ class NativeEditorView(
         val next = if (readOnly) false else visible
         if (caretVisible == next) return
         caretVisible = next
-        CoreBridge.nativeEditorSetCaretVisible(surfaceId, next)
-        requestFullRender()
+        caretOverlay.blinkOn = next
+        caretOverlay.invalidate()
     }
 
     private fun startCaretBlink() {
@@ -3302,11 +3927,37 @@ class NativeEditorView(
     private fun linePixelHeight(index: Int): Float =
         layoutHeights.getOrElse(index) { layoutRowHeight }
 
+    override fun onRenderFinished(rendered: Float) {
+        if (pendingShownReady) {
+            pendingShownReady = false
+            pendingShownArmed = true
+        }
+    }
+
     override fun onSurfaceFrameUpdated() {
+        if (!lastPath.isNullOrEmpty() && mirrorText.isNotEmpty()) {
+            liveFrameReady = true
+        }
+        // Keep textureView.translationY synchronized with the latest
+        // bandOrigin/knownScroll on the frame that actually latches, before
+        // any snapshot overlay is dismissed.
+        applyScrollTranslation()
+        coldStartPendingCheck = false
+        if (!coldStartConsumed) {
+            coldStartConsumed = true
+            discardColdStartSnapshot()
+        }
+        if (!pendingShownArmed) return
         val path = pendingShownPath ?: return
+        pendingShownReady = false
+        pendingShownArmed = false
         pendingShownPath = null
+        clearTabSnapshotOverlay(path)
         onTabFrameShown?.invoke(path)
     }
+
+    override fun shouldSkipEmptyInitialRender(): Boolean =
+        lastPath.isNullOrEmpty() && mirrorText.isEmpty()
 
     override fun onSurfaceReady() {
         invalidateBandGeneration()
@@ -3353,7 +4004,8 @@ class NativeEditorView(
         )
         CoreBridge.nativeEditorSetShowGutter(surfaceId, showGutter)
         caretVisible = !readOnly
-        CoreBridge.nativeEditorSetCaretVisible(surfaceId, !readOnly)
+        caretOverlay.blinkOn = caretVisible
+        CoreBridge.nativeEditorSetCaretVisible(surfaceId, false)
         CoreBridge.nativeEditorSetInsertionHandleVisible(surfaceId, !inPreview && !readOnly)
         if (!readOnly) {
             lastPath?.let { path ->
@@ -3414,6 +4066,7 @@ class NativeEditorView(
     ) {
         val nextLanguage = language.orEmpty()
         val pathChanged = lastPath != path
+        lastPropertiesCollapsed = propertiesCollapsed
         if (!pathChanged && mirrorText == text && lastLanguage == nextLanguage) return
         // Compose's AndroidView update can run with a tab snapshot from an
         // earlier frame, after a newer keystroke already reached the core.
@@ -3422,6 +4075,9 @@ class NativeEditorView(
         // place; drop it instead.
         if (!pathChanged && text != mirrorText && isRecentEmittedText(text)) return
         if (pathChanged) {
+            liveFrameReady = false
+            pendingShownReady = false
+            pendingShownArmed = false
             pendingShownPath = path
             emittedTexts.clear()
             if (!readOnly) saveViewport()
@@ -3452,8 +4108,14 @@ class NativeEditorView(
         if (pathChanged) {
             knownScroll = viewport?.first ?: 0f
             knownScrollX = viewport?.second ?: 0f
-            bandOrigin = bandTargetOrigin(knownScroll, knownScroll)
-            applyScrollTranslation()
+            if (height > 0) {
+                bandOrigin = bandTargetOrigin(knownScroll, knownScroll)
+                applyScrollTranslation()
+            }
+            if (!coldStartConsumed && !readOnly) {
+                coldStartPendingCheck = true
+                maybeApplyColdStartSnapshot()
+            }
         }
         contentDescription = if (nextLanguage.isEmpty()) {
             "Markdown source editor, ${lineStarts.size} lines"
@@ -3495,6 +4157,12 @@ class NativeEditorView(
             val maxOrigin = maxOf(scrollMaxY, knownScroll)
             bandOrigin = bandTargetOrigin(knownScroll, maxOrigin)
             CoreBridge.nativeEditorSetBand(surfaceId, bandOrigin)
+            if (pathChanged) {
+                CoreBridge.nativeEditorSetFastFirstFrame(surfaceId, true)
+            }
+            if (pathChanged && pendingShownPath == path) {
+                pendingShownReady = true
+            }
             mainHandler.post {
                 applyScrollTranslation()
                 scrollbarOverlay.update(knownScroll, scrollMaxY)
@@ -3512,12 +4180,31 @@ class NativeEditorView(
             // Queued after the state render above, so this runs once the new
             // text has been drawn; two animation frames later that frame is on
             // screen and an open overlay can safely slide away.
+            val backfillGen = bandGeneration.get()
             postRenderTask {
                 if (!isSurfaceAttached()) return@postRenderTask
                 mainHandler.post {
                     textureView.postOnAnimation {
+                        // Backfill the full 3x scroll band in the background
+                        // after the fast 1x first frame is already submitted.
+                        postRenderTask {
+                            if (!isSurfaceAttached()) return@postRenderTask
+                            if (lastPath != path || bandGeneration.get() != backfillGen) {
+                                return@postRenderTask
+                            }
+                            CoreBridge.nativeSurfaceRender(surfaceId)
+                            mainHandler.post {
+                                textureView.postInvalidateOnAnimation()
+                            }
+                        }
                         textureView.postOnAnimation {
-                            onTabFrameShown?.invoke(path)
+                            if (pendingShownPath == path) {
+                                pendingShownReady = false
+                                pendingShownArmed = false
+                                pendingShownPath = null
+                                clearTabSnapshotOverlay(path)
+                                onTabFrameShown?.invoke(path)
+                            }
                         }
                     }
                 }
@@ -4358,6 +5045,7 @@ class NativeEditorView(
         val slop = 8f * resources.displayMetrics.density
         when (event.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
+                clearTabSnapshotOverlay()
                 activePointerId = event.getPointerId(0)
                 flingMomentum.capture(
                     activeFling = flinging,
@@ -4366,10 +5054,22 @@ class NativeEditorView(
                 )
                 stopFling()
                 // Catch a spring-back mid-flight: turn the visual stretch back
-                // into raw pull so the drag continues from the same place
-                // instead of snapping to the content bounds.
-                if (overscroll != 0f) {
-                    edgeOverscroll.restore(rubberBandPull(-overscroll, safeViewportHeight()))
+                // into raw pull only if it matches the edge the scroll is on,
+                // so a rebound past zero can never trap the opposite swipe.
+                val atTopEdge = knownScroll <= 1f
+                val atBottomEdge = knownScroll >= scrollMaxY - 1f
+                if ((overscroll > 0f && atTopEdge) || (overscroll < 0f && atBottomEdge)) {
+                    val h = safeViewportHeight()
+                    val pullLimit = h * OVERSCROLL_PULL_RANGE_VIEWPORTS
+                    edgeOverscroll.restore(
+                        rubberBandPull(-overscroll, h).coerceIn(-pullLimit, pullLimit)
+                    )
+                } else {
+                    edgeOverscroll.reset()
+                    if (overscroll != 0f) {
+                        overscroll = 0f
+                        applyScrollTranslation()
+                    }
                 }
                 stopSettle()
                 overscrollVelocity = 0f
@@ -4385,14 +5085,32 @@ class NativeEditorView(
                 pendingPropertyMenu = -1
                 removeCallbacks(longPress)
                 dragStartScroll = knownScroll
-                downScrollX = runCatching {
-                    CoreBridge.nativeEditorTableScrollX(surfaceId, event.y)
-                }.getOrDefault(0f)
+                val reusingStrip = tablePanReady &&
+                    tablePanView.strip?.let { !it.isRecycled } == true &&
+                    event.y >= tablePanView.visTop &&
+                    event.y <= tablePanView.visTop + tablePanView.stripH
+                tablePanSession++
+                tablePanHidePending = false
+                downScrollX = if (reusingStrip) {
+                    tablePanView.scrollX
+                } else {
+                    runCatching {
+                        CoreBridge.nativeEditorTableScrollX(surfaceId, event.y)
+                    }.getOrDefault(0f)
+                }.roundToInt().toFloat()
+                tableScrollX = downScrollX
+                tableDragStartX = event.x
                 tableDragX = false
                 tableScrollMaxX = runCatching {
                     CoreBridge.nativeEditorTableScrollMax(surfaceId, event.y)
                 }.getOrDefault(0f)
                 val scrollForRust = knownScroll
+                if (!reusingStrip) {
+                    clearTablePanStrip()
+                    if (tableScrollMaxX > 0f) {
+                        prepareTablePanStrip(event.y, tablePanSession, scrollForRust)
+                    }
+                }
                 hideSelectionToolbar()
                 val handle = handleAt(event.x, event.y)
                 if (handle >= 0) {
@@ -4406,9 +5124,16 @@ class NativeEditorView(
                         1 -> endHandle
                         else -> insertionHandle
                     }?.let(::currentHandlePoint)
+                    dragLastX = event.x
                     if (point != null) {
                         dragOffsetX = event.x - point.x
                         dragOffsetY = event.y - point.y
+                        val handleRadius = 11f * resources.displayMetrics.density
+                        dragMirrorOffsetX = if (handle != 2) {
+                            kotlin.math.abs(dragOffsetX).coerceAtMost(handleRadius)
+                        } else {
+                            0f
+                        }
                         dragRowHeight = if (handleRowHeight > 0f) handleRowHeight else layoutRowHeight
                         dragLockedRowBottom = point.y
                         dragLockedRowTop = point.y - dragRowHeight
@@ -4417,6 +5142,7 @@ class NativeEditorView(
                             updateMagnifier(point.x, point.y - dragRowHeight / 2f)
                         }
                     } else {
+                        dragMirrorOffsetX = 0f
                         dragHasLockedRow = false
                     }
                     hideSelectionToolbar()
@@ -4451,6 +5177,29 @@ class NativeEditorView(
                             return true
                         }
                     }
+                    val dx = x - dragLastX
+                    dragLastX = x
+                    // After crossing the anchor, the teardrop bulb flips from
+                    // +radius (end) to -radius (start) or vice versa. Smoothly
+                    // mirror dragOffsetX as the finger continues moving away
+                    // from the anchor so the bulb slides back under the finger
+                    // without jumping or oscillating across the anchor.
+                    if (draggingHandle != 2 && dragMirrorOffsetX > 0f && dx != 0f) {
+                        val desiredOffsetX = if (draggingHandle == 0) {
+                            -dragMirrorOffsetX
+                        } else {
+                            dragMirrorOffsetX
+                        }
+                        val gap = desiredOffsetX - dragOffsetX
+                        if (gap * dx > 0f) {
+                            val step = 0.5f * dx
+                            dragOffsetX = if (gap > 0f) {
+                                minOf(desiredOffsetX, dragOffsetX + step)
+                            } else {
+                                maxOf(desiredOffsetX, dragOffsetX + step)
+                            }
+                        }
+                    }
                     val rawSampleY = y - dragOffsetY - dragRowHeight * 0.5f
                     val targetX = x - dragOffsetX
                     val targetY = computeDraggedHandleSampleY(y)
@@ -4468,6 +5217,13 @@ class NativeEditorView(
                         targetY + 1f,
                     )
                     refreshSelectionFromNative()
+                    // When the dragged handle crosses the opposite end, the
+                    // native editor swaps start/end in selected_range(); keep
+                    // draggingHandle pointed at the moving end so the next
+                    // move keeps the original anchor fixed instead of sliding it.
+                    if (draggingHandle != 2 && selectionNonEmpty()) {
+                        draggingHandle = if (mirrorSelection < mirrorAnchor) 0 else 1
+                    }
                     syncScrollFromNative()
                     if (crossedRow) {
                         updateDragLockedRow()
@@ -4514,7 +5270,11 @@ class NativeEditorView(
                         // scrolling the document.
                         tableDragX = tableScrollMaxX > 0f &&
                             kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy)
-                        if (!tableDragX) {
+                        if (tableDragX) {
+                            // Anchor the pan after the drag slop so crossing the
+                            // threshold never snaps the table by ~22 px.
+                            tableDragStartX = x
+                        } else {
                             if (deltaY > 0f) {
                                 deltaY = (deltaY - threshold).coerceAtLeast(0f)
                             } else {
@@ -4526,20 +5286,58 @@ class NativeEditorView(
                 if (dragged) {
                     lastMotionY = y
                     if (tableDragX) {
-                        val nextX = (downScrollX - (x - downX)).coerceIn(0f, tableScrollMaxX)
-                        if (nextX != knownScrollX) {
-                            knownScrollX = nextX
-                            CoreBridge.nativeEditorSetTableScroll(surfaceId, downY, nextX)
-                            requestRender()
-                        }
-                    } else {
-                        val maxScroll = maxOf(scrollMaxY, knownScroll)
-                        val pullLimit = safeViewportHeight() * OVERSCROLL_PULL_RANGE_VIEWPORTS
-                        val nextScroll = edgeOverscroll
-                            .drag(deltaY, knownScroll, maxScroll, pullLimit)
+                        val nextX = (downScrollX - (x - tableDragStartX))
+                            .coerceIn(0f, tableScrollMaxX)
                             .roundToInt()
                             .toFloat()
-                            .coerceIn(0f, maxScroll)
+                        if (kotlin.math.abs(nextX - tableScrollX) >= 1f) {
+                            tableScrollX = nextX
+                            if (tablePanReady) {
+                                tablePanView.scrollX = nextX
+                                if (tablePanView.visibility != View.VISIBLE) {
+                                    tablePanView.visibility = View.VISIBLE
+                                }
+                                tablePanView.invalidate()
+                            } else {
+                                scheduleTablePanRender(downY, nextX)
+                            }
+                        }
+                    } else {
+                        if (tablePanReady || tablePanView.visibility == View.VISIBLE) {
+                            clearTablePanStrip()
+                        }
+                        val maxScroll = maxOf(scrollMaxY, knownScroll)
+                        val h = safeViewportHeight()
+                        val pullLimit = h * OVERSCROLL_PULL_RANGE_VIEWPORTS
+                        val currentPull = edgeOverscroll.pull
+                        val nextScroll = if (
+                            currentPull != 0f &&
+                            overscroll != 0f &&
+                            deltaY != 0f &&
+                            (currentPull < 0f) != (deltaY < 0f)
+                        ) {
+                            // Returning from an edge stretch: track the finger 1:1
+                            // back to the edge so catching a deep bounce never traps
+                            // the gesture behind a huge accumulated rubber-band pull.
+                            val remaining = overscroll - deltaY
+                            if (remaining == 0f || (remaining < 0f) != (overscroll < 0f)) {
+                                edgeOverscroll.reset()
+                                overscroll = 0f
+                                applyScrollTranslation()
+                                (knownScroll - remaining).roundToInt().toFloat().coerceIn(0f, maxScroll)
+                            } else {
+                                edgeOverscroll.restore(
+                                    rubberBandPull(-remaining, h).coerceIn(-pullLimit, pullLimit)
+                                )
+                                knownScroll
+                            }
+                        } else {
+                            edgeOverscroll
+                                .drag(deltaY, knownScroll, maxScroll, pullLimit)
+                                .roundToInt()
+                                .toFloat()
+                                .coerceIn(0f, maxScroll)
+                        }
                         if (nextScroll != knownScroll) {
                             // A queued caret-reveal band must not fight the user's
                             // scroll; the regular band scheduling takes over.
@@ -4554,7 +5352,7 @@ class NativeEditorView(
                         if (edgeOverscroll.pull != 0f || overscroll != 0f) {
                             // Past the first or last line: stretch the texture
                             // with the rubber-band curve instead of scrolling.
-                            overscroll = -rubberBandOffset(edgeOverscroll.pull, safeViewportHeight())
+                            overscroll = -rubberBandOffset(edgeOverscroll.pull, h)
                             applyScrollTranslation()
                         }
                     }
@@ -4584,6 +5382,7 @@ class NativeEditorView(
                     val index = pendingPropertyMenu
                     pendingPropertyMenu = -1
                     propertyTypeMenu(index)?.let { menu ->
+                        settleCaughtOverscroll()
                         onPropertyTypeMenu?.invoke(menu)
                         return true
                     }
@@ -4592,9 +5391,15 @@ class NativeEditorView(
                 activePointerId = android.view.MotionEvent.INVALID_POINTER_ID
                 if (tableDragX) {
                     tableDragX = false
+                    settleCaughtOverscroll()
                     recycleVelocity()
+                    val finalX = tableScrollX.roundToInt().toFloat()
+                    if (tablePanView.visibility == View.VISIBLE) {
+                        tablePanHideGeneration = bandGeneration.get()
+                        tablePanHidePending = true
+                    }
+                    scheduleTablePanRender(downY, finalX)
                     saveViewport()
-                    requestRender()
                     return true
                 }
                 if (draggingHandle >= 0) {
@@ -4610,6 +5415,7 @@ class NativeEditorView(
                     }
                     draggingHandle = -1
                     dragHasLockedRow = false
+                    settleCaughtOverscroll()
                     recycleVelocity()
                     syncFromNative(notify = true)
                     syncScrollFromNative()
@@ -4634,6 +5440,7 @@ class NativeEditorView(
                     selectingDrag = false
                     longPressWordStart = -1
                     longPressWordEnd = -1
+                    settleCaughtOverscroll()
                     recycleVelocity()
                     if (!wasDragging) {
                         if (wordStart in 0..wordEnd && wordEnd <= mirrorText.length) {
@@ -4648,6 +5455,9 @@ class NativeEditorView(
                     return true
                 }
                 if (!dragged) {
+                    if (tablePanReady || tablePanView.visibility == View.VISIBLE) {
+                        clearTablePanStrip()
+                    }
                     if (overscroll != 0f) {
                         // A tap caught the spring: let it finish bouncing.
                         edgeOverscroll.reset()
@@ -4673,7 +5483,6 @@ class NativeEditorView(
                         return true
                     } else {
                         if (handleCodeTap(event.x, event.y)) {
-                            requestRender()
                             return true
                         }
                         val t0 = SystemClock.uptimeMillis()
@@ -4759,6 +5568,17 @@ class NativeEditorView(
                 if (edgeOverscroll.pull != 0f || overscroll != 0f) {
                     edgeOverscroll.reset()
                     startSettle(0f)
+                }
+                if (tableDragX) {
+                    tableDragX = false
+                    val finalX = tableScrollX.roundToInt().toFloat()
+                    if (tablePanView.visibility == View.VISIBLE) {
+                        tablePanHideGeneration = bandGeneration.get()
+                        tablePanHidePending = true
+                    }
+                    scheduleTablePanRender(downY, finalX)
+                    saveViewport()
+                    return true
                 }
                 if (dragged) {
                     resumeCaretBlink()
@@ -5141,6 +5961,20 @@ class NativeEditorView(
         requestRender()
     }
 
+    /** Current selection range `(start, end)` in UTF-16 offsets inside [mirrorText]. */
+    fun selectionRange(): Pair<Int, Int> {
+        val max = mirrorText.length
+        val start = minOf(mirrorAnchor, mirrorSelection).coerceIn(0, max)
+        val end = maxOf(mirrorAnchor, mirrorSelection).coerceIn(start, max)
+        return start to end
+    }
+
+    /** Inserts [text] at the caret (or replaces the active selection) through the native undo stack. */
+    fun insertText(text: String) {
+        if (readOnly || inPreview || text.isEmpty()) return
+        applyInsert(text)
+    }
+
     /** Replaces one range through the native undo stack. */
     fun replaceRange(start: Int, end: Int, text: String) {
         val max = mirrorText.length
@@ -5308,6 +6142,14 @@ class NativeEditorView(
         postFrame(settleFrame)
     }
 
+    /** Releases a caught stretch back to the resting edge on early-return gestures. */
+    private fun settleCaughtOverscroll() {
+        if (edgeOverscroll.pull != 0f || overscroll != 0f) {
+            edgeOverscroll.reset()
+            startSettle(0f)
+        }
+    }
+
     /** Drops an in-flight edge stretch, e.g. when a native scroll takes over. */
     private fun cancelOverscroll() {
         if (!settling && edgeOverscroll.pull == 0f && overscroll == 0f) return
@@ -5338,6 +6180,7 @@ class NativeEditorView(
 
     override fun onDetachedFromWindow() {
         saveViewport()
+        recycleAllTabSnapshots()
         flingMomentum.reset()
         stopFling()
         stopSettle()
@@ -5352,6 +6195,7 @@ class NativeEditorView(
         removeCallbacks(caretBlink)
         removeCallbacks(saveAfterFling)
         removeCallbacks(hideInsertionRunnable)
+        removeCallbacks(resetCopiedCode)
         super.onDetachedFromWindow()
     }
 
@@ -5438,11 +6282,21 @@ class NativeEditorView(
         val scrollChanged = kotlin.math.abs(newScroll - previousScroll) > 0.5f ||
             kotlin.math.abs(newMaxY - previousMaxY) > 0.5f
         if (!scrollChanged) return false
+        val maxOrigin = maxOf(scrollMaxY, knownScroll)
+        val keepBand = kotlin.math.abs(newScroll - previousScroll) <= 0.5f &&
+            bandOrigin <= maxOrigin + 0.5f &&
+            bandCoversScroll(bandOrigin, knownScroll)
         noteBandDirection(newScroll)
-        val target = bandTargetOrigin(knownScroll, maxOf(scrollMaxY, knownScroll))
+        val target = if (keepBand) {
+            bandOrigin.coerceIn(0f, maxOrigin).roundToInt().toFloat()
+        } else {
+            bandTargetOrigin(knownScroll, maxOrigin)
+        }
         invalidateBandGeneration()
-        rebaseDisplayScroll = previousScroll
-        rebaseOrigin = target
+        if (!keepBand) {
+            rebaseDisplayScroll = previousScroll
+            rebaseOrigin = target
+        }
         scheduleBandRender(target, force = true)
         return true
     }

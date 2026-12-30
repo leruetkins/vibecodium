@@ -128,6 +128,11 @@ pub(crate) fn search_goto_files_opts(
     if terms.is_empty() {
         return Vec::new();
     }
+    if op == SearchOp::Tag
+        && terms.iter().all(|t| t.trim_start_matches('#').is_empty())
+    {
+        return Vec::new();
+    }
 
     // (rank, match_count desc, title asc, hit)
     let mut ranked: Vec<(u8, usize, String, GotoResult)> = Vec::new();
@@ -305,17 +310,26 @@ pub(crate) fn search_with_index(
     if terms.is_empty() {
         return Vec::new();
     }
+    if op == SearchOp::Tag
+        && terms.iter().all(|t| t.trim_start_matches('#').is_empty())
+    {
+        return Vec::new();
+    }
     // The index stores alphanumeric runs only (`set-hostname` is indexed as
     // `set` + `hostname`), so each whitespace term must be expanded the same
-    // way or the postings lookup misses it. Verification below keeps using
-    // the raw terms, so only a literal `set-hostname` hit passes. (The `Aa`
-    // toggle routes around the index entirely, which is why case-sensitive
-    // search already found such words.)
+    // way or the postings lookup misses it. For `SearchOp::Tag`, the first
+    // segment keeps its `#` prefix so lookup hits only indexed tag tokens
+    // (`#rust` from inline mentions and frontmatter `tags:`) instead of every
+    // plain word `rust` across the vault.
     let index_terms: Vec<String> = {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for term in &terms {
-            let parts = crate::search::tokenize::query_terms(term);
+            let parts = if op == SearchOp::Tag {
+                crate::search::tokenize::tag_query_terms(term)
+            } else {
+                crate::search::tokenize::query_terms(term)
+            };
             if parts.is_empty() {
                 // Pure punctuation: no posting can match it; keep the raw
                 // term so the query stays a no-result, as before.
@@ -375,7 +389,7 @@ pub(crate) fn search_with_index(
     let folded_terms: Vec<String> = index_terms
         .iter()
         .take(max_terms)
-        .map(|t| fold::fold_str(t, fl))
+        .map(|t| fold::fold_str(t, Fold::Lower))
         .collect();
     let mut seen_paths: std::collections::HashSet<PathBuf> =
         results.iter().map(|r| r.path.clone()).collect();
@@ -414,6 +428,7 @@ pub(crate) fn search_with_index(
             // was the multi-second search on big files).
             let targets = index.pages_with_all_terms(cand.path_ix, &folded_terms, 4096);
             let mut page_hit: Option<(usize, String)> = None;
+            let mut page_tag_count = 0usize;
             let mut page_matches: Vec<GotoMatch> = Vec::new();
             let _ = crate::search::locate::visit_pages(
                 &path,
@@ -421,6 +436,9 @@ pub(crate) fn search_with_index(
                 &params.cancel,
                 &mut |page, line_base, byte_base| {
                     if let Some(verified) = verify_page(page, op, &q, &terms, fl, cs) {
+                        if op == SearchOp::Tag {
+                            page_tag_count += verified.0;
+                        }
                         if page_hit.is_none() {
                             page_hit = Some(verified);
                         }
@@ -434,12 +452,19 @@ pub(crate) fn search_with_index(
                 },
             );
             page_matches.truncate(MAX_MATCHES_PER_FILE);
-            hit = page_hit;
+            hit = page_hit.map(|(c, s)| {
+                if op == SearchOp::Tag {
+                    (page_tag_count.max(c), s)
+                } else {
+                    (c, s)
+                }
+            });
             if hit.is_some() {
                 matches = page_matches;
             }
         }
         let (match_count, snippet) = match hit {
+            Some((c, s)) if op == SearchOp::Tag => (c, s),
             Some((c, s)) => (c.max(match_count), s),
             None => continue,
         };
@@ -521,26 +546,68 @@ pub(crate) fn match_body(text: &str, q: &str, terms: &[String], fl: Fold) -> Opt
     Some((count, make_snippet(text, q, terms, fl)))
 }
 
-/// `#term` mentions in the body; a leading `#` in a query term is tolerated.
+/// `#term` mentions in the body or `tags:` / `tag:` entries in YAML frontmatter;
+/// a leading `#` in a query term is tolerated.
 pub(crate) fn match_tag(text: &str, terms: &[String], fl: Fold, cs: bool) -> Option<(usize, String)> {
-    let tags: Vec<String> = terms
+    let bare_tags: Vec<String> = terms
         .iter()
-        .map(|t| format!("#{}", t.trim_start_matches('#')))
+        .map(|t| t.trim_start_matches('#').to_string())
+        .filter(|t| !t.is_empty())
         .collect();
-    if !tags
-        .iter()
-        .all(|t| fold::contains(text, t, fl, Mode::Substring))
-    {
+    if bare_tags.is_empty() {
         return None;
     }
-    let count = tags
-        .iter()
-        .map(|t| fold::count(text, t, fl))
-        .sum::<usize>()
-        .max(1);
-    let snippet = first_line_matching(text, &tags, cs)
+    let hash_tags: Vec<String> = bare_tags.iter().map(|t| format!("#{t}")).collect();
+    let (fm_end_line, fm_spans) = crate::search::tokenize::frontmatter_tags(text);
+
+    let mut count = 0usize;
+    let mut first_fm_snippet: Option<String> = None;
+    let mut matched = vec![false; bare_tags.len()];
+
+    for span in &fm_spans {
+        let mut span_hit = false;
+        for (i, bare) in bare_tags.iter().enumerate() {
+            if fold::contains(span.tag, bare, fl, Mode::Substring) {
+                matched[i] = true;
+                count += 1;
+                span_hit = true;
+            }
+        }
+        if span_hit && first_fm_snippet.is_none() {
+            first_fm_snippet = Some(cap_line(span.line, SNIPPET_BEFORE + SNIPPET_AFTER));
+        }
+    }
+
+    let mut first_body_snippet: Option<String> = None;
+    for (line_idx, line) in text.lines().enumerate() {
+        if fm_end_line.is_some_and(|end| line_idx <= end) {
+            continue;
+        }
+        if !line.as_bytes().contains(&b'#') {
+            continue;
+        }
+        let mut line_hit = false;
+        for (i, hash) in hash_tags.iter().enumerate() {
+            let n = fold::count(line, hash, fl);
+            if n > 0 {
+                matched[i] = true;
+                count += n;
+                line_hit = true;
+            }
+        }
+        if line_hit && first_body_snippet.is_none() {
+            first_body_snippet = Some(cap_line(line, SNIPPET_BEFORE + SNIPPET_AFTER));
+        }
+    }
+
+    if !matched.iter().all(|&m| m) {
+        return None;
+    }
+    let snippet = first_fm_snippet
+        .or(first_body_snippet)
+        .or_else(|| first_line_matching(text, &hash_tags, cs))
         .unwrap_or_else(|| first_line(text, SNIPPET_BEFORE + SNIPPET_AFTER));
-    Some((count, snippet))
+    Some((count.max(1), snippet))
 }
 
 /// First body line that contains every term.
@@ -783,21 +850,59 @@ pub(crate) fn locate_matches(
             out
         }
         SearchOp::Tag => {
-            let tags: Vec<String> = terms
+            let bare_tags: Vec<String> = terms
                 .iter()
-                .map(|t| format!("#{}", t.trim_start_matches('#')))
+                .map(|t| t.trim_start_matches('#').to_string())
+                .filter(|t| !t.is_empty())
                 .collect();
             let mut out = Vec::new();
-            if tags.is_empty() {
+            if bare_tags.is_empty() {
                 return out;
             }
-            for (line_number, line_start, line) in lines_with_offsets(text) {
-                if tags
+            let hash_tags: Vec<String> = bare_tags.iter().map(|t| format!("#{t}")).collect();
+            let (fm_end_line, fm_spans) = crate::search::tokenize::frontmatter_tags(text);
+
+            let mut last_fm_line = 0usize;
+            for span in fm_spans {
+                let matched_bare = bare_tags
                     .iter()
-                    .all(|t| fold::contains(line, t, fl, Mode::Substring))
+                    .find(|bare| fold::contains(span.tag, bare, fl, Mode::Substring));
+                let Some(bare) = matched_bare else {
+                    continue;
+                };
+                if span.line_number == last_fm_line {
+                    continue;
+                }
+                last_fm_line = span.line_number;
+                let rel_hit = fold::find(span.tag, bare, fl, Mode::Substring);
+                let (hit_start, hit_end) = match rel_hit {
+                    Some(r) => (span.start_in_line + r.start, span.start_in_line + r.end),
+                    None => (span.start_in_line, span.end_in_line),
+                };
+                out.push(GotoMatch {
+                    line: span.line_number,
+                    offset: span.line_start + hit_start,
+                    length: hit_end.saturating_sub(hit_start).max(1),
+                    snippet: cap_line(span.line, SNIPPET_BEFORE + SNIPPET_AFTER),
+                });
+                if out.len() >= MAX_MATCHES_PER_FILE {
+                    return out;
+                }
+            }
+
+            for (line_number, line_start, line) in lines_with_offsets(text) {
+                if fm_end_line.is_some_and(|end| line_number - 1 <= end) {
+                    continue;
+                }
+                if !line.as_bytes().contains(&b'#') {
+                    continue;
+                }
+                if let Some(anchor) = hash_tags
+                    .iter()
+                    .find(|h| fold::contains(line, h, fl, Mode::Substring))
                 {
                     if let Some(hit) =
-                        make_line_match(line_number, line_start, line, q, &tags, fl)
+                        make_line_match(line_number, line_start, line, anchor, &hash_tags, fl)
                     {
                         out.push(hit);
                         if out.len() >= MAX_MATCHES_PER_FILE {

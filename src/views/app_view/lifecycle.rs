@@ -983,7 +983,15 @@ impl AppView {
                     }
                     self.sidebar_search.results = reply.results;
                     // Highlights follow the query these results answer.
-                    self.sidebar_search.results_query = reply.query;
+                    // Highlights and `search_pending` follow the full raw query
+                    // (including operator prefixes like `tag:`), because the
+                    // worker echoes only the stripped term string.
+                    self.sidebar_search.results_query =
+                        if self.sidebar_search.pending_query.is_empty() {
+                            reply.query
+                        } else {
+                            self.sidebar_search.pending_query.clone()
+                        };
                     // Keep the cursor inside the fresh list, if there is one.
                     let len = self.sidebar_search.results.len();
                     self.sidebar_search.selected_ix = match (self.sidebar_search.selected_ix, len)
@@ -1018,8 +1026,21 @@ impl AppView {
         }
         let status = self.state.sync.status();
         if self.last_sync_status.as_ref() != Some(&status) {
+            let was_spinning = matches!(
+                self.last_sync_status,
+                Some(crate::sync::SyncStatus::Running(_))
+            );
+            let is_spinning = matches!(status, crate::sync::SyncStatus::Running(_));
             self.last_sync_status = Some(status);
-            cx.notify();
+            let bar = self.sync_status_bar();
+            if let Some(indicator) = self.sync_indicator.as_ref().and_then(|w| w.upgrade()) {
+                indicator.update(cx, |ind, cx| ind.set_status(bar, cx));
+                if was_spinning != is_spinning {
+                    cx.notify();
+                }
+            } else {
+                cx.notify();
+            }
         }
     }
 

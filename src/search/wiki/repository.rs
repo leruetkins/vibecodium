@@ -1,6 +1,7 @@
 //! SQLite storage for note links (the `wiki_documents` / `wiki_links` tables).
 
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashSet;
 use std::path::Path;
 
 use super::parser::{relative_key, LinkKind};
@@ -73,7 +74,6 @@ impl Repository {
                  anchor TEXT NOT NULL,
                  PRIMARY KEY (page, target_kind, byte_offset)
              );
-             CREATE INDEX IF NOT EXISTS wiki_links_target ON wiki_links(target_path);
              CREATE INDEX IF NOT EXISTS wiki_links_key ON wiki_links(target_key);",
         )?;
         conn.execute_batch("BEGIN IMMEDIATE;")?;
@@ -89,6 +89,35 @@ impl Repository {
             conn.execute_batch(
                 "ALTER TABLE wiki_links ADD COLUMN target_raw TEXT NOT NULL DEFAULT '';
                  UPDATE wiki_documents SET signature = '';",
+            )?;
+        }
+        // Covering index serves incoming counts and distinct source lookups
+        // without touching the main table; replace the legacy single-column index.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS wiki_links_target_page ON wiki_links(target_path, page);
+             DROP INDEX IF EXISTS wiki_links_target;",
+        )?;
+        let has_graph_edges: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wiki_graph_edges'",
+                [],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !has_graph_edges {
+            // Materialized per-page distinct edge set keeps graph loads tiny
+            // even when a single note repeats the same link hundreds of thousands of times.
+            conn.execute_batch(
+                "CREATE TABLE wiki_graph_edges (
+                     page TEXT NOT NULL,
+                     target_path TEXT NOT NULL,
+                     target_key TEXT NOT NULL,
+                     target_raw TEXT NOT NULL DEFAULT '',
+                     PRIMARY KEY (page, target_path, target_key, target_raw)
+                 ) WITHOUT ROWID;
+                 INSERT OR IGNORE INTO wiki_graph_edges (page, target_path, target_key, target_raw)
+                 SELECT DISTINCT page, target_path, target_key, target_raw FROM wiki_links;",
             )?;
         }
         conn.execute_batch("COMMIT;")?;
@@ -121,6 +150,7 @@ impl Repository {
     ) -> rusqlite::Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM wiki_links WHERE page = ?1", params![path])?;
+        tx.execute("DELETE FROM wiki_graph_edges WHERE page = ?1", params![path])?;
         tx.execute(
             "INSERT INTO wiki_documents (path, relative_key, title_key, signature)
              VALUES (?1, ?2, ?3, ?4)
@@ -138,6 +168,11 @@ impl Repository {
                                       byte_offset, offset_utf16, anchor)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?;
+        let mut edge_stmt = tx.prepare(
+            "INSERT OR IGNORE INTO wiki_graph_edges (page, target_path, target_key, target_raw)
+             VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        let mut seen_edges: HashSet<(&str, &str, &str)> = HashSet::new();
         for link in links {
             stmt.execute(params![
                 path,
@@ -149,7 +184,20 @@ impl Repository {
                 link.offset_utf16 as i64,
                 link.anchor,
             ])?;
+            if seen_edges.insert((
+                link.target_path.as_str(),
+                link.target_key.as_str(),
+                link.target_raw.as_str(),
+            )) {
+                edge_stmt.execute(params![
+                    path,
+                    link.target_path,
+                    link.target_key,
+                    link.target_raw,
+                ])?;
+            }
         }
+        drop(edge_stmt);
         drop(stmt);
         tx.commit()
     }
@@ -157,6 +205,7 @@ impl Repository {
     pub(crate) fn remove_document(&self, path: &str) -> rusqlite::Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM wiki_links WHERE page = ?1", params![path])?;
+        tx.execute("DELETE FROM wiki_graph_edges WHERE page = ?1", params![path])?;
         tx.execute("DELETE FROM wiki_documents WHERE path = ?1", params![path])?;
         tx.commit()
     }
@@ -167,6 +216,21 @@ impl Repository {
             .prepare("SELECT DISTINCT page FROM wiki_links WHERE target_path = ''")?;
         let rows = stmt.query_map([], |row| row.get(0))?;
         rows.collect()
+    }
+
+    /// Counts outgoing and incoming (excluding self-links) link rows for a note.
+    pub(crate) fn link_counts(&self, node_id: &str) -> rusqlite::Result<(usize, usize)> {
+        let outgoing: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM wiki_links WHERE page = ?1",
+            params![node_id],
+            |row| row.get(0),
+        )?;
+        let incoming: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM wiki_links WHERE target_path = ?1 AND page != ?1",
+            params![node_id],
+            |row| row.get(0),
+        )?;
+        Ok((outgoing as usize, incoming as usize))
     }
 
     pub(crate) fn pages_linking_to(&self, target_path: &str) -> rusqlite::Result<Vec<String>> {
@@ -233,22 +297,18 @@ impl Repository {
 
     pub(crate) fn graph_links(&self) -> rusqlite::Result<Vec<GraphLinkRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT page, target_path, target_key, target_raw, target_kind
-             FROM wiki_links
-             ORDER BY page, byte_offset",
+            "SELECT page, target_path, target_key, target_raw
+             FROM wiki_graph_edges
+             ORDER BY page, target_path, target_key, target_raw",
         )?;
         let rows = stmt.query_map([], |row| {
-            let kind: String = row.get(4)?;
             Ok(GraphLinkRow {
                 page: row.get(0)?,
                 target_path: row.get(1)?,
                 target_key: row.get(2)?,
                 target_raw: row.get(3)?,
-                kind: if kind == "wiki" {
-                    LinkKind::Wiki
-                } else {
-                    LinkKind::Markdown
-                },
+                // Graph snapshots and hierarchy sync ignore link syntax kind.
+                kind: LinkKind::Wiki,
             })
         })?;
         rows.collect()

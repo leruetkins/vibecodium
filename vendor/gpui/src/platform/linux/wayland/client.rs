@@ -77,7 +77,7 @@ use crate::{
     LinuxKeyboardLayout, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
     PlatformInput, PlatformKeyboardLayout, Point, SCROLL_LINES, ScrollDelta, ScrollWheelEvent,
-    Size, TouchPhase, WindowParams, point, px, size,
+    Size, TouchPhase, WindowControlArea, WindowParams, point, px, size,
 };
 use crate::{
     SharedString,
@@ -226,6 +226,7 @@ pub(crate) struct WaylandClientState {
     scroll_event_received: bool,
     enter_token: Option<()>,
     button_pressed: Option<MouseButton>,
+    pending_window_move: Option<(WaylandWindowStatePtr, Point<Pixels>)>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
     loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
@@ -604,6 +605,7 @@ impl WaylandClient {
             vertical_modifier: -1.0,
             horizontal_modifier: -1.0,
             button_pressed: None,
+            pending_window_move: None,
             mouse_focused_window: None,
             keyboard_focused_window: None,
             loop_handle: handle.clone(),
@@ -1532,6 +1534,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 state.serial_tracker.update(SerialKind::MouseEnter, serial);
                 state.mouse_location = Some(point(px(surface_x as f32), px(surface_y as f32)));
                 state.button_pressed = None;
+                state.pending_window_move = None;
 
                 if let Some(window) = get_window(&mut state, &surface.id()) {
                     state.mouse_focused_window = Some(window.clone());
@@ -1569,6 +1572,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.mouse_focused_window = None;
                     state.mouse_location = None;
                     state.button_pressed = None;
+                    state.pending_window_move = None;
 
                     drop(state);
                     focused_window.handle_input(input);
@@ -1583,7 +1587,22 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 if state.mouse_focused_window.is_none() {
                     return;
                 }
-                state.mouse_location = Some(point(px(surface_x as f32), px(surface_y as f32)));
+                let current_position = point(px(surface_x as f32), px(surface_y as f32));
+                state.mouse_location = Some(current_position);
+
+                if state.button_pressed == Some(MouseButton::Left)
+                    && let Some((move_window, press_position)) = state.pending_window_move.clone()
+                {
+                    let dx = (current_position.x - press_position.x).abs();
+                    let dy = (current_position.y - press_position.y).abs();
+                    if dx >= px(4.0) || dy >= px(4.0) {
+                        state.pending_window_move = None;
+                        state.button_pressed = None;
+                        drop(state);
+                        move_window.start_window_move();
+                        return;
+                    }
+                }
 
                 if let Some(window) = state.mouse_focused_window.clone() {
                     if state
@@ -1655,13 +1674,31 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         state.click.last_location = state.mouse_location.unwrap();
 
                         state.button_pressed = Some(button);
+                        state.pending_window_move = None;
 
                         if let Some(window) = state.mouse_focused_window.clone() {
+                            let position = state.mouse_location.unwrap();
+                            let current_count = state.click.current_count;
+                            if button == MouseButton::Left && !window.is_fullscreen() {
+                                drop(state);
+                                let hit_area = window.window_control_at_cursor();
+                                state = client.borrow_mut();
+                                if hit_area == Some(WindowControlArea::Drag) {
+                                    if current_count >= 2 {
+                                        state.button_pressed = None;
+                                        state.pending_window_move = None;
+                                        drop(state);
+                                        window.toggle_maximized();
+                                        return;
+                                    }
+                                    state.pending_window_move = Some((window.clone(), position));
+                                }
+                            }
                             let input = PlatformInput::MouseDown(MouseDownEvent {
                                 button,
-                                position: state.mouse_location.unwrap(),
+                                position,
                                 modifiers: state.modifiers,
-                                click_count: state.click.current_count,
+                                click_count: current_count,
                                 first_mouse: state.enter_token.take().is_some(),
                             });
                             drop(state);
@@ -1670,6 +1707,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     }
                     wl_pointer::ButtonState::Released => {
                         state.button_pressed = None;
+                        state.pending_window_move = None;
 
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::MouseUp(MouseUpEvent {

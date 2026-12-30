@@ -238,9 +238,9 @@ private fun formatBytes(bytes: Long): String {
     }
 }
 
-private fun tierLabel(tier: String): String = when (tier) {
-    "light" -> "Light"
-    "accurate" -> "Accurate"
+private fun tierLabel(tier: String, strings: md.vibecodium.mobile.AppStrings): String = when (tier) {
+    "light" -> strings.dictQualityLight
+    "accurate" -> strings.dictQualityAccurate
     else -> tier
 }
 
@@ -252,65 +252,72 @@ internal fun DictationSettingsGroup(
     val settings = state.settings
     val status: DictationStatus = controller.dictationStatus
     val selected = settings.dictationModel
-    val installedLabel = status.installed?.let(::tierLabel)
-
+    val strings = md.vibecodium.mobile.LocalAppStrings.current
+    val installedLabel = status.installed?.let { tierLabel(it, strings) }
     LaunchedEffect(Unit) {
         controller.refreshDictationStatus()
         controller.pollDictationStatus()
     }
 
-    SettingsGroup("Model") {
+    SettingsGroup(strings.dictGroupModel) {
         SettingsChoiceRow(
-            title = "Quality",
-            description = "Light is faster; Accurate adds punctuation and understands speech better.",
+            title = strings.dictQualityTitle,
+            description = strings.dictQualityDesc,
             value = selected,
-            options = listOf("Light" to "light", "Accurate" to "accurate"),
+            options = listOf(
+                strings.dictQualityLight to "light",
+                strings.dictQualityAccurate to "accurate",
+            ),
             onSelect = controller::setDictationModel,
             showDivider = true,
         )
         SettingsChoiceRow(
-            title = "Recognition language",
-            description = "The accurate model understands both; this picks the streaming draft.",
+            title = strings.locDictationLanguageTitle,
+            description = strings.locDictationLanguageDesc,
             value = settings.dictationLanguage,
             options = listOf(
-                "Automatic" to "auto",
-                "Russian" to "ru",
-                "English" to "en",
+                strings.optionAutomatic to "auto",
+                strings.optionRussian to "ru",
+                strings.optionEnglish to "en",
             ),
             onSelect = controller::setDictationLanguage,
             showDivider = status.playbackSupported,
         )
         if (status.playbackSupported) {
             SettingsChoiceRow(
-                title = "Audio source",
-                description = "Phone audio captures calls or media on Android 10+; choosing both suppresses speaker echo and labels speakers.",
+                title = strings.dictAudioSourceTitle,
+                description = strings.dictAudioSourceDesc,
                 value = settings.dictationSource,
                 options = listOf(
-                    "Microphone" to "microphone",
-                    "Phone audio" to "system",
-                    "Both" to "both",
+                    strings.dictSourceMic to "microphone",
+                    strings.dictSourceSystem to "system",
+                    strings.dictSourceBoth to "both",
                 ),
                 onSelect = controller::setDictationSource,
             )
         }
     }
 
-    SettingsGroup("Model files") {
+    SettingsGroup(strings.dictGroupModelFiles) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Text("Dictation model", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(strings.dictModelTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text(
                 when {
                     status.installed == null ->
-                        "Not installed — download ${formatBytes(status.target)}."
+                        strings.dictNotInstalledTemplate.replace("{size}", formatBytes(status.target))
                     status.installed == selected ->
-                        "Installed (${tierLabel(status.installed)}), ${formatBytes(status.disk)} on disk."
+                        strings.dictInstalledTemplate
+                            .replace("{tier}", tierLabel(status.installed, strings))
+                            .replace("{size}", formatBytes(status.disk))
                     else ->
-                        "Installed: $installedLabel. Switching to ${tierLabel(selected)} needs " +
-                            "${formatBytes(status.missing)}."
+                        strings.dictSwitchNeedsTemplate
+                            .replace("{installed}", installedLabel.orEmpty())
+                            .replace("{selected}", tierLabel(selected, strings))
+                            .replace("{missing}", formatBytes(status.missing))
                 },
                 modifier = Modifier.padding(top = 2.dp),
                 fontSize = 11.sp,
@@ -329,8 +336,10 @@ internal fun DictationSettingsGroup(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
                 Text(
-                    "Downloading ${(fraction * 100).roundToInt()}% · " +
-                        "${formatBytes(progress.done)} of ${formatBytes(progress.total)}",
+                    strings.dictDownloadingTemplate
+                        .replace("{percent}", (fraction * 100).roundToInt().toString())
+                        .replace("{done}", formatBytes(progress.done))
+                        .replace("{total}", formatBytes(progress.total)),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -358,51 +367,51 @@ internal fun DictationSettingsGroup(
                     OutlinedButton(
                         onClick = controller::cancelDictationDownload,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("Cancel") }
+                    ) { Text(strings.cancel) }
                 }
                 status.progress is DictationProgress.Failed -> {
                     Button(
                         onClick = controller::installDictation,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("Retry") }
+                    ) { Text(strings.retry) }
                 }
                 status.installed == null -> {
                     Button(
                         onClick = controller::installDictation,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("Download") }
+                    ) { Text(strings.download) }
                 }
                 status.installed != selected -> {
                     Button(
                         onClick = controller::installDictation,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("Apply") }
+                    ) { Text(strings.apply) }
                     OutlinedButton(
                         onClick = controller::removeDictation,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("Delete") }
+                    ) { Text(strings.delete) }
                 }
                 else -> {
                     OutlinedButton(
                         onClick = controller::removeDictation,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("Delete") }
+                    ) { Text(strings.delete) }
                 }
             }
         }
     }
 
-    SettingsGroup("Button") {
+    SettingsGroup(strings.dictGroupButton) {
         SettingsSwitchRow(
-            title = "Floating microphone button",
-            description = "Record without leaving the editor; the panel shows live text and levels.",
+            title = strings.dictFloatingBtnTitle,
+            description = strings.dictFloatingBtnDesc,
             checked = settings.dictationShowButton,
             onChange = controller::setDictationShowButton,
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "Show live text in the editor",
-            description = "The streaming draft appears underlined at the caret and is replaced by the final recognized phrase.",
+            title = strings.dictLiveTextTitle,
+            description = strings.dictLiveTextDesc,
             checked = settings.dictationInlinePreview,
             onChange = controller::setDictationInlinePreview,
             showDivider = false,
@@ -450,6 +459,7 @@ internal fun DictationOverlay(
     val palette = LocalVibecodiumPalette.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val strings = md.vibecodium.mobile.LocalAppStrings.current
     // Sit above the soft keyboard when open, and by default above the
     // keyboard toggle (which tracks the bottom navbar).
     val imeBottomPx = (WindowInsets.ime.getBottom(density) - WindowInsets.navigationBars.getBottom(density))
@@ -787,7 +797,6 @@ internal fun DictationOverlay(
                                 else -> Modifier.width(48.dp)
                             },
                         )
-                        .animateContentSize()
                         .onSizeChanged { size ->
                             if (dictation.active) {
                                 if (activeHorizontal) {
@@ -805,6 +814,7 @@ internal fun DictationOverlay(
                             scaleX = scale
                             scaleY = scale
                         }
+                        .uniformPillShadow()
                         .pointerInput(
                             overlayWidthPx,
                             overlayHeightPx,
@@ -948,14 +958,15 @@ internal fun DictationOverlay(
                     color = if (dictation.active) palette.surfaceAlt else palette.accent,
                     contentColor = if (dictation.active) palette.text else palette.onAccent,
                     tonalElevation = if (dictation.active) 3.dp else 0.dp,
-                    shadowElevation = 6.dp,
+                    shadowElevation = uniformShadowFallbackElevation(),
                 ) {
+                    Box(Modifier.animateContentSize()) {
                     if (!dictation.active) {
                         Box(
                             modifier = Modifier.size(48.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(MicIcon, contentDescription = "Start dictation", modifier = Modifier.size(24.dp))
+                            Icon(MicIcon, contentDescription = strings.dictStart, modifier = Modifier.size(24.dp))
                         }
                     } else {
                         val displayedLevels = if (dictation.levels.isEmpty()) {
@@ -1027,10 +1038,10 @@ internal fun DictationOverlay(
                                                 Icon(
                                                     icon,
                                                     contentDescription = when {
-                                                        laneLevel.lost -> "Audio signal lost"
-                                                        dictation.phase == DictationPhase.Paused -> "Dictation paused"
-                                                        isSystem -> "Phone audio listening"
-                                                        else -> "Microphone listening"
+                                                        laneLevel.lost -> strings.dictSignalLost
+                                                        dictation.phase == DictationPhase.Paused -> strings.dictPaused
+                                                        isSystem -> strings.dictPhoneListening
+                                                        else -> strings.dictMicListening
                                                     },
                                                     modifier = Modifier.size(18.dp),
                                                     tint = tint,
@@ -1058,7 +1069,7 @@ internal fun DictationOverlay(
                             ) {
                                 Icon(
                                     DiscardIcon,
-                                    contentDescription = "Finish dictation with draft",
+                                    contentDescription = strings.dictDiscardDraft,
                                     modifier = Modifier.size(16.dp),
                                     tint = palette.textMuted,
                                 )
@@ -1071,7 +1082,7 @@ internal fun DictationOverlay(
                             ) {
                                 Icon(
                                     StopIcon,
-                                    contentDescription = "Stop dictation",
+                                    contentDescription = strings.dictStop,
                                     modifier = Modifier.size(20.dp),
                                     tint = DictationRed,
                                 )
@@ -1085,9 +1096,9 @@ internal fun DictationOverlay(
                                 Icon(
                                     if (dictation.phase == DictationPhase.Paused) PlayIcon else PauseIcon,
                                     contentDescription = if (dictation.phase == DictationPhase.Paused) {
-                                        "Resume dictation"
+                                        strings.dictResume
                                     } else {
-                                        "Pause dictation"
+                                        strings.dictPause
                                     },
                                     modifier = Modifier.size(20.dp),
                                     tint = palette.textMuted,
@@ -1120,10 +1131,13 @@ internal fun DictationOverlay(
                             }
                         }
                     }
+                    }
                 }
                 if (awayTitle != null && dictation.active) {
                     Surface(
-                        modifier = Modifier.clickable {
+                        modifier = Modifier
+                            .uniformPillShadow()
+                            .clickable {
                             dictation.targetPath?.let { path ->
                                 controller.openNote(
                                     path,
@@ -1136,10 +1150,10 @@ internal fun DictationOverlay(
                         color = palette.surfaceAlt,
                         contentColor = palette.textMuted,
                         tonalElevation = 3.dp,
-                        shadowElevation = 4.dp,
+                        shadowElevation = uniformShadowFallbackElevation(),
                     ) {
                         Text(
-                            text = "Writing to “$awayTitle”",
+                            text = strings.dictWritingToTemplate.replace("{title}", awayTitle),
                             modifier = Modifier
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                                 .heightIn(max = 36.dp)

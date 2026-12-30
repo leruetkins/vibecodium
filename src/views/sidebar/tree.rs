@@ -249,28 +249,16 @@ const SIDEBAR_MOVE_FLASH_HOLD: std::time::Duration =
 const SIDEBAR_MOVE_FLASH_FADE: std::time::Duration =
     std::time::Duration::from_millis(400);
 
-/// Hold + fade run as one animation: the row stays highlighted, then eases to transparent.
-///
-/// A single animation with a hold-then-smoothstep curve is used instead of two chained
-/// animations, because the chain jumps to the next animation's end value on the frame it
-/// switches and would flash transparent for one frame before fading.
+/// Fade-out animation started only after the static hold timer expires,
+/// so the 1 s hold schedules zero animation frames.
 fn sidebar_move_flash_animations() -> Vec<Animation> {
-    vec![
-        Animation::new(SIDEBAR_MOVE_FLASH_HOLD + SIDEBAR_MOVE_FLASH_FADE)
-            .with_easing(sidebar_move_flash_easing),
-    ]
+    vec![Animation::new(SIDEBAR_MOVE_FLASH_FADE).with_easing(sidebar_move_flash_easing)]
 }
 
-/// `0` through the hold, then a smoothstep ramp to `1` over the fade.
+/// Smoothstep ramp from `0` to `1` over the fade phase.
 fn sidebar_move_flash_easing(delta: f32) -> f32 {
-    let total = SIDEBAR_MOVE_FLASH_HOLD + SIDEBAR_MOVE_FLASH_FADE;
-    let hold = SIDEBAR_MOVE_FLASH_HOLD.as_secs_f32() / total.as_secs_f32();
-    if delta <= hold {
-        0.0
-    } else {
-        let t = ((delta - hold) / (1.0 - hold)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    }
+    let t = delta.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Whether dropping the dragged entry into `dest_folder` would move anything.
@@ -318,6 +306,7 @@ impl AppView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        crate::perf::RedrawCounters::record(&crate::perf::REDRAW.sidebar_tree);
         let cache_key = self.sidebar_rows_cache_key(active_path);
         {
             let mut cache = self.sidebar_rows_cache.borrow_mut();
@@ -1003,21 +992,43 @@ impl AppView {
         flash_path: PathBuf,
         cx: &mut Context<Self>,
     ) {
+        let flash_seq = self.sidebar_move_flash_seq;
         let entity = cx.weak_entity();
         let async_cx = cx.to_async();
         let timer_executor = cx.background_executor().clone();
         cx.foreground_executor()
             .spawn(async move {
-                timer_executor
-                    .timer(SIDEBAR_MOVE_FLASH_HOLD + SIDEBAR_MOVE_FLASH_FADE)
-                    .await;
+                timer_executor.timer(SIDEBAR_MOVE_FLASH_HOLD).await;
+                let should_fade = async_cx
+                    .update(|cx| {
+                        let Some(view) = entity.upgrade() else {
+                            return false;
+                        };
+                        view.update(cx, |this, cx| {
+                            if this.sidebar_move_flash_seq == flash_seq
+                                && this.sidebar_move_flash.as_deref() == Some(flash_path.as_path())
+                            {
+                                this.sidebar_move_flash_fading = true;
+                                cx.notify();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                    })
+                    .unwrap_or(false);
+                if !should_fade {
+                    return;
+                }
+                timer_executor.timer(SIDEBAR_MOVE_FLASH_FADE).await;
                 let _ = async_cx.update(|cx| {
                     if let Some(view) = entity.upgrade() {
                         view.update(cx, |this, cx| {
-                            if this.sidebar_move_flash.as_deref()
-                                == Some(flash_path.as_path())
+                            if this.sidebar_move_flash_seq == flash_seq
+                                && this.sidebar_move_flash.as_deref() == Some(flash_path.as_path())
                             {
                                 this.sidebar_move_flash = None;
+                                this.sidebar_move_flash_fading = false;
                                 cx.notify();
                             }
                         });
@@ -1413,7 +1424,7 @@ impl AppView {
                     }
                 }));
 
-            if is_move_flash {
+            if is_move_flash && self.sidebar_move_flash_fading {
                 row_element
                     .with_animations(
                         SharedString::from(format!(
@@ -1646,7 +1657,7 @@ impl AppView {
                     }
                 }));
 
-            if is_move_flash {
+            if is_move_flash && self.sidebar_move_flash_fading {
                 row_element
                     .with_animations(
                         SharedString::from(format!(

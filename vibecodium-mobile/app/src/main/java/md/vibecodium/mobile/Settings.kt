@@ -6,6 +6,7 @@ import org.json.JSONObject
 private const val DEFAULT_DAILY_NOTE_FORMAT = "{{YYYY}}-{{MM}}-{{DD}}"
 private const val DEFAULT_DAILY_DATE_FORMAT = "YYYY-MM-DD"
 private const val DEFAULT_DAILY_TIME_FORMAT = "HH:mm"
+private const val DEFAULT_TEMPLATES_FOLDER = "Templates"
 
 /** First weekday column in the sidebar calendar grid. */
 enum class FirstDayOfWeek {
@@ -17,6 +18,44 @@ enum class FirstDayOfWeek {
         Sunday -> java.time.DayOfWeek.SUNDAY
     }
 }
+
+/** Interface language override; [System] follows the device locale. */
+enum class AppLanguage(val code: String) {
+    System("system"),
+    English("en"),
+    Russian("ru");
+
+    companion object {
+        fun fromCode(raw: String?): AppLanguage = when (raw?.trim()?.lowercase()) {
+            "en" -> English
+            "ru" -> Russian
+            else -> System
+        }
+    }
+}
+
+/** Clock style override used by time stamps and the Localization preview. */
+enum class TimeFormatMode(val code: String) {
+    System("system"),
+    Hour24("24h"),
+    Hour12("12h");
+
+    companion object {
+        fun fromCode(raw: String?): TimeFormatMode = when (raw?.trim()?.lowercase()) {
+            "24h", "24" -> Hour24
+            "12h", "12" -> Hour12
+            else -> System
+        }
+    }
+}
+
+/** Regional preferences: UI language, clock style and optional time-zone override. */
+data class LocalizationSettings(
+    val appLanguage: AppLanguage = AppLanguage.System,
+    val timeFormatMode: TimeFormatMode = TimeFormatMode.System,
+    /** IANA zone id (e.g. `Europe/Moscow`). Empty follows the device time zone. */
+    val timeZoneId: String = "",
+)
 
 /** Calendar sidebar preferences, matching desktop `CalendarSettings`. */
 data class CalendarSettings(
@@ -145,6 +184,18 @@ data class DailyNoteSettings(
 )
 
 /**
+ * Template-picker preferences, mirroring desktop `TemplateSettings`.
+ */
+data class TemplateSettings(
+    /** Folder relative to the vault root containing Markdown templates. */
+    val folder: String = DEFAULT_TEMPLATES_FOLDER,
+    /** Moment-style date format used when expanding `{{date}}` in templates. */
+    val dateFormat: String = DEFAULT_DAILY_DATE_FORMAT,
+    /** Moment-style time format used when expanding `{{time}}` in templates. */
+    val timeFormat: String = DEFAULT_DAILY_TIME_FORMAT,
+)
+
+/**
  * Phone-shell preferences. Defaults mirror the constants the shell used before
  * settings existed, so an upgrade without a stored blob changes nothing.
  */
@@ -170,7 +221,9 @@ data class AppSettings(
      */
     val highlightWrappedLineInGutter: Boolean = false,
     val dailyNotes: DailyNoteSettings = DailyNoteSettings(),
+    val templates: TemplateSettings = TemplateSettings(),
     val calendar: CalendarSettings = CalendarSettings(),
+    val localization: LocalizationSettings = LocalizationSettings(),
     val headings: HeadingsSettings = HeadingsSettings(),
     /** Base color scheme; [ThemeMode.System] follows the device setting. */
     val themeMode: ThemeMode = ThemeMode.System,
@@ -195,6 +248,8 @@ data class AppSettings(
      * and no preview button at all; when on the eye button toggles the pane.
      */
     val filePreview: Boolean = false,
+    /** On tablets in landscape, cap the note column to the portrait display width. */
+    val landscapePortraitWidth: Boolean = false,
 )
 
 /**
@@ -234,9 +289,17 @@ object AppSettingsJson {
             .put("template", settings.dailyNotes.template)
             .put("dateFormat", settings.dailyNotes.dateFormat)
             .put("timeFormat", settings.dailyNotes.timeFormat)
+        val templates = JSONObject()
+            .put("folder", settings.templates.folder)
+            .put("dateFormat", settings.templates.dateFormat)
+            .put("timeFormat", settings.templates.timeFormat)
         val calendar = JSONObject()
             .put("enabled", settings.calendar.enabled)
             .put("firstDayOfWeek", settings.calendar.firstDayOfWeek.name.lowercase())
+        val localization = JSONObject()
+            .put("appLanguage", settings.localization.appLanguage.code)
+            .put("timeFormatMode", settings.localization.timeFormatMode.code)
+            .put("timeZoneId", settings.localization.timeZoneId)
         val headings = JSONObject()
         for (level in 1..6) {
             val style = settings.headings.style(level)
@@ -262,7 +325,9 @@ object AppSettingsJson {
             .put("highlightCurrentLine", settings.highlightCurrentLine)
             .put("highlightWrappedLineInGutter", settings.highlightWrappedLineInGutter)
             .put("dailyNotes", dailyNotes)
+            .put("templates", templates)
             .put("calendar", calendar)
+            .put("localization", localization)
             .put("headings", headings)
             .put("themeMode", settings.themeMode.name)
             .put("lightThemeName", settings.lightThemeName)
@@ -274,6 +339,7 @@ object AppSettingsJson {
             .put("dictationLanguage", settings.dictationLanguage)
             .put("dictationSource", settings.dictationSource)
             .put("filePreview", settings.filePreview)
+            .put("landscapePortraitWidth", settings.landscapePortraitWidth)
             .toString()
     }
 
@@ -313,7 +379,9 @@ object AppSettingsJson {
                     false,
                 ),
                 dailyNotes = dailyNoteSettings(value.optJSONObject("dailyNotes")),
+                templates = templateSettings(value.optJSONObject("templates")),
                 calendar = calendarSettings(value.optJSONObject("calendar")),
+                localization = localizationSettings(value.optJSONObject("localization")),
                 headings = headingsSettings(value.optJSONObject("headings")),
                 themeMode = runCatching {
                     ThemeMode.valueOf(value.optString("themeMode", ThemeMode.System.name))
@@ -340,6 +408,7 @@ object AppSettingsJson {
                 dictationSource = value.optString("dictationSource", "microphone")
                     .takeIf { it == "microphone" || it == "system" || it == "both" } ?: "microphone",
                 filePreview = value.optBoolean("filePreview", false),
+                landscapePortraitWidth = value.optBoolean("landscapePortraitWidth", false),
             )
         }.getOrDefault(AppSettings())
     }
@@ -380,6 +449,16 @@ object AppSettingsJson {
         )
     }
 
+    private fun templateSettings(value: JSONObject?): TemplateSettings {
+        val defaults = TemplateSettings()
+        if (value == null) return defaults
+        return TemplateSettings(
+            folder = value.optString("folder", defaults.folder),
+            dateFormat = value.optString("dateFormat", defaults.dateFormat),
+            timeFormat = value.optString("timeFormat", defaults.timeFormat),
+        )
+    }
+
     private fun calendarSettings(value: JSONObject?): CalendarSettings {
         val defaults = CalendarSettings()
         if (value == null) return defaults
@@ -391,6 +470,22 @@ object AppSettingsJson {
         return CalendarSettings(
             enabled = value.optBoolean("enabled", defaults.enabled),
             firstDayOfWeek = firstDay,
+        )
+    }
+
+    private fun localizationSettings(value: JSONObject?): LocalizationSettings {
+        val defaults = LocalizationSettings()
+        if (value == null) return defaults
+        val zoneRaw = value.optString("timeZoneId", defaults.timeZoneId).trim()
+        val validZone = if (zoneRaw.isNotEmpty() && runCatching { java.time.ZoneId.of(zoneRaw) }.isSuccess) {
+            zoneRaw
+        } else {
+            ""
+        }
+        return LocalizationSettings(
+            appLanguage = AppLanguage.fromCode(value.optString("appLanguage", defaults.appLanguage.code)),
+            timeFormatMode = TimeFormatMode.fromCode(value.optString("timeFormatMode", defaults.timeFormatMode.code)),
+            timeZoneId = validZone,
         )
     }
 }

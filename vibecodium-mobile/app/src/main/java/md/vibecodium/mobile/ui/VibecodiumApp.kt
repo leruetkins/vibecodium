@@ -4,7 +4,11 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
+import android.os.Build
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -63,6 +67,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -159,6 +164,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
@@ -195,6 +202,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
@@ -243,6 +251,8 @@ import md.vibecodium.mobile.Drawer
 import md.vibecodium.mobile.DrawerMode
 import md.vibecodium.mobile.KnownVault
 import md.vibecodium.mobile.VaultLocator
+import md.vibecodium.mobile.AppLanguage
+import md.vibecodium.mobile.AppStrings
 import md.vibecodium.mobile.DocStats
 import md.vibecodium.mobile.EditorMode
 import md.vibecodium.mobile.SelectionToolbarState
@@ -251,8 +261,13 @@ import md.vibecodium.mobile.FirstDayOfWeek
 import md.vibecodium.mobile.HeadingsSettings
 import md.vibecodium.mobile.HeadingColors
 import md.vibecodium.mobile.HeadingStyle
+import md.vibecodium.mobile.LocalAppLocale
+import md.vibecodium.mobile.LocalAppStrings
+import md.vibecodium.mobile.LocalAppTimePattern
+import md.vibecodium.mobile.LocalAppZoneId
 import md.vibecodium.mobile.LocalCodeColors
 import md.vibecodium.mobile.ThemePalette
+import md.vibecodium.mobile.TimeFormatMode
 import md.vibecodium.mobile.LIVE_MODEL_CHAR_LIMIT
 import md.vibecodium.mobile.MarkdownLine
 import md.vibecodium.mobile.MarkdownSpan
@@ -267,6 +282,7 @@ import md.vibecodium.mobile.NoteItem
 import md.vibecodium.mobile.SyncFileCategory
 import md.vibecodium.mobile.SyncProgressKind
 import md.vibecodium.mobile.Tab
+import md.vibecodium.mobile.TemplateItem
 import md.vibecodium.mobile.ThemeEntry
 import md.vibecodium.mobile.ThemeMode
 import md.vibecodium.mobile.ThemeSlot
@@ -276,13 +292,26 @@ import md.vibecodium.mobile.SearchFileResult
 import md.vibecodium.mobile.SearchMatch
 import md.vibecodium.mobile.FindUiState
 import md.vibecodium.mobile.ExplorerRow
+import md.vibecodium.mobile.appStringsFor
+import md.vibecodium.mobile.collectTemplates
 import md.vibecodium.mobile.expandDailyNoteFormat
 import md.vibecodium.mobile.explorerDisplayName
 import md.vibecodium.mobile.filterExplorerTree
+import md.vibecodium.mobile.filterTemplates
 import md.vibecodium.mobile.filteredAncestorsForQuery
 import md.vibecodium.mobile.flattenExplorerTree
+import md.vibecodium.mobile.formatDailyTimeText
+import md.vibecodium.mobile.formatLocalizedDateTime
+import md.vibecodium.mobile.formatLocalizedSyncStamp
+import md.vibecodium.mobile.formatLocalizedTime
 import md.vibecodium.mobile.indentAtCursor
+import md.vibecodium.mobile.localizedDateHeading
 import md.vibecodium.mobile.outdentAtCursor
+import md.vibecodium.mobile.resolveAppLocale
+import md.vibecodium.mobile.resolveAppZoneId
+import md.vibecodium.mobile.resolveTimePattern
+import md.vibecodium.mobile.timeZoneOptions
+import md.vibecodium.mobile.timeZoneSummary
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -1071,6 +1100,19 @@ fun VibecodiumApp(controller: VibecodiumController) {
         ThemeMode.System -> isSystemInDarkTheme()
     }
     val palette = if (dark) state.themeDarkPalette else state.themeLightPalette
+    val context = LocalContext.current
+    val deviceLocale = LocalConfiguration.current.locales.get(0) ?: Locale.getDefault()
+    val localization = state.settings.localization
+    val appLocale = remember(localization.appLanguage, deviceLocale) {
+        resolveAppLocale(localization.appLanguage, deviceLocale)
+    }
+    val appZoneId = remember(localization.timeZoneId) {
+        resolveAppZoneId(localization.timeZoneId)
+    }
+    val appTimePattern = remember(localization.timeFormatMode, context) {
+        resolveTimePattern(localization.timeFormatMode, context)
+    }
+    val appStrings = remember(appLocale) { appStringsFor(appLocale) }
     LaunchedEffect(dark, palette) {
         controller.applyNativePalette(dark)
     }
@@ -1080,10 +1122,14 @@ fun VibecodiumApp(controller: VibecodiumController) {
                 density.density,
                 density.fontScale * state.settings.textScale,
             ),
+            LocalAppLocale provides appLocale,
+            LocalAppZoneId provides appZoneId,
+            LocalAppTimePattern provides appTimePattern,
+            LocalAppStrings provides appStrings,
         ) {
             BackHandler(
-                enabled = state.vaultChooserOpen || state.settingsOpen || state.drawer != null ||
-                    state.viewerPath != null || state.historyIndex > 0 ||
+                enabled = state.templatePickerOpen || state.vaultChooserOpen || state.settingsOpen ||
+                    state.drawer != null || state.viewerPath != null || state.historyIndex > 0 ||
                     state.explorerMenuPath != null || state.movePath != null ||
                     state.explorerRenamePath != null || state.titleRenamePath != null,
             ) {
@@ -1118,6 +1164,9 @@ fun VibecodiumApp(controller: VibecodiumController) {
                 }
                 if (state.vaultChooserOpen) {
                     VaultChooserDialog(state, controller)
+                }
+                if (state.templatePickerOpen) {
+                    TemplatePickerDialog(state, controller)
                 }
                 if (state.explorerMenuPath != null) {
                     ExplorerContextMenu(state, controller)
@@ -1160,7 +1209,7 @@ private fun StartScreen(state: UiState, controller: VibecodiumController) {
     ) {
         Text("Vibecodium", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Rust core · Compose shell",
+            LocalAppStrings.current.startTagline,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 13.sp,
         )
@@ -1171,7 +1220,7 @@ private fun StartScreen(state: UiState, controller: VibecodiumController) {
                 enabled = !state.loading,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Choose existing vault")
+                Text(LocalAppStrings.current.startChooseVault)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -1180,7 +1229,7 @@ private fun StartScreen(state: UiState, controller: VibecodiumController) {
             enabled = !state.loading,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Open folder")
+            Text(LocalAppStrings.current.startOpenFolder)
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
@@ -1188,7 +1237,7 @@ private fun StartScreen(state: UiState, controller: VibecodiumController) {
             enabled = !state.loading,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Create demo vault")
+            Text(LocalAppStrings.current.startCreateDemo)
         }
         if (state.loading) {
             Spacer(Modifier.height(16.dp))
@@ -1196,8 +1245,7 @@ private fun StartScreen(state: UiState, controller: VibecodiumController) {
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Folder access uses Android's Storage Access Framework. The read/write " +
-                "permission is persisted, and the app edits the original files.",
+            LocalAppStrings.current.startSafNote,
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1255,7 +1303,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                 find = current.find,
                 settingsOpen = current.settingsOpen,
                 overlayOpen = current.settingsOpen || current.renamePath != null ||
-                    current.titleRenamePath != null ||
+                    current.titleRenamePath != null || current.templatePickerOpen ||
                     current.deletePath != null || current.vaultChooserOpen,
                 titleRenamePath = current.titleRenamePath,
                 focusRequestId = current.focusRequestId,
@@ -1269,12 +1317,61 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
     val density = LocalDensity.current
     val palette = LocalVibecodiumPalette.current
     val orientation = LocalConfiguration.current.orientation
+    val shellContext = LocalContext.current
+    val shellInsetsPrefs = remember(shellContext) {
+        shellContext.getSharedPreferences("vibecodium", Context.MODE_PRIVATE)
+    }
+    // Persist the last real bar heights per orientation so cold start lays out
+    // at its final height on frame 0 instead of shrinking when WindowInsets
+    // arrive (which squishes TextureView and invalidates the cold-start snapshot).
+    val layoutDirection = LocalLayoutDirection.current
     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
-    var stableNavBarBottomPx by rememberSaveable(orientation) { mutableStateOf(navBarBottomPx) }
-    LaunchedEffect(navBarBottomPx, orientation) {
-        if (navBarBottomPx > 0) stableNavBarBottomPx = navBarBottomPx
+    val navBarLeftPx = WindowInsets.navigationBars.getLeft(density, layoutDirection)
+    val navBarRightPx = WindowInsets.navigationBars.getRight(density, layoutDirection)
+    // On phones in landscape, the 3-button nav bar moves to the left/right
+    // edge (horizontal > 0, bottom == 0). Never keep a stale portrait/transition
+    // bottom bar inset when the buttons are on the side.
+    val navBarOnSide = navBarLeftPx > 0 || navBarRightPx > 0
+    val navBarPrefKey = "stable_nav_bar_bottom_px:$orientation"
+    var stableNavBarBottomPx by rememberSaveable(orientation) {
+        mutableStateOf(
+            when {
+                navBarBottomPx > 0 && !navBarOnSide -> navBarBottomPx
+                navBarOnSide -> 0
+                else -> shellInsetsPrefs.getInt(navBarPrefKey, 0)
+            },
+        )
+    }
+    LaunchedEffect(navBarBottomPx, navBarOnSide, orientation) {
+        if (navBarBottomPx > 0 && !navBarOnSide) {
+            if (navBarBottomPx != stableNavBarBottomPx) stableNavBarBottomPx = navBarBottomPx
+            if (shellInsetsPrefs.getInt(navBarPrefKey, -1) != navBarBottomPx) {
+                shellInsetsPrefs.edit().putInt(navBarPrefKey, navBarBottomPx).apply()
+            }
+        } else if (navBarOnSide && navBarBottomPx == 0) {
+            if (stableNavBarBottomPx != 0) stableNavBarBottomPx = 0
+            if (shellInsetsPrefs.getInt(navBarPrefKey, -1) != 0) {
+                shellInsetsPrefs.edit().putInt(navBarPrefKey, 0).apply()
+            }
+        }
+    }
+    val topInsetRawPx = WindowInsets.safeDrawing.only(WindowInsetsSides.Top).getTop(density)
+    val topInsetPrefKey = "stable_top_inset_px:$orientation"
+    var stableTopInsetPx by rememberSaveable(orientation) {
+        mutableStateOf(
+            if (topInsetRawPx > 0) topInsetRawPx else shellInsetsPrefs.getInt(topInsetPrefKey, 0),
+        )
+    }
+    LaunchedEffect(topInsetRawPx, orientation) {
+        if (topInsetRawPx > 0) {
+            if (topInsetRawPx != stableTopInsetPx) stableTopInsetPx = topInsetRawPx
+            if (shellInsetsPrefs.getInt(topInsetPrefKey, -1) != topInsetRawPx) {
+                shellInsetsPrefs.edit().putInt(topInsetPrefKey, topInsetRawPx).apply()
+            }
+        }
     }
     val stableNavBottom = with(density) { stableNavBarBottomPx.toDp() }
+    val stableTopInset = with(density) { stableTopInsetPx.toDp() }
     val imeVisible = WindowInsets.isImeVisible
     BoxWithConstraints(
         Modifier
@@ -1282,7 +1379,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
             .background(MaterialTheme.colorScheme.background)
             // safeDrawing also covers display cutouts and caption bars that
             // tablets report instead of a plain status-bar inset.
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            .padding(top = stableTopInset)
             .windowInsetsPadding(
                 WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal),
             )
@@ -1302,7 +1399,9 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
         var sidebarPinned by rememberSaveable {
             mutableStateOf(sidebarPrefs.getBoolean("tablet_sidebar_pinned", false))
         }
-        var sidebarPinnedVisible by rememberSaveable { mutableStateOf(true) }
+        var sidebarPinnedVisible by rememberSaveable {
+            mutableStateOf(sidebarPrefs.getBoolean("tablet_sidebar_pinned_visible", true))
+        }
         var sidebarWidthDp by rememberSaveable {
             mutableStateOf(
                 sidebarPrefs.getFloat(
@@ -1329,9 +1428,15 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                 .putBoolean("tablet_sidebar_pinned", pinned)
                 .apply()
         }
+        val setSidebarPinnedVisible: (Boolean) -> Unit = { visible ->
+            sidebarPinnedVisible = visible
+            sidebarPrefs.edit()
+                .putBoolean("tablet_sidebar_pinned_visible", visible)
+                .apply()
+        }
         val unpinSidebar: () -> Unit = {
             setSidebarPinned(false)
-            sidebarPinnedVisible = true
+            setSidebarPinnedVisible(true)
             if (controller.state.drawer != Drawer.Left) {
                 controller.toggleDrawer(Drawer.Left)
             }
@@ -1442,7 +1547,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                     focusManager.clearFocus()
                     controller.closeOverlays()
                     setSidebarPinned(true)
-                    sidebarPinnedVisible = true
+                    setSidebarPinnedVisible(true)
                     sidebarPinning = false
                 }
             }
@@ -1461,7 +1566,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                 ) {
                     FloatingIconButton(
                         icon = if (isTablet && sidebarPinned) SidebarEmptyIcon else SidebarToggleIcon,
-                        description = "Open explorer",
+                        description = LocalAppStrings.current.noteOpenExplorer,
                         tint = if (state.drawer == Drawer.Left) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -1478,7 +1583,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                         },
                     ) {
                         if (isTablet && sidebarPinned) {
-                            sidebarPinnedVisible = true
+                            setSidebarPinnedVisible(true)
                         } else {
                             controller.toggleDrawer(Drawer.Left)
                         }
@@ -1547,7 +1652,7 @@ private fun PhoneShell(state: UiState, controller: VibecodiumController) {
                     treeVisible = state.drawer == Drawer.Left || showPinnedSidebar,
                     onClose = {
                         if (showPinnedSidebar) {
-                            sidebarPinnedVisible = false
+                            setSidebarPinnedVisible(false)
                         }
                         focusManager.clearFocus()
                         controller.closeOverlays()
@@ -1710,49 +1815,96 @@ private fun EditorArea(
                 controller.selectTab(0)
             }
         }
-    if (tab == null) {
-        Box(Modifier.fillMaxSize()) {
-            EmptyEditor(controller)
-            if (controller.dictation.active) {
-                DictationOverlay(
-                    controller = controller,
-                    visible = !editor.settingsOpen && !editor.overlayOpen,
-                    imeVisible = imeVisible,
-                    navbarLift = if (navbarEnabled) NavbarHeight else 0.dp,
-                    chromeProgress = chromeProgress,
-                    nearKeyboardState = dictationNearKeyboard,
-                )
-            }
-        }
-    } else if (!tab.isLoaded) {
-        Box(
-            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-            contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        }
+    val frozenLoadedTab = if (controller.tabsMenuOpen) {
+        controller.menuVisualActiveTab?.let { editor.tabs.getOrNull(it) }?.takeIf { it.isLoaded }
     } else {
-        EditorScreen(
-            editor,
-            tab,
-            controller,
-            editorFontDp,
-            codeFontDp,
-            textFontFace,
-            codeFontFace,
-            headings,
-            imeVisible,
-            navbarEnabled,
-            bottomInsetPx,
-            dictationNearKeyboard,
-            chromeProgress,
-            keyboardHidden,
-            sidebarInset,
-            resizeFrozen,
-            onEditorScroll,
-            editor.highlightCurrentLine,
-            editor.highlightWrappedLineInGutter,
-        )
+        null
+    }
+    val renderTab = if (tab != null && frozenLoadedTab != null && (controller.pendingMenuTabSwitch || !tab.isLoaded)) {
+        frozenLoadedTab
+    } else {
+        tab
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (tab == null || renderTab == null) {
+            Box(Modifier.fillMaxSize()) {
+                EmptyEditor(controller)
+                if (controller.dictation.active) {
+                    DictationOverlay(
+                        controller = controller,
+                        visible = !editor.settingsOpen && !editor.overlayOpen && !controller.tabsMenuOpen,
+                        imeVisible = imeVisible,
+                        navbarLift = if (navbarEnabled) NavbarHeight else 0.dp,
+                        chromeProgress = chromeProgress,
+                        nearKeyboardState = dictationNearKeyboard,
+                    )
+                }
+            }
+        } else if (controller.tabsMenuOpen && (controller.pendingMenuTabSwitch || !renderTab.isLoaded)) {
+            // Keep the top toolbar visible with the next tab's title while
+            // holding off loading/switching the editor body until the user
+            // picks a tab or dismisses the dropdown.
+            val palette = LocalVibecodiumPalette.current
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(palette.overlay.compositeOver(palette.background)),
+            ) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(top = ViewHeaderTopPadding),
+                ) {
+                    val headerTab = controller.menuVisualActiveTab?.let { editor.tabs.getOrNull(it) } ?: tab
+                    ViewHeader(
+                        editor,
+                        headerTab,
+                        controller,
+                        sidebarInset,
+                        onHideKeyboard = {},
+                    )
+                }
+            }
+        } else if (!renderTab.isLoaded) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+        } else {
+            EditorScreen(
+                editor,
+                renderTab,
+                controller,
+                editorFontDp,
+                codeFontDp,
+                textFontFace,
+                codeFontFace,
+                headings,
+                imeVisible,
+                navbarEnabled,
+                bottomInsetPx,
+                dictationNearKeyboard,
+                chromeProgress,
+                keyboardHidden,
+                sidebarInset,
+                resizeFrozen,
+                onEditorScroll,
+                editor.highlightCurrentLine,
+                editor.highlightWrappedLineInGutter,
+            )
+        }
+        if (controller.tabsMenuOpen && editor.tabs.isNotEmpty()) {
+            TabsDropdown(
+                state = editor,
+                controller = controller,
+                anchorBottomPx = controller.tabsAnchorBottomPx,
+                sidebarInset = sidebarInset,
+                onDismiss = { controller.dismissTabsMenu(selectFallback = true) },
+            )
+        }
     }
 }
 
@@ -1905,34 +2057,91 @@ private fun EditorScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
+    val configuration = LocalConfiguration.current
+    val editorDensity = LocalDensity.current
+    val editorContext = LocalContext.current
+    val isTabletEditor = configuration.smallestScreenWidthDp >= 600
+    val isLandscapeEditor = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val constrainPortraitWidth =
+        isLandscapeEditor && controller.state.settings.landscapePortraitWidth
+    val portraitWidthDp = remember(configuration, editorDensity, editorContext, isTabletEditor) {
+        val (portraitPx, landscapePx) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = editorContext.getSystemService(WindowManager::class.java)
+                ?.maximumWindowMetrics
+                ?.bounds
+            if (bounds != null) {
+                minOf(bounds.width(), bounds.height()) to maxOf(bounds.width(), bounds.height())
+            } else {
+                0 to 0
+            }
+        } else {
+            val dm = editorContext.resources.displayMetrics
+            minOf(dm.widthPixels, dm.heightPixels) to maxOf(dm.widthPixels, dm.heightPixels)
+        }
+        // Keep exact 1:1 portrait width on tablets; on elongated phones use
+        // max(min(W, H), 0.66 * W) so landscape doesn't leave overly wide bars.
+        val targetPx = if (portraitPx > 0) {
+            if (isTabletEditor) {
+                portraitPx
+            } else {
+                maxOf(portraitPx, kotlin.math.round(landscapePx * 0.66f).toInt())
+            }
+        } else {
+            0
+        }
+        if (targetPx > 0) {
+            with(editorDensity) { targetPx.toDp() }
+        } else {
+            val fallbackMin = minOf(configuration.screenWidthDp, configuration.screenHeightDp)
+            val fallbackMax = maxOf(configuration.screenWidthDp, configuration.screenHeightDp)
+            if (isTabletEditor) {
+                fallbackMin.dp
+            } else {
+                maxOf(fallbackMin.toFloat(), fallbackMax * 0.66f).dp
+            }
+        }
+    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Keep the native editor alive while preview is open so switching
-        // back does not recreate its SurfaceView or reload the note.
-        SourceEditor(
-            state,
-            controller,
-            tab,
-            editorFontDp,
-            codeFontDp,
-            textFontFace,
-            codeFontFace,
-            headings,
-            editorTopInsetPx,
-            bottomInsetPx,
-            preview,
-            resizeFrozen,
-            { y, max, user ->
-                editorScroll.value = y to max
-                onEditorScroll(y, max, user)
-            },
-            onViewReady,
-            onCaretPlaced,
-            onSelectionToolbarChange = { state ->
-                selectionToolbar.value = state
-            },
-            highlightCurrentLine,
-            highlightWrappedLineInGutter,
-        )
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(
+                modifier = if (constrainPortraitWidth) {
+                    Modifier.widthIn(max = portraitWidthDp).fillMaxSize()
+                } else {
+                    Modifier.fillMaxSize()
+                },
+            ) {
+                // Keep the native editor alive while preview is open so switching
+                // back does not recreate its SurfaceView or reload the note.
+                SourceEditor(
+                    state,
+                    controller,
+                    tab,
+                    editorFontDp,
+                    codeFontDp,
+                    textFontFace,
+                    codeFontFace,
+                    headings,
+                    editorTopInsetPx,
+                    bottomInsetPx,
+                    preview,
+                    resizeFrozen,
+                    { y, max, user ->
+                        editorScroll.value = y to max
+                        onEditorScroll(y, max, user)
+                    },
+                    onViewReady,
+                    onCaretPlaced,
+                    onSelectionToolbarChange = { state ->
+                        selectionToolbar.value = state
+                    },
+                    highlightCurrentLine,
+                    highlightWrappedLineInGutter,
+                )
+            }
+        }
         // Fade regions span from the top screen edge (status bar) to the
         // bottom screen edge (system navigation bar). The opaque part sits
         // behind the app toolbars; the visible transition is the 40 dp just
@@ -2028,31 +2237,22 @@ private fun EditorScreen(
                             translationY = -NavbarHeight.toPx() * chromeProgress.value.coerceIn(0f, 1f)
                         }
                     }
-                    .animateContentSize(
-                        animationSpec = tween(160),
-                        alignment = Alignment.CenterEnd,
-                    ),
+                    .uniformPillShadow(),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 3.dp,
-                shadowElevation = 6.dp,
+                shadowElevation = uniformShadowFallbackElevation(),
             ) {
                 Row(
-                    modifier = Modifier.height(48.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .animateContentSize(
+                            animationSpec = tween(160),
+                            alignment = Alignment.CenterEnd,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (keyboardExtrasOpen) {
-                        IconButton(
-                            onClick = { editorView?.insertNewline() },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                EnterIcon,
-                                contentDescription = "Insert new line",
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
                         val backspaceScale by animateFloatAsState(
                             targetValue = if (backspacePressed) 0.82f else 1f,
                             animationSpec = tween(90),
@@ -2101,7 +2301,18 @@ private fun EditorScreen(
                         ) {
                             Icon(
                                 BackspaceIcon,
-                                contentDescription = "Delete text",
+                                contentDescription = LocalAppStrings.current.noteDeleteText,
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(
+                            onClick = { editorView?.insertNewline() },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                EnterIcon,
+                                contentDescription = LocalAppStrings.current.noteInsertNewLine,
                                 modifier = Modifier.size(24.dp),
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
@@ -2127,7 +2338,7 @@ private fun EditorScreen(
                     ) {
                         Icon(
                             KeyboardIcon,
-                            contentDescription = "Show keyboard",
+                            contentDescription = LocalAppStrings.current.noteShowKeyboard,
                             modifier = Modifier.size(24.dp),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
@@ -2165,9 +2376,14 @@ private fun EditorScreen(
                     if (chromeProgress.value < 0.05f) invisibleToUser()
                 },
         ) {
+            val headerTab = if (controller.tabsMenuOpen) {
+                controller.menuVisualActiveTab?.let { state.tabs.getOrNull(it) } ?: tab
+            } else {
+                tab
+            }
             ViewHeader(
                 state,
-                tab,
+                headerTab,
                 controller,
                 sidebarInset,
                 onHideKeyboard = { editorView?.hideKeyboard() },
@@ -2189,7 +2405,7 @@ private fun EditorScreen(
         )
         DictationOverlay(
             controller = controller,
-            visible = !state.settingsOpen && !state.overlayOpen && (!preview || controller.dictation.active),
+            visible = !state.settingsOpen && !state.overlayOpen && !controller.tabsMenuOpen && (!preview || controller.dictation.active),
             imeVisible = imeVisible,
             navbarLift = if (navbarEnabled) NavbarHeight else 0.dp,
             chromeProgress = chromeProgress,
@@ -2247,161 +2463,184 @@ private fun TabsDropdown(
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     // The list starts where the file-name pill starts; the dimmed note stays
     // visible in the empty gutter on the left.
-    val leftInset = sidebarInset + if (sidebarInset > 0.dp) 8.dp else 60.dp
+    val leftInset = if (sidebarInset > 0.dp) 8.dp else 60.dp
     val rightInset = 12.dp
-    val menuWidth = (screenWidth - leftInset - rightInset).coerceAtLeast(200.dp)
-    // The Popup window starts below the status bar, while the anchor is in
-    // window coordinates, so subtract the status-bar inset for the offset.
+    // Anchor is reported in window coordinates while EditorArea sits below the
+    // status bar, so subtract the status-bar inset for the local offset.
     val statusBarTopPx = WindowInsets.statusBars.getTop(density)
-    val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
     val gapPx = with(density) { 4.dp.roundToPx() }
     val menuTopScreenPx = anchorBottomPx + gapPx
     val menuOffsetY = with(density) {
         (menuTopScreenPx - statusBarTopPx).coerceAtLeast(0).toDp()
     }
-    // The keyboard is hidden before the menu opens; keep room for the system
-    // navigation bar so the last row is never covered.
-    val maxMenuHeight = with(density) {
-        (screenHeight.toPx() - menuTopScreenPx - navBarBottomPx - 8.dp.toPx())
-            .coerceAtLeast(140.dp.toPx())
-            .toDp()
-    }
     val footerHeight = 44.dp
     val footerGap = 6.dp
-    val listMaxHeight = (maxMenuHeight - footerHeight - footerGap).coerceAtLeast(72.dp)
     val tabRowHeight = 54.dp
     val tabOrder = remember(state.tabs) { newestFirstTabOrder(state.tabs) }
-    val tabEntries = remember(state.tabs, state.activeTab, state.bookmarks, tabOrder) {
+    val visualActiveTab = controller.menuVisualActiveTab ?: state.activeTab
+    val tabEntries = remember(state.tabs, visualActiveTab, state.bookmarks, tabOrder) {
         tabOrder.map { index ->
             val tab = state.tabs[index]
             TabListEntry(
                 index = index,
                 tab = tab,
-                active = index == state.activeTab,
+                active = index == visualActiveTab,
                 bookmarked = state.bookmarks.contains(tab.path),
             )
         }
     }
-    val listHeight = (tabRowHeight * tabEntries.size).coerceAtMost(listMaxHeight)
     val tabColors = TabListColors(
         activeBackground = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f).toArgb(),
         text = MaterialTheme.colorScheme.onSurface.toArgb(),
         muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb(),
         accent = MaterialTheme.colorScheme.primary.toArgb(),
     )
-    Popup(
-        popupPositionProvider = FullScreenPositionProvider,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(
-            focusable = true,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-        ),
+    // Drawn in-window inside EditorArea instead of a separate Popup window so
+    // the menu, the backdrop cover, the toolbar, and the newly rendered tab
+    // frame all commit together on the same Choreographer vsync without a
+    // single-frame black flash when the Popup closes.
+    BackHandler(onBack = onDismiss)
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
     ) {
-        Box(Modifier.fillMaxSize().clickable(onClick = onDismiss)) {
-            // The header paints the page cover in the main window, in the same
-            // frame the toolbar strip fills, so this window only carries the
-            // list and stays transparent everywhere else.
-            // New note sits in the header gutter, left of the menu and under
-            // the explorer toggle, so it only shows while this menu is open.
-            if (sidebarInset <= 0.dp) {
+        val menuWidth = (maxWidth - leftInset - rightInset).coerceAtLeast(200.dp)
+        // The keyboard is hidden before the menu opens; EditorArea already
+        // excludes system bars so maxHeight is the usable viewport height.
+        val maxMenuHeight = (maxHeight - menuOffsetY - 8.dp).coerceAtLeast(140.dp)
+        val listMaxHeight = (maxMenuHeight - footerHeight - footerGap).coerceAtLeast(72.dp)
+        val listHeight = (tabRowHeight * tabEntries.size).coerceAtMost(listMaxHeight)
+        // New note sits in the header gutter, left of the menu and under
+        // the explorer toggle, so it only shows while this menu is open.
+        if (sidebarInset <= 0.dp) {
+            val dailyEnabled = controller.state.settings.dailyNotes.enabled
+            FloatingIconButton(
+                icon = NewNoteIcon,
+                description = LocalAppStrings.current.noteNew,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 6.dp, top = NoteActionTop)
+                    .size(44.dp),
+            ) {
+                controller.dismissTabsMenu(selectFallback = false)
+                controller.newNote()
+            }
+            if (dailyEnabled) {
                 FloatingIconButton(
-                    icon = NewNoteIcon,
-                    description = "New note",
+                    icon = CalendarPlusIcon,
+                    description = LocalAppStrings.current.noteDaily,
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 6.dp, top = NoteActionTop)
+                        .padding(start = 6.dp, top = NoteActionTop + NoteActionStep)
                         .size(44.dp),
                 ) {
-                    onDismiss()
-                    controller.newNote()
-                }
-                if (controller.state.settings.dailyNotes.enabled) {
-                    FloatingIconButton(
-                        icon = CalendarPlusIcon,
-                        description = "Daily note",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 6.dp, top = NoteActionTop + NoteActionStep)
-                            .size(44.dp),
-                    ) {
-                        onDismiss()
-                        controller.openDailyNote()
-                    }
+                    controller.dismissTabsMenu(selectFallback = false)
+                    controller.openDailyNote()
                 }
             }
-            Column(
-                Modifier
-                    .offset(x = leftInset, y = menuOffsetY)
-                    .width(menuWidth)
-                    .heightIn(max = maxMenuHeight),
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(listHeight),
-                    shape = RoundedCornerShape(PanelCornerRadius),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 6.dp,
-                ) {
-                    AndroidView(
-                        factory = { context -> TabListView(context) },
-                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
-                        update = { view ->
-                            view.setData(
-                                entries = tabEntries,
-                                colors = tabColors,
-                                onSelect = { index ->
-                                    // Close the menu on the tap; an unloaded tab
-                                    // shows its spinner while the body loads.
-                                    onDismiss()
-                                    controller.selectTab(index)
-                                },
-                                onClose = { index -> controller.closeTab(index) },
-                            )
-                        },
-                    )
-                }
-                // Under the whole dropdown, on the page cover, so the action
-                // reads as separate from the list of tabs it closes.
-                Spacer(Modifier.height(footerGap))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(footerHeight),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Text(
-                        "Close all (${state.tabs.size})",
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(
-                                enabled = state.tabs.isNotEmpty(),
-                                onClick = {
-                                    onDismiss()
-                                    controller.closeAllTabs()
-                                },
-                            )
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        fontSize = 12.sp,
-                        color = if (state.tabs.isNotEmpty()) {
-                            MaterialTheme.colorScheme.onSurface
+            FloatingIconButton(
+                icon = CopyIcon,
+                description = LocalAppStrings.current.templatesInsertTitle,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(
+                        start = 6.dp,
+                        top = if (dailyEnabled) {
+                            NoteActionTop + NoteActionStep * 2
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            NoteActionTop + NoteActionStep
                         },
                     )
-                }
+                    .size(44.dp),
+            ) {
+                controller.dismissTabsMenu(selectFallback = false)
+                controller.openTemplatePicker()
             }
+        }
+        Column(
+            Modifier
+                .offset(x = leftInset, y = menuOffsetY)
+                .width(menuWidth)
+                .heightIn(max = maxMenuHeight),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(listHeight),
+                shape = RoundedCornerShape(PanelCornerRadius),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp,
+            ) {
+                val closeTabLabel = LocalAppStrings.current.tabClose
+                AndroidView(
+                    factory = { context -> TabListView(context) },
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                    update = { view ->
+                        view.setData(
+                            entries = tabEntries,
+                            colors = tabColors,
+                            onSelect = { index ->
+                                // Keep the menu open until the switched tab's
+                                // first frame is on screen so the previous
+                                // note never flashes between them.
+                                if (index == state.activeTab && !controller.pendingMenuTabSwitch) {
+                                    controller.dismissTabsMenu(selectFallback = false)
+                                } else {
+                                    controller.freezeMenuVisualTab()
+                                    controller.selectTab(index) {
+                                        controller.dismissTabsMenu(selectFallback = false)
+                                    }
+                                }
+                            },
+                            onClose = { index -> controller.closeTab(index) },
+                            closeContentDescription = closeTabLabel,
+                        )
+                    },
+                )
+            }
+            // Under the whole dropdown, on the page cover, so the action
+            // reads as separate from the list of tabs it closes.
+            Spacer(Modifier.height(footerGap))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(footerHeight),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    "${LocalAppStrings.current.noteCloseAll} (${state.tabs.size})",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            enabled = state.tabs.isNotEmpty(),
+                            onClick = {
+                                controller.dismissTabsMenu(selectFallback = false)
+                                controller.closeAllTabs()
+                            },
+                        )
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    fontSize = 12.sp,
+                    color = if (state.tabs.isNotEmpty()) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    },
+                )
+            }
+        }
     }
-}
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -2416,11 +2655,11 @@ private fun TitleDropdownPill(
     val pillShape = RoundedCornerShape(percent = 50)
     if (!renaming) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().uniformPillShadow(),
             shape = pillShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 3.dp,
-            shadowElevation = 4.dp,
+            shadowElevation = uniformShadowFallbackElevation(),
         ) {
             Row(
                 Modifier
@@ -2445,7 +2684,7 @@ private fun TitleDropdownPill(
                 )
                 Icon(
                     Icons.Default.KeyboardArrowDown,
-                    contentDescription = "Open tabs",
+                    contentDescription = LocalAppStrings.current.noteOpenTabs,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2480,12 +2719,12 @@ private fun TitleDropdownPill(
         }
     }
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().uniformPillShadow(),
         shape = pillShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
         tonalElevation = 3.dp,
-        shadowElevation = 4.dp,
+        shadowElevation = uniformShadowFallbackElevation(),
     ) {
         Row(
             Modifier
@@ -2519,7 +2758,7 @@ private fun TitleDropdownPill(
                     ) {
                         if (fieldValue.text.isEmpty()) {
                             Text(
-                                "Note name",
+                                LocalAppStrings.current.noteNamePlaceholder,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
@@ -2537,7 +2776,7 @@ private fun TitleDropdownPill(
             ) {
                 Icon(
                     Icons.Default.Check,
-                    contentDescription = "Confirm rename",
+                    contentDescription = LocalAppStrings.current.noteConfirmRename,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -2559,12 +2798,14 @@ private fun ViewHeader(
     val preview = state.editorMode == EditorMode.Preview
     val titleRenaming = state.titleRenamePath == tab.path
     var menuOpen by remember { mutableStateOf(false) }
-    var tabsMenuOpen by remember { mutableStateOf(false) }
-    var titleBottomPx by remember { mutableStateOf(0) }
     val palette = LocalVibecodiumPalette.current
     val density = LocalDensity.current
     DisposableEffect(Unit) {
-        onDispose { controller.popupCover = false }
+        onDispose {
+            if (!controller.tabsMenuOpen) {
+                controller.popupCover = false
+            }
+        }
     }
     // The popups are separate windows, so the page is covered here in the main
     // window: the toolbar strip and the rest of the page fill in the same
@@ -2572,7 +2813,7 @@ private fun ViewHeader(
     val coverHeightPx = with(density) {
         LocalConfiguration.current.screenHeightDp.dp.toPx()
     }
-    val popupBackdrop = if (menuOpen || tabsMenuOpen) {
+    val popupBackdrop = if (menuOpen || controller.tabsMenuOpen) {
         val cover = palette.overlay.compositeOver(palette.background)
         Modifier.drawBehind {
             // Taller than the window; the excess is clipped.
@@ -2595,7 +2836,9 @@ private fun ViewHeader(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .onGloballyPositioned { titleBottomPx = it.boundsInWindow().bottom.roundToInt() },
+                .onGloballyPositioned {
+                    controller.tabsAnchorBottomPx = it.boundsInWindow().bottom.roundToInt()
+                },
         ) {
             TitleDropdownPill(
                 tab = tab,
@@ -2603,34 +2846,22 @@ private fun ViewHeader(
                 controller = controller,
                 onOpenTabs = {
                     onHideKeyboard()
-                    controller.popupCover = true
-                    tabsMenuOpen = true
+                    controller.openTabsMenu()
                 },
             )
-            if (tabsMenuOpen && !titleRenaming) {
-                TabsDropdown(
-                    state = state,
-                    controller = controller,
-                    anchorBottomPx = titleBottomPx,
-                    sidebarInset = sidebarInset,
-                    onDismiss = {
-                        tabsMenuOpen = false
-                        controller.popupCover = false
-                    },
-                )
-            }
         }
         Spacer(Modifier.width(8.dp))
         Surface(
+            modifier = Modifier.uniformPillShadow(),
             shape = RoundedCornerShape(percent = 50),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 3.dp,
-            shadowElevation = 4.dp,
+            shadowElevation = uniformShadowFallbackElevation(),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 HeaderActionButton(
                     icon = if (preview) EditThreeIcon else BookOpenIcon,
-                    description = if (preview) "Edit view" else "Reading view",
+                    description = if (preview) LocalAppStrings.current.noteEditView else LocalAppStrings.current.noteReadingView,
                 ) {
                     controller.dismissTitleRename()
                     controller.setEditorMode(if (preview) EditorMode.Source else EditorMode.Preview)
@@ -2638,7 +2869,7 @@ private fun ViewHeader(
                 Box {
                     HeaderActionButton(
                         icon = Icons.Default.MoreVert,
-                        description = "More options",
+                        description = LocalAppStrings.current.noteMoreOptions,
                     ) {
                         controller.dismissTitleRename()
                         onHideKeyboard()
@@ -2656,12 +2887,63 @@ private fun ViewHeader(
                         bookmarked = bookmarked,
                         activeTab = state.activeTab,
                         controller = controller,
-                        anchorBottomPx = titleBottomPx,
+                        anchorBottomPx = controller.tabsAnchorBottomPx,
                     )                }
             }
         }
     }
 }
+
+/**
+ * Soft, position-independent pill/circle shadow matching the top toolbar's
+ * look everywhere on screen. Android's hardware spot light sits near the top
+ * center, so equal `shadowElevation` casts a far longer, darker downward
+ * shadow near the bottom of the screen.
+ */
+@Composable
+internal fun Modifier.uniformPillShadow(
+    blur: Dp = 5.dp,
+    offsetY: Dp = 0.5.dp,
+    lightAlpha: Float = 0.18f,
+    darkAlpha: Float = 0.36f,
+): Modifier {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return this
+    val dark = LocalVibecodiumPalette.current.dark
+    val alpha = if (dark) darkAlpha else lightAlpha
+    val density = LocalDensity.current
+    val blurPx = with(density) { blur.toPx() }
+    val offsetYPx = with(density) { offsetY.toPx() }
+    val paint = remember(blurPx, alpha) {
+        Paint().apply {
+            val framework = asFrameworkPaint()
+            framework.isAntiAlias = true
+            framework.color = android.graphics.Color.argb(
+                (alpha.coerceIn(0f, 1f) * 255f).toInt(),
+                0,
+                0,
+                0,
+            )
+            framework.maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+    return this.drawBehind {
+        drawIntoCanvas { canvas ->
+            val radius = size.minDimension * 0.5f
+            canvas.drawRoundRect(
+                0f,
+                offsetYPx,
+                size.width,
+                size.height + offsetYPx,
+                radius,
+                radius,
+                paint,
+            )
+        }
+    }
+}
+
+internal fun uniformShadowFallbackElevation(): Dp =
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) 4.dp else 0.dp
 
 @Composable
 private fun FloatingIconButton(
@@ -2676,11 +2958,11 @@ private fun FloatingIconButton(
 ) {
     val haptic = LocalHapticFeedback.current
     Surface(
-        modifier = modifier,
+        modifier = modifier.uniformPillShadow(),
         shape = CircleShape,
         color = if (fillOnLongPress) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 3.dp,
-        shadowElevation = 4.dp,
+        shadowElevation = uniformShadowFallbackElevation(),
     ) {
         if (onLongClick == null) {
             IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
@@ -2855,14 +3137,86 @@ private fun NoteActionsMenu(
     }
 }
 
+private val MenuSearchIcon = lucideVector(
+    "lucide-menu-search",
+    "M21 21l-4.3-4.3 M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
+)
+private val MenuSaveIcon = lucideVector(
+    "lucide-menu-save",
+    "M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7 M7 3v4a1 1 0 0 0 1 1h7",
+)
+private val MenuShareIcon = lucideVector(
+    "lucide-menu-share",
+    "M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M8.59 13.51l6.83 3.98 M15.41 6.51l-6.82 3.98",
+)
+private val MenuPencilIcon = lucideVector(
+    "lucide-menu-pencil",
+    "M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z M15 5l4 4",
+)
+private val MenuStarIcon = lucideVector(
+    "lucide-menu-star",
+    "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
+)
+private val MenuStarOffIcon = lucideVector(
+    "lucide-menu-star-off",
+    "M8.34 8.34 2 9.27l5 4.87L5.82 21 12 17.77 18.18 21l-.59-3.43 M18.42 12.76 22 9.27l-6.91-1L12 2l-1.44 2.91 M2 2l20 20",
+)
+private val MenuPanelBottomIcon = lucideVector(
+    "lucide-menu-panel-bottom",
+    "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 15h18",
+)
+private val MenuPortraitWidthIcon = lucideVector(
+    "lucide-menu-portrait-width",
+    "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 3v18 M15 3v18",
+)
+private val MenuPlusCircleIcon = lucideVector(
+    "lucide-menu-plus-circle",
+    "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M8 12h8 M12 8v8",
+)
+private val MenuFileCodeIcon = lucideVector(
+    "lucide-menu-file-code",
+    "M10 12.5 8 15l2 2.5 M14 12.5l2 2.5-2 2.5 M14 2v4a2 2 0 0 0 2 2h4 M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z",
+)
+private val MenuTableIcon = lucideVector(
+    "lucide-menu-table",
+    "M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18",
+)
+private val MenuCloseIcon = lucideVector(
+    "lucide-menu-close",
+    "M18 6 6 18 M6 6l12 12",
+)
+private val MenuEraserIcon = lucideVector(
+    "lucide-menu-eraser",
+    "m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21 M22 21H7 M5 11l9 9",
+)
+private val MenuInfoIcon = lucideVector(
+    "lucide-menu-info",
+    "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 16v-4 M12 8h.01",
+)
+
+@Composable
+private fun noteMenuIcon(
+    icon: ImageVector,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+): @Composable () -> Unit = {
+    Icon(
+        icon,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+        tint = tint,
+    )
+}
+
 @Composable
 private fun NoteToggleMenuItem(
     label: String,
+    icon: ImageVector,
     checked: Boolean,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
         text = { Text(label) },
+        leadingIcon = noteMenuIcon(icon),
         trailingIcon = if (checked) {
             {
                 Icon(
@@ -2890,8 +3244,10 @@ private fun NoteActionItems(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     DropdownMenuItem(
-        text = { Text(if (editorMode == EditorMode.Source) "Reading view" else "Edit view") },
+        text = { Text(if (editorMode == EditorMode.Source) strings.noteReadingView else strings.noteEditView) },
+        leadingIcon = noteMenuIcon(if (editorMode == EditorMode.Source) BookOpenIcon else EditThreeIcon),
         onClick = {
             onDismiss()
             controller.setEditorMode(
@@ -2900,81 +3256,109 @@ private fun NoteActionItems(
         },
     )
     DropdownMenuItem(
-        text = { Text("Find and replace") },
+        text = { Text(strings.noteFindReplace) },
+        leadingIcon = noteMenuIcon(MenuSearchIcon),
         onClick = { onDismiss(); controller.openFindBar() },
     )
     DropdownMenuItem(
-        text = { Text("Save note") },
+        text = { Text(strings.noteSave) },
+        leadingIcon = noteMenuIcon(MenuSaveIcon),
         onClick = { onDismiss(); controller.saveActiveNow() },
     )
     DropdownMenuItem(
-        text = { Text("Share note") },
+        text = { Text(strings.noteShare) },
+        leadingIcon = noteMenuIcon(MenuShareIcon),
         onClick = {
             onDismiss()
             shareNote(context, tab)
         },
     )
     DropdownMenuItem(
-        text = { Text("Rename note") },
+        text = { Text(strings.noteRename) },
+        leadingIcon = noteMenuIcon(MenuPencilIcon),
         onClick = { onDismiss(); controller.beginRename() },
     )
     DropdownMenuItem(
-        text = { Text(if (bookmarked) "Remove bookmark" else "Toggle bookmark") },
+        text = { Text(if (bookmarked) strings.noteRemoveBookmark else strings.noteToggleBookmark) },
+        leadingIcon = noteMenuIcon(
+            icon = if (bookmarked) MenuStarOffIcon else MenuStarIcon,
+            tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
         onClick = { onDismiss(); controller.toggleBookmarkActive() },
     )
     val showMicrophone = controller.state.settings.dictationShowButton
     val showNavbar = controller.state.settings.navbarEnabled
     NoteToggleMenuItem(
-        label = "Show microphone",
+        label = strings.noteShowMic,
+        icon = MicIcon,
         checked = showMicrophone,
     ) {
         onDismiss()
         controller.setDictationShowButton(!showMicrophone)
     }
     NoteToggleMenuItem(
-        label = "Show bottom navbar",
+        label = strings.noteShowNavbar,
+        icon = MenuPanelBottomIcon,
         checked = showNavbar,
     ) {
         onDismiss()
         controller.setNavbarEnabled(!showNavbar)
     }
+    val portraitWidthInLandscape = controller.state.settings.landscapePortraitWidth
+    NoteToggleMenuItem(
+        label = strings.noteLandscapePortraitWidth,
+        icon = MenuPortraitWidthIcon,
+        checked = portraitWidthInLandscape,
+    ) {
+        onDismiss()
+        controller.setLandscapePortraitWidth(!portraitWidthInLandscape)
+    }
     if (tab.language == null) {
         DropdownMenuItem(
-            text = { Text("Add property") },
+            text = { Text(strings.noteAddProperty) },
+            leadingIcon = noteMenuIcon(MenuPlusCircleIcon),
             onClick = { onDismiss(); controller.requestAddProperty() },
         )
         DropdownMenuItem(
-            text = { Text("Properties source") },
+            text = { Text(strings.notePropertiesSource) },
+            leadingIcon = noteMenuIcon(MenuFileCodeIcon),
             onClick = { onDismiss(); controller.showPropertiesSource() },
         )
         DropdownMenuItem(
-            text = { Text("Outline") },
+            text = { Text(strings.noteOutline) },
+            leadingIcon = noteMenuIcon(TypeListIcon),
             onClick = { onDismiss(); controller.toggleDrawer(Drawer.Right) },
         )
         DropdownMenuItem(
-            text = { Text("Table source / grid") },
+            text = { Text(strings.noteTableSourceGrid) },
+            leadingIcon = noteMenuIcon(MenuTableIcon),
             onClick = { onDismiss(); controller.toggleActiveTableSource() },
         )
     }
     DropdownMenuItem(
-        text = { Text("Sync") },
+        text = { Text(strings.sectionSync) },
+        leadingIcon = noteMenuIcon(SyncArrowsIcon),
         onClick = { onDismiss(); controller.openSettings("Sync") },
     )
     DropdownMenuItem(
-        text = { Text("Close tab") },
+        text = { Text(strings.noteCloseTab) },
+        leadingIcon = noteMenuIcon(MenuCloseIcon),
         onClick = { onDismiss(); controller.closeTab(activeTab) },
     )
     DropdownMenuItem(
-        text = { Text("Delete note") },
+        text = { Text(strings.noteDelete) },
+        leadingIcon = noteMenuIcon(LucideTrashIcon, tint = MaterialTheme.colorScheme.error),
         onClick = { onDismiss(); controller.confirmDeleteActive() },
     )
     HorizontalDivider()
     DropdownMenuItem(
-        text = { Text("Open another vault") },
+        text = { Text(strings.noteOpenAnotherVault) },
+        leadingIcon = noteMenuIcon(FolderIcon),
         onClick = { onDismiss(); controller.openVaultChooser() },
     )
     DropdownMenuItem(
-        text = { Text("About") },
+        text = { Text(strings.sectionAbout) },
+        leadingIcon = noteMenuIcon(MenuInfoIcon),
         onClick = {
             onDismiss()
             controller.showMessage("Vibecodium · Rust core 0.1.0")
@@ -3828,17 +4212,16 @@ private fun SourceEditor(
     }
 }
 
-/** Exact lucide outlines for property type controls. */
+/** Exact lucide outlines for property type controls and menus. */
 private fun lucideVector(name: String, pathData: String): ImageVector =
-    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.75f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) { addPathNodes(pathData) }
-    }.build()
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = addPathNodes(pathData),
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.75f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ).build()
 
 private val TypeTextIcon = lucideVector(
     "lucide-text",
@@ -4487,10 +4870,10 @@ private fun PropertyDateDialog(
                         .toString()
                     onPick(date)
                 }
-            }) { Text("OK") }
+            }) { Text(LocalAppStrings.current.ok) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(LocalAppStrings.current.cancel) }
         },
     ) {
         DatePicker(state = state)
@@ -4583,7 +4966,7 @@ private fun PropertyTypeMenu(
             ) {
                 if (menu.warning) {
                     Text(
-                        "Value does not match the assigned type",
+                        LocalAppStrings.current.propValueMismatch,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                         color = error,
                         fontSize = 11.sp,
@@ -4591,7 +4974,7 @@ private fun PropertyTypeMenu(
                 }
                 if (menu.index >= 0) {
                     PropertyMenuRow(
-                        label = "Edit key",
+                        label = LocalAppStrings.current.propEditKey,
                         onClick = onEditKey,
                         icon = {
                             LucideStrokeIcon(
@@ -4602,7 +4985,7 @@ private fun PropertyTypeMenu(
                         },
                     )
                     PropertyMenuRow(
-                        label = if (menu.type == "checkbox") "Toggle value" else "Edit value",
+                        label = if (menu.type == "checkbox") LocalAppStrings.current.propToggleValue else LocalAppStrings.current.propEditValue,
                         onClick = onEditValue,
                         icon = {
                             LucideStrokeIcon(
@@ -4617,7 +5000,7 @@ private fun PropertyTypeMenu(
                         },
                     )
                     PropertyMenuRow(
-                        label = "Copy key",
+                        label = LocalAppStrings.current.propCopyKey,
                         onClick = onCopyKey,
                         icon = {
                             LucideStrokeIcon(
@@ -4628,7 +5011,7 @@ private fun PropertyTypeMenu(
                         },
                     )
                     PropertyMenuRow(
-                        label = "Copy value",
+                        label = LocalAppStrings.current.propCopyValue,
                         onClick = onCopyValue,
                         icon = {
                             LucideStrokeIcon(
@@ -4639,7 +5022,7 @@ private fun PropertyTypeMenu(
                         },
                     )
                     PropertyMenuRow(
-                        label = "Move up",
+                        label = LocalAppStrings.current.propMoveUp,
                         onClick = onMoveUp,
                         icon = {
                             LucideStrokeIcon(
@@ -4650,7 +5033,7 @@ private fun PropertyTypeMenu(
                         },
                     )
                     PropertyMenuRow(
-                        label = "Move down",
+                        label = LocalAppStrings.current.propMoveDown,
                         onClick = onMoveDown,
                         icon = {
                             LucideStrokeIcon(
@@ -4663,7 +5046,7 @@ private fun PropertyTypeMenu(
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 }
                 PropertyMenuRow(
-                    label = "Automatic (${propertyTypeLabel(menu.inferred)})",
+                    label = "${LocalAppStrings.current.propAutomatic} (${propertyTypeLabel(menu.inferred, LocalAppStrings.current)})",
                     selected = !menu.reserved && !menu.assigned,
                     enabled = !menu.reserved,
                     onClick = { onSelect(null) },
@@ -4675,12 +5058,13 @@ private fun PropertyTypeMenu(
                         )
                     },
                 )
+                val strings = LocalAppStrings.current
                 val types = listOf(
-                    "text" to "Text",
-                    "list" to "List",
-                    "number" to "Number",
-                    "checkbox" to "Checkbox",
-                    "date" to "Date",
+                    "text" to strings.propText,
+                    "list" to strings.propList,
+                    "number" to strings.propNumber,
+                    "checkbox" to strings.propCheckbox,
+                    "date" to strings.propDate,
                 )
                 types.forEach { (id, label) ->
                     val selected = if (menu.reserved) {
@@ -4704,7 +5088,7 @@ private fun PropertyTypeMenu(
                 }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 PropertyMenuRow(
-                    label = "Remove",
+                    label = strings.remove,
                     danger = true,
                     onClick = onRemove,
                     icon = {
@@ -4720,12 +5104,12 @@ private fun PropertyTypeMenu(
     }
 }
 
-private fun propertyTypeLabel(type: String): String = when (type) {
-    "number" -> "Number"
-    "checkbox" -> "Checkbox"
-    "date" -> "Date"
-    "list" -> "List"
-    else -> "Text"
+private fun propertyTypeLabel(type: String, strings: AppStrings): String = when (type) {
+    "number" -> strings.propNumber
+    "checkbox" -> strings.propCheckbox
+    "date" -> strings.propDate
+    "list" -> strings.propList
+    else -> strings.propText
 }
 
 /** Long-press menu for a property row: edit, copy, reorder and remove. */
@@ -4758,37 +5142,37 @@ private fun PropertyContextMenu(
                 maxLines = 1,
             )
             DropdownMenuItem(
-                text = { Text("Edit key") },
+                text = { Text(LocalAppStrings.current.propEditKey) },
                 onClick = onEditKey,
             )
             DropdownMenuItem(
-                text = { Text(if (menu.type == "checkbox") "Toggle value" else "Edit value") },
+                text = { Text(if (menu.type == "checkbox") LocalAppStrings.current.propToggleValue else LocalAppStrings.current.propEditValue) },
                 onClick = onEditValue,
             )
             DropdownMenuItem(
-                text = { Text("Property type") },
+                text = { Text(LocalAppStrings.current.propType) },
                 onClick = onType,
             )
             HorizontalDivider()
             DropdownMenuItem(
-                text = { Text("Copy key") },
+                text = { Text(LocalAppStrings.current.propCopyKey) },
                 onClick = onCopyKey,
             )
             DropdownMenuItem(
-                text = { Text("Copy value") },
+                text = { Text(LocalAppStrings.current.propCopyValue) },
                 onClick = onCopyValue,
             )
             DropdownMenuItem(
-                text = { Text("Move up") },
+                text = { Text(LocalAppStrings.current.propMoveUp) },
                 onClick = onMoveUp,
             )
             DropdownMenuItem(
-                text = { Text("Move down") },
+                text = { Text(LocalAppStrings.current.propMoveDown) },
                 onClick = onMoveDown,
             )
             HorizontalDivider()
             DropdownMenuItem(
-                text = { Text("Remove", color = error) },
+                text = { Text(LocalAppStrings.current.remove, color = error) },
                 onClick = onRemove,
             )
         }
@@ -5040,13 +5424,13 @@ private fun MarkdownImage(
     }
     when {
         target.isBlank() ->
-            Text("Image target is empty", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(LocalAppStrings.current.previewEmptyImageTarget, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         target.startsWith("http://") || target.startsWith("https://") ->
-            Text("External image: $target", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${LocalAppStrings.current.previewExternalImagePrefix} $target", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         bytes == null ->
-            Text("Image not found: $target", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${LocalAppStrings.current.previewImageNotFoundPrefix} $target", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         else -> {
             val data = bytes
@@ -5054,7 +5438,7 @@ private fun MarkdownImage(
                 if (data == null) null else BitmapFactory.decodeByteArray(data, 0, data.size)
             }
             if (bitmap == null) {
-                Text("Unsupported image: $target", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${LocalAppStrings.current.previewUnsupportedImagePrefix} $target", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
@@ -5083,13 +5467,13 @@ private fun CodeBlock(code: String, language: String) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                language.ifBlank { "plain text" },
+                language.ifBlank { LocalAppStrings.current.plainText },
                 modifier = Modifier.weight(1f),
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
-                Text("Copy", fontSize = 11.sp)
+                Text(LocalAppStrings.current.copy, fontSize = 11.sp)
             }
         }
         SelectionContainer {
@@ -5172,7 +5556,7 @@ private fun CodeViewer(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(onClick = { clipboard.setText(AnnotatedString(tab.text)) }) {
-                Text("Copy", fontSize = 11.sp)
+                Text(LocalAppStrings.current.copy, fontSize = 11.sp)
             }
         }
         Row(Modifier.fillMaxWidth()) {
@@ -5237,21 +5621,21 @@ private fun MobileNavbar(
         ) {
             NavButton(
                 icon = UndoIcon,
-                label = "Undo",
+                label = LocalAppStrings.current.noteUndo,
                 enabled = state.editorCanUndo,
             ) { controller.undoEditor() }
             NavButton(
                 icon = RedoIcon,
-                label = "Redo",
+                label = LocalAppStrings.current.noteRedo,
                 enabled = state.editorCanRedo,
             ) { controller.redoEditor() }
             NavButton(
                 icon = Icons.Default.Search,
-                label = "Find in note",
+                label = LocalAppStrings.current.noteFindInNote,
             ) { controller.openFindBar() }
             NavButton(
                 icon = Icons.Default.Add,
-                label = "New note",
+                label = LocalAppStrings.current.noteNew,
             ) { controller.newNote() }
 
             Box(
@@ -5263,7 +5647,7 @@ private fun MobileNavbar(
             ) {
                 Icon(
                     Icons.Default.Menu,
-                    contentDescription = "Menu",
+                    contentDescription = LocalAppStrings.current.noteMenu,
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
@@ -5378,22 +5762,41 @@ private fun VaultChooserDialog(state: UiState, controller: VibecodiumController)
     }
     Dialog(
         onDismissRequest = { controller.closeVaultChooser() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .padding(24.dp)
-                .widthIn(max = 440.dp)
-                .fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { controller.closeVaultChooser() },
+                ),
+            contentAlignment = Alignment.Center,
         ) {
+            Surface(
+                modifier = Modifier
+                    .padding(24.dp)
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+            ) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Vaults",
+                        LocalAppStrings.current.vaultsTitle,
                         modifier = Modifier.weight(1f),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -5401,14 +5804,14 @@ private fun VaultChooserDialog(state: UiState, controller: VibecodiumController)
                     IconButton(onClick = { controller.closeVaultChooser() }) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Close",
+                            contentDescription = LocalAppStrings.current.close,
                             modifier = Modifier.size(20.dp),
                         )
                     }
                 }
                 if (state.knownVaults.isEmpty()) {
                     Text(
-                        "No saved vaults yet. Open a folder to add one.",
+                        LocalAppStrings.current.vaultsEmpty,
                         modifier = Modifier.padding(vertical = 16.dp),
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -5438,7 +5841,7 @@ private fun VaultChooserDialog(state: UiState, controller: VibecodiumController)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Open folder")
+                    Text(LocalAppStrings.current.startOpenFolder)
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
@@ -5449,9 +5852,10 @@ private fun VaultChooserDialog(state: UiState, controller: VibecodiumController)
                     enabled = !state.loading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Create demo vault")
+                    Text(LocalAppStrings.current.startCreateDemo)
                 }
             }
+        }
         }
     }
 }
@@ -5498,7 +5902,7 @@ private fun VaultChooserRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (vault.locator is VaultLocator.Scoped) "SAF folder" else vault.locator.value,
+                if (vault.locator is VaultLocator.Scoped) LocalAppStrings.current.filesSafFolder else vault.locator.value,
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -5508,7 +5912,7 @@ private fun VaultChooserRow(
         if (current) {
             Icon(
                 Icons.Default.Check,
-                contentDescription = "Current vault",
+                contentDescription = LocalAppStrings.current.vaultCurrent,
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.primary,
             )
@@ -5519,7 +5923,7 @@ private fun VaultChooserRow(
             ) {
                 Icon(
                     Icons.Default.Close,
-                    contentDescription = "Remove from list",
+                    contentDescription = LocalAppStrings.current.vaultRemoveFromList,
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -5620,7 +6024,7 @@ private fun LeftDrawer(
                     // drawer swaps that button for this one.
                     CompactToolbarButton(
                         if (pinned) SidebarPinnedIcon else SidebarCloseIcon,
-                        "Close explorer",
+                        LocalAppStrings.current.drawerCloseExplorer,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(DrawerRailTile),
                         onLongClick = if (pinned) onUnpin else onPin,
@@ -5629,29 +6033,37 @@ private fun LeftDrawer(
                     }
                     CompactToolbarButton(
                         NewNoteIcon,
-                        "New note",
+                        LocalAppStrings.current.noteNew,
                         modifier = Modifier.size(DrawerRailTile),
                     ) { controller.newNote() }
                     if (state.settings.dailyNotes.enabled) {
                         CompactToolbarButton(
                             CalendarPlusIcon,
-                            "Daily note",
+                            LocalAppStrings.current.noteDaily,
                             modifier = Modifier.size(DrawerRailTile),
                         ) { controller.openDailyNote() }
+                    }
+                    CompactToolbarButton(
+                        CopyIcon,
+                        LocalAppStrings.current.templatesInsertTitle,
+                        modifier = Modifier.size(DrawerRailTile),
+                    ) {
+                        focusManager.clearFocus()
+                        controller.openTemplatePicker()
                     }
                     Spacer(Modifier.weight(1f))
                     CompactToolbarButton(
                         if (palette.dark) SunIcon else MoonIcon,
                         if (palette.dark) {
-                            "Switch to light theme"
+                            LocalAppStrings.current.drawerSwitchToLight
                         } else {
-                            "Switch to dark theme"
+                            LocalAppStrings.current.drawerSwitchToDark
                         },
                         modifier = Modifier.size(DrawerRailTile),
                     ) { controller.toggleThemeMode() }
                     CompactToolbarButton(
                         Icons.Default.Settings,
-                        "Settings",
+                        LocalAppStrings.current.settingsTitle,
                         modifier = Modifier.size(DrawerRailTile),
                     ) {
                         focusManager.clearFocus()
@@ -5696,7 +6108,7 @@ private fun LeftDrawer(
                         ) {
                             Icon(
                                 drawerModeIcon(mode),
-                                contentDescription = drawerModeLabel(mode),
+                                contentDescription = drawerModeLabel(mode, LocalAppStrings.current),
                                 modifier = Modifier.size(26.dp),
                                 tint = if (active) {
                                     MaterialTheme.colorScheme.primary
@@ -5754,12 +6166,12 @@ private fun LeftDrawer(
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { controller.openVaultChooser() }
+                                .clickable { controller.openVaultChooser(keepDrawer = true) }
                                 .padding(vertical = 6.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    state.vaultName ?: "Vault",
+                                    state.vaultName ?: LocalAppStrings.current.drawerVaultFallback,
                                     fontSize = 15.sp,
                                     lineHeight = 20.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -5768,13 +6180,19 @@ private fun LeftDrawer(
                                 )
                                 Icon(
                                     Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Choose vault",
+                                    contentDescription = LocalAppStrings.current.drawerChooseVault,
                                     modifier = Modifier.size(20.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Text(
-                                syncSubtitle(state),
+                                syncSubtitle(
+                                    state = state,
+                                    strings = LocalAppStrings.current,
+                                    timePattern = LocalAppTimePattern.current,
+                                    locale = LocalAppLocale.current,
+                                    zoneId = LocalAppZoneId.current,
+                                ),
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -5800,12 +6218,12 @@ private fun LeftDrawer(
     }
 }
 
-private fun drawerModeLabel(mode: DrawerMode): String = when (mode) {
-    DrawerMode.Files -> "Files"
-    DrawerMode.Search -> "Search"
-    DrawerMode.Bookmarks -> "Bookmarks"
-    DrawerMode.Recent -> "Recent"
-    DrawerMode.Calendar -> "Calendar"
+private fun drawerModeLabel(mode: DrawerMode, strings: AppStrings): String = when (mode) {
+    DrawerMode.Files -> strings.drawerFiles
+    DrawerMode.Search -> strings.drawerSearch
+    DrawerMode.Bookmarks -> strings.drawerBookmarks
+    DrawerMode.Recent -> strings.drawerRecent
+    DrawerMode.Calendar -> strings.drawerCalendar
 }
 
 private fun drawerModeIcon(mode: DrawerMode): ImageVector = when (mode) {
@@ -5833,18 +6251,18 @@ private fun RightDrawer(state: UiState, controller: VibecodiumController, modifi
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Outline",
+                    LocalAppStrings.current.noteOutline,
                     modifier = Modifier.weight(1f),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 IconButton(onClick = { controller.closeOverlays() }) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Close, contentDescription = LocalAppStrings.current.close, modifier = Modifier.size(20.dp))
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             if (state.headings.isEmpty()) {
-                Placeholder("No headings in the active note.")
+                Placeholder(LocalAppStrings.current.drawerNoHeadings)
             } else {
                 LazyColumn(
                     Modifier
@@ -5983,9 +6401,12 @@ private fun TreeList(
                         Box(Modifier.fillMaxWidth()) {
                             if (!filterFocused && state.fileQuery.isEmpty()) {
                                 Text(
-                                    "Quick filter...",
+                                    LocalAppStrings.current.drawerQuickFilter,
                                     fontSize = 14.sp,
-                                    color = palette.textMuted,
+                                    color = palette.textFaint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             innerTextField()
@@ -5999,7 +6420,7 @@ private fun TreeList(
                     ) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Clear filter",
+                            contentDescription = LocalAppStrings.current.drawerClearFilter,
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -6009,7 +6430,7 @@ private fun TreeList(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
         if (state.entries.isEmpty() && state.folders.isEmpty()) {
-            Placeholder("This vault has no files yet.")
+            Placeholder(LocalAppStrings.current.drawerVaultEmpty)
             return@Column
         }
         val filtered = remember(state.explorerTree, state.fileQuery) {
@@ -6146,7 +6567,7 @@ private fun TreeList(
                 },
             )
             if (noMatches) {
-                Placeholder("No matching files.")
+                Placeholder(LocalAppStrings.current.drawerNoMatchingFiles)
             }
             // Rows dissolve into the drawer surface at the bottom edge, where
             // the tree meets the vault footer without a divider.
@@ -6404,12 +6825,12 @@ private fun ExplorerToolbar(state: UiState, controller: VibecodiumController) {
     ) {
         CompactToolbarButton(
             NewFolderIcon,
-            "New folder",
+            LocalAppStrings.current.drawerNewFolder,
             modifier = Modifier.width(44.dp).fillMaxHeight(),
         ) { controller.beginNewFolder() }
         CompactToolbarButton(
             CollapseAllIcon,
-            if (allCollapsed) "Expand all folders" else "Collapse all folders",
+            if (allCollapsed) LocalAppStrings.current.drawerExpandAllFolders else LocalAppStrings.current.drawerCollapseAllFolders,
             enabled = state.folders.isNotEmpty(),
             modifier = Modifier.width(44.dp).fillMaxHeight(),
         ) { controller.toggleAllFolders() }
@@ -6417,7 +6838,7 @@ private fun ExplorerToolbar(state: UiState, controller: VibecodiumController) {
             val previewOn = state.filePreview.enabled
             CompactToolbarButton(
                 EyeIcon,
-                if (previewOn) "Hide file preview" else "Show file preview",
+                if (previewOn) LocalAppStrings.current.drawerHidePreview else LocalAppStrings.current.drawerShowPreview,
                 tint = if (previewOn) {
                     MaterialTheme.colorScheme.primary
                 } else {
@@ -6436,15 +6857,16 @@ private fun ExplorerToolbar(state: UiState, controller: VibecodiumController) {
 @Composable
 private fun DrawerSyncButton(state: UiState, controller: VibecodiumController) {
     val label = when {
-        state.sync.busy -> "Stop sync"
-        state.sync.connected && !state.vaultSync.paused -> "Sync"
-        else -> "Refresh files"
+        state.sync.busy -> LocalAppStrings.current.syncStopTitle
+        state.sync.connected && !state.vaultSync.paused -> LocalAppStrings.current.sectionSync
+        else -> LocalAppStrings.current.filesRefreshTitle
     }
     val angle = if (state.sync.busy) {
         val transition = rememberInfiniteTransition(label = "sync-rotation")
         val spinning by transition.animateFloat(
             initialValue = 0f,
-            targetValue = 360f,
+            // `SyncArrowsIcon` arrows point counter-clockwise (Material `sync`).
+            targetValue = -360f,
             animationSpec = infiniteRepeatable(
                 animation = tween(900, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
@@ -6545,7 +6967,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Bookmarks",
+                LocalAppStrings.current.drawerBookmarks,
                 modifier = Modifier.weight(1f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -6567,7 +6989,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
             ) {
                 Icon(
                     NewFolderIcon,
-                    contentDescription = "New bookmark folder",
+                    contentDescription = LocalAppStrings.current.drawerNewBookmarkFolder,
                     modifier = Modifier.size(17.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -6575,7 +6997,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
         if (empty) {
-            Placeholder("No bookmarks yet.\nUse the star in the note header.")
+            Placeholder(LocalAppStrings.current.drawerNoBookmarks)
         } else {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
@@ -6640,7 +7062,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                             menuIndex = null
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Rename folder", modifier = Modifier.fillMaxWidth()) }
+                    ) { Text(LocalAppStrings.current.drawerRenameFolder, modifier = Modifier.fillMaxWidth()) }
                     TextButton(
                         onClick = {
                             controller.deleteBookmarkGroup(index)
@@ -6649,7 +7071,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            "Delete folder",
+                            LocalAppStrings.current.drawerDeleteFolder,
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -6657,7 +7079,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { menuIndex = null }) { Text("Close") }
+                TextButton(onClick = { menuIndex = null }) { Text(LocalAppStrings.current.close) }
             },
         )
     }
@@ -6665,12 +7087,12 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
     renameIndex?.let { index ->
         AlertDialog(
             onDismissRequest = { renameIndex = null },
-            title = { Text("Rename folder") },
+            title = { Text(LocalAppStrings.current.drawerRenameFolder) },
             text = {
                 OutlinedTextField(
                     value = renameValue,
                     onValueChange = { renameValue = it },
-                    label = { Text("Folder name") },
+                    label = { Text(LocalAppStrings.current.drawerFolderName) },
                     singleLine = true,
                 )
             },
@@ -6681,10 +7103,10 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                         controller.renameBookmarkGroup(index, renameValue)
                         renameIndex = null
                     },
-                ) { Text("Rename") }
+                ) { Text(LocalAppStrings.current.rename) }
             },
             dismissButton = {
-                TextButton(onClick = { renameIndex = null }) { Text("Cancel") }
+                TextButton(onClick = { renameIndex = null }) { Text(LocalAppStrings.current.cancel) }
             },
         )
     }
@@ -6701,7 +7123,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                             itemMenuPath = null
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Move to folder…", modifier = Modifier.fillMaxWidth()) }
+                    ) { Text("${LocalAppStrings.current.drawerMoveToFolder}…", modifier = Modifier.fillMaxWidth()) }
                     TextButton(
                         onClick = {
                             controller.toggleBookmark(path)
@@ -6710,7 +7132,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            "Remove bookmark",
+                            LocalAppStrings.current.noteRemoveBookmark,
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -6718,7 +7140,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { itemMenuPath = null }) { Text("Close") }
+                TextButton(onClick = { itemMenuPath = null }) { Text(LocalAppStrings.current.close) }
             },
         )
     }
@@ -6726,7 +7148,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
     movePath?.let { path ->
         AlertDialog(
             onDismissRequest = { movePath = null },
-            title = { Text("Move to folder") },
+            title = { Text(LocalAppStrings.current.drawerMoveToFolder) },
             text = {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                     item(key = "move-root") {
@@ -6736,7 +7158,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                                 movePath = null
                             },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Bookmarks (root)", modifier = Modifier.fillMaxWidth()) }
+                        ) { Text(LocalAppStrings.current.drawerBookmarksRoot, modifier = Modifier.fillMaxWidth()) }
                     }
                     bookmarks.groups.forEachIndexed { index, group ->
                         item(key = "move-$index") {
@@ -6752,7 +7174,7 @@ private fun BookmarkedList(state: UiState, controller: VibecodiumController) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { movePath = null }) { Text("Cancel") }
+                TextButton(onClick = { movePath = null }) { Text(LocalAppStrings.current.cancel) }
             },
         )
     }
@@ -6808,7 +7230,7 @@ private fun BookmarkGroupHeader(
         ) {
             Icon(
                 Icons.Default.MoreVert,
-                contentDescription = "Folder actions",
+                contentDescription = LocalAppStrings.current.drawerFolderActions,
                 modifier = Modifier.size(17.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -6867,7 +7289,7 @@ private fun BookmarkRow(
         ) {
             Icon(
                 Icons.Default.MoreVert,
-                contentDescription = "Bookmark actions",
+                contentDescription = LocalAppStrings.current.drawerBookmarkActions,
                 modifier = Modifier.size(17.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -6896,12 +7318,25 @@ private fun RecentList(state: UiState, controller: VibecodiumController) {
             byPath[entry.path]?.let { it to timestamp }
         }
         .take(30)
-    val entries = remember(recent, state.bookmarks) {
+    val appLocale = LocalAppLocale.current
+    val appZoneId = LocalAppZoneId.current
+    val appTimePattern = LocalAppTimePattern.current
+    val entries = remember(recent, state.bookmarks, appLocale, appZoneId, appTimePattern, state.settings.dailyNotes.dateFormat) {
         recent.map { (note, timestamp) ->
             NoteListEntry(
                 path = note.path,
                 title = note.basename,
-                detail = if (timestamp > 0) dateTimeLabel(timestamp) else "—",
+                detail = if (timestamp > 0) {
+                    formatLocalizedDateTime(
+                        millis = timestamp,
+                        dateFormat = state.settings.dailyNotes.dateFormat,
+                        timePattern = appTimePattern,
+                        locale = appLocale,
+                        zoneId = appZoneId,
+                    )
+                } else {
+                    "—"
+                },
                 active = false,
                 bookmarked = state.bookmarks.contains(note.path),
                 closable = true,
@@ -6924,7 +7359,7 @@ private fun RecentList(state: UiState, controller: VibecodiumController) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (editedOnly) "Recently edited" else "Recent files",
+                if (editedOnly) LocalAppStrings.current.drawerRecentlyEdited else LocalAppStrings.current.drawerRecentFiles,
                 modifier = Modifier.weight(1f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -6949,9 +7384,9 @@ private fun RecentList(state: UiState, controller: VibecodiumController) {
                 Icon(
                     EditThreeIcon,
                     contentDescription = if (editedOnly) {
-                        "Show recently opened"
+                        LocalAppStrings.current.drawerShowRecentOpened
                     } else {
-                        "Show recently edited"
+                        LocalAppStrings.current.drawerShowRecentEdited
                     },
                     modifier = Modifier.size(16.dp),
                     tint = if (editedOnly) {
@@ -6961,21 +7396,35 @@ private fun RecentList(state: UiState, controller: VibecodiumController) {
                     },
                 )
             }
-            TextButton(
-                onClick = {
-                    if (editedOnly) controller.clearRecentEdited() else controller.clearRecent()
-                },
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(enabled = recent.isNotEmpty()) {
+                        if (editedOnly) controller.clearRecentEdited() else controller.clearRecent()
+                    },
+                contentAlignment = Alignment.Center,
             ) {
-                Text("Clear all", fontSize = 12.sp)
+                Icon(
+                    MenuEraserIcon,
+                    contentDescription = LocalAppStrings.current.drawerClearAll,
+                    modifier = Modifier.size(16.dp),
+                    tint = if (recent.isNotEmpty()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    },
+                )
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
         if (recent.isEmpty()) {
             Placeholder(
                 if (editedOnly) {
-                    "Notes you edit will appear here."
+                    LocalAppStrings.current.drawerEmptyEdited
                 } else {
-                    "Notes you open will appear here."
+                    LocalAppStrings.current.drawerEmptyOpened
                 },
             )
         } else {
@@ -7089,7 +7538,7 @@ private fun NoteRow(
         if (bookmarked) {
             Icon(
                 Icons.Default.Star,
-                contentDescription = "Bookmarked",
+                contentDescription = LocalAppStrings.current.drawerBookmarked,
                 modifier = Modifier.size(14.dp),
                 tint = MaterialTheme.colorScheme.primary,
             )
@@ -7169,9 +7618,12 @@ private fun SearchPanel(state: UiState, controller: VibecodiumController) {
                         Box(Modifier.fillMaxWidth()) {
                             if (!queryFocused && state.searchQuery.isEmpty()) {
                                 Text(
-                                    "Search notes...",
+                                    LocalAppStrings.current.drawerSearchNotes,
                                     fontSize = 14.sp,
-                                    color = palette.textMuted,
+                                    color = palette.textFaint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             innerTextField()
@@ -7185,7 +7637,7 @@ private fun SearchPanel(state: UiState, controller: VibecodiumController) {
                     ) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Clear search",
+                            contentDescription = LocalAppStrings.current.drawerClearSearch,
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -7201,7 +7653,7 @@ private fun SearchPanel(state: UiState, controller: VibecodiumController) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "${results.size} files · $totalMatches matches",
+                    "${results.size} ${LocalAppStrings.current.drawerSearchFilesLabel} · $totalMatches ${LocalAppStrings.current.drawerSearchMatchesLabel}",
                     modifier = Modifier.weight(1f),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -7210,7 +7662,7 @@ private fun SearchPanel(state: UiState, controller: VibecodiumController) {
                 )
                 CompactToolbarButton(
                     CollapseAllIcon,
-                    if (allCollapsed) "Expand all" else "Collapse all",
+                    if (allCollapsed) LocalAppStrings.current.drawerExpandAll else LocalAppStrings.current.drawerCollapseAll,
                     enabled = collapsible.isNotEmpty(),
                     modifier = Modifier.size(32.dp),
                 ) { controller.setAllSearchCollapsed(!allCollapsed) }
@@ -7231,14 +7683,14 @@ private fun SearchPanel(state: UiState, controller: VibecodiumController) {
         )
         when {
             state.searchQuery.isBlank() -> Text(
-                "Type to search file names and note content.",
+                LocalAppStrings.current.drawerSearchHint,
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             )
 
             results.isEmpty() -> Text(
-                "No matches.",
+                LocalAppStrings.current.drawerSearchNoMatches,
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -7349,10 +7801,13 @@ private fun FindBar(
                             ) {
                                 if (find.query.isEmpty()) {
                                     Text(
-                                        "Find in note...",
+                                        LocalAppStrings.current.findPlaceholder,
                                         fontSize = 13.sp,
                                         lineHeight = 18.sp,
                                         color = palette.textFaint,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 inner()
@@ -7378,7 +7833,7 @@ private fun FindBar(
                 ) {
                     Icon(
                         Icons.Default.KeyboardArrowUp,
-                        contentDescription = "Previous match",
+                        contentDescription = LocalAppStrings.current.findPrevMatch,
                         modifier = Modifier.size(18.dp),
                         tint = muted,
                     )
@@ -7389,7 +7844,7 @@ private fun FindBar(
                 ) {
                     Icon(
                         Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Next match",
+                        contentDescription = LocalAppStrings.current.findNextMatch,
                         modifier = Modifier.size(18.dp),
                         tint = muted,
                     )
@@ -7401,7 +7856,7 @@ private fun FindBar(
                     ) {
                         Icon(
                             Icons.Default.Edit,
-                            contentDescription = "Replace",
+                            contentDescription = LocalAppStrings.current.findReplace,
                             modifier = Modifier.size(16.dp),
                             tint = if (find.replaceOpen) MaterialTheme.colorScheme.primary else muted,
                         )
@@ -7413,7 +7868,7 @@ private fun FindBar(
                 ) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = "Close find",
+                        contentDescription = LocalAppStrings.current.findClose,
                         modifier = Modifier.size(18.dp),
                         tint = muted,
                     )
@@ -7450,7 +7905,7 @@ private fun FindBar(
                         ) {
                             Icon(
                                 if (find.replace.isEmpty()) Icons.Default.Edit else Icons.Default.Close,
-                                contentDescription = if (find.replace.isEmpty()) null else "Clear replacement",
+                                contentDescription = if (find.replace.isEmpty()) null else LocalAppStrings.current.findClearReplacement,
                                 // Match the close glyph's visible extent to the
                                 // pencil so the icon does not shrink after typing.
                                 modifier = Modifier.size(if (find.replace.isEmpty()) 16.dp else 20.dp),
@@ -7473,7 +7928,15 @@ private fun FindBar(
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
                                     if (find.replace.isEmpty()) {
-                                        Text("Replace with...", fontSize = 13.sp, lineHeight = 18.sp, color = palette.textFaint)
+                                        Text(
+                                            LocalAppStrings.current.findReplacePlaceholder,
+                                            fontSize = 13.sp,
+                                            lineHeight = 18.sp,
+                                            color = palette.textFaint,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                     inner()
                                 }
@@ -7481,10 +7944,10 @@ private fun FindBar(
                         )
                     }
                     TextButton(onClick = controller::replaceCurrentFind) {
-                        Text("Replace", fontSize = 11.sp)
+                        Text(LocalAppStrings.current.findReplace, fontSize = 11.sp)
                     }
                     TextButton(onClick = controller::replaceAllFind) {
-                        Text("All", fontSize = 11.sp)
+                        Text(LocalAppStrings.current.findAll, fontSize = 11.sp)
                     }
                 }
             }
@@ -7523,14 +7986,14 @@ private fun EmptyEditor(controller: VibecodiumController) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("No tabs open", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text(LocalAppStrings.current.noteEmptyNoTabs, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(12.dp))
         Button(onClick = { controller.newNote() }) {
-            Text("New note")
+            Text(LocalAppStrings.current.noteNew)
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { controller.toggleDrawer(Drawer.Left) }) {
-            Text("Open a note")
+            Text(LocalAppStrings.current.noteOpenANote)
         }
     }
 }
@@ -7565,7 +8028,7 @@ private fun BoxScope.MessageBar(message: String, onDismiss: () -> Unit) {
         ) {
             Text(message, modifier = Modifier.weight(1f), fontSize = 13.sp)
             TextButton(onClick = onDismiss) {
-                Text("OK")
+                Text(LocalAppStrings.current.ok)
             }
         }
     }
@@ -7702,7 +8165,7 @@ private fun MoveDialog(state: UiState, controller: VibecodiumController) {
     }
     AlertDialog(
         onDismissRequest = { controller.dismissMove() },
-        title = { Text("Move “${path.substringAfterLast('/')}”") },
+        title = { Text("${LocalAppStrings.current.moveTitlePrefix} “${path.substringAfterLast('/')}”") },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 items(destinations, key = { it.first }) { (folder, label) ->
@@ -7728,7 +8191,7 @@ private fun MoveDialog(state: UiState, controller: VibecodiumController) {
                         )
                         if (here) {
                             Text(
-                                "Current",
+                                LocalAppStrings.current.current,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -7739,7 +8202,7 @@ private fun MoveDialog(state: UiState, controller: VibecodiumController) {
         },
         confirmButton = {
             TextButton(onClick = { controller.dismissMove() }) {
-                Text("Cancel")
+                Text(LocalAppStrings.current.cancel)
             }
         },
     )
@@ -7749,18 +8212,18 @@ private fun MoveDialog(state: UiState, controller: VibecodiumController) {
 private fun DeleteDialog(path: String, isFolder: Boolean, controller: VibecodiumController) {
     AlertDialog(
         onDismissRequest = { controller.dismissDelete() },
-        title = { Text(if (isFolder) "Delete folder?" else "Delete file?") },
+        title = { Text(if (isFolder) LocalAppStrings.current.deleteFolderTitle else LocalAppStrings.current.deleteFileTitle) },
         text = {
-            Text(if (isFolder) "$path\n\nAll files inside it will be deleted." else path)
+            Text(if (isFolder) "$path\n\n${LocalAppStrings.current.deleteFolderNote}" else path)
         },
         confirmButton = {
             TextButton(onClick = { controller.deleteConfirmed() }) {
-                Text("Delete")
+                Text(LocalAppStrings.current.delete)
             }
         },
         dismissButton = {
             TextButton(onClick = { controller.dismissDelete() }) {
-                Text("Cancel")
+                Text(LocalAppStrings.current.cancel)
             }
         },
     )
@@ -7770,38 +8233,90 @@ private fun DeleteDialog(path: String, isFolder: Boolean, controller: Vibecodium
 private fun RenameDialog(state: UiState, controller: VibecodiumController) {
     AlertDialog(
         onDismissRequest = { controller.dismissRename() },
-        title = { Text("Rename note") },
+        title = { Text(LocalAppStrings.current.renameNoteTitle) },
         text = {
             OutlinedTextField(
                 value = state.renameValue,
                 onValueChange = controller::updateRenameValue,
                 singleLine = true,
-                label = { Text("Name") },
+                label = { Text(LocalAppStrings.current.renameNameLabel) },
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
             TextButton(onClick = { controller.confirmRename() }) {
-                Text("Rename")
+                Text(LocalAppStrings.current.rename)
             }
         },
         dismissButton = {
             TextButton(onClick = { controller.dismissRename() }) {
-                Text("Cancel")
+                Text(LocalAppStrings.current.cancel)
             }
         },
     )
 }
 
-private enum class SettingsSection(val title: String, val icon: ImageVector) {
-    Appearance("Appearance", Icons.Default.Settings),
-    Editor("Editor", Icons.Default.Edit),
-    Dictation("Dictation", MicIcon),
-    Files("Files & links", Icons.Default.List),
-    DailyNotes("Daily notes", Icons.Default.DateRange),
-    Sync("Sync", Icons.Default.Refresh),
-    Advanced("Advanced", Icons.Default.Build),
-    About("About", Icons.Default.Info),
+private val GlobeIcon: ImageVector = ImageVector.Builder(
+    name = "globe",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ) {
+        moveTo(12f, 2f)
+        curveTo(17.523f, 2f, 22f, 6.477f, 22f, 12f)
+        curveTo(22f, 17.523f, 17.523f, 22f, 12f, 22f)
+        curveTo(6.477f, 22f, 2f, 17.523f, 2f, 12f)
+        curveTo(2f, 6.477f, 6.477f, 2f, 12f, 2f)
+        close()
+    }
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ) {
+        moveTo(2f, 12f)
+        lineTo(22f, 12f)
+        moveTo(12f, 2f)
+        curveTo(14.501f, 4.738f, 15.923f, 8.292f, 16f, 12f)
+        curveTo(15.923f, 15.708f, 14.501f, 19.262f, 12f, 22f)
+        curveTo(9.499f, 19.262f, 8.077f, 15.708f, 8f, 12f)
+        curveTo(8.077f, 8.292f, 9.499f, 4.738f, 12f, 2f)
+        close()
+    }
+}.build()
+
+private enum class SettingsSection(val icon: ImageVector) {
+    Appearance(Icons.Default.Settings),
+    Localization(GlobeIcon),
+    Editor(Icons.Default.Edit),
+    Dictation(MicIcon),
+    Files(Icons.Default.List),
+    DailyNotes(Icons.Default.DateRange),
+    Sync(Icons.Default.Refresh),
+    Advanced(Icons.Default.Build),
+    About(Icons.Default.Info);
+
+    fun title(strings: AppStrings): String = when (this) {
+        Appearance -> strings.sectionAppearance
+        Localization -> strings.sectionLocalization
+        Editor -> strings.sectionEditor
+        Dictation -> strings.sectionDictation
+        Files -> strings.sectionFiles
+        DailyNotes -> strings.sectionDailyNotes
+        Sync -> strings.sectionSync
+        Advanced -> strings.sectionAdvanced
+        About -> strings.sectionAbout
+    }
 }
 
 /** Size range per heading level, matching the desktop settings. */
@@ -7822,12 +8337,13 @@ private fun SettingsScreen(state: UiState, controller: VibecodiumController, mod
     LaunchedEffect(state.settingsSection) {
         sectionName = state.settingsSection ?: ""
     }
+    val strings = LocalAppStrings.current
     val section = SettingsSection.entries.firstOrNull { it.name == sectionName }
     BackHandler(enabled = section != null) { sectionName = "" }
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
             SettingsHeader(
-                title = section?.title ?: "Settings",
+                title = section?.title(strings) ?: strings.settingsTitle,
                 showBack = section != null,
                 onBack = { sectionName = "" },
                 onClose = { controller.closeSettings() },
@@ -7863,6 +8379,7 @@ private fun SettingsHeader(
     onBack: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -7874,7 +8391,7 @@ private fun SettingsHeader(
             IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                 Icon(
                     Icons.Default.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = strings.back,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -7892,7 +8409,7 @@ private fun SettingsHeader(
         IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
             Icon(
                 Icons.Default.Close,
-                contentDescription = "Close settings",
+                contentDescription = strings.closeSettings,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -7902,6 +8419,7 @@ private fun SettingsHeader(
 
 @Composable
 private fun SettingsRoot(onOpen: (SettingsSection) -> Unit) {
+    val strings = LocalAppStrings.current
     Column(
         Modifier
             .fillMaxSize()
@@ -7909,11 +8427,11 @@ private fun SettingsRoot(onOpen: (SettingsSection) -> Unit) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        SettingsGroup("Options") {
+        SettingsGroup(strings.settingsOptions) {
             SettingsSection.entries.forEachIndexed { index, section ->
                 SettingsNavRow(
                     icon = section.icon,
-                    title = section.title,
+                    title = section.title(strings),
                     showDivider = index != SettingsSection.entries.lastIndex,
                 ) { onOpen(section) }
             }
@@ -7924,12 +8442,13 @@ private fun SettingsRoot(onOpen: (SettingsSection) -> Unit) {
 @Composable
 private fun ThemeAppearanceGroup(state: UiState, controller: VibecodiumController) {
     val settings = state.settings
+    val strings = LocalAppStrings.current
     var themeDialogSlot by remember { mutableStateOf<ThemeSlot?>(null) }
     val installedNames = state.installedThemes.map { it.name }
     fun themeOptions(current: String): List<Pair<String, String>> = buildList {
-        add("Default (built-in)" to "")
+        add(strings.appDefaultBuiltin to "")
         for (name in installedNames) add(name to name)
-        if (current.isNotEmpty() && current !in installedNames) add("$current (missing)" to current)
+        if (current.isNotEmpty() && current !in installedNames) add("$current (${strings.appMissingSuffix})" to current)
     }
     val currentSlot = when (settings.themeMode) {
         ThemeMode.Dark -> ThemeSlot.Dark
@@ -7937,38 +8456,38 @@ private fun ThemeAppearanceGroup(state: UiState, controller: VibecodiumControlle
         ThemeMode.System -> if (isSystemInDarkTheme()) ThemeSlot.Dark else ThemeSlot.Light
     }
     val updateCount = state.themeUpdates.size
-    SettingsGroup("Theme") {
+    SettingsGroup(strings.appGroupTheme) {
         SettingsChoiceRow(
-            title = "Base color scheme",
-            description = "Obsidian's palette for the built-in theme and community themes",
+            title = strings.appBaseSchemeTitle,
+            description = strings.appBaseSchemeDesc,
             value = settings.themeMode,
             options = listOf(
-                "Dark" to ThemeMode.Dark,
-                "Light" to ThemeMode.Light,
-                "Adapt to system" to ThemeMode.System,
+                strings.appDark to ThemeMode.Dark,
+                strings.appLight to ThemeMode.Light,
+                strings.appAdaptSystem to ThemeMode.System,
             ),
             onSelect = controller::setThemeMode,
         )
         SettingsChoiceRow(
-            title = "Light theme",
-            description = "Independent theme used when the light scheme is active",
+            title = strings.appLightThemeTitle,
+            description = strings.appLightThemeDesc,
             value = settings.lightThemeName,
             options = themeOptions(settings.lightThemeName),
             onSelect = { controller.setThemeName(ThemeSlot.Light, it) },
         )
         SettingsChoiceRow(
-            title = "Dark theme",
-            description = "Independent theme used when the dark scheme is active",
+            title = strings.appDarkThemeTitle,
+            description = strings.appDarkThemeDesc,
             value = settings.darkThemeName,
             options = themeOptions(settings.darkThemeName),
             onSelect = { controller.setThemeName(ThemeSlot.Dark, it) },
         )
         SettingsActionRow(
-            title = "Manage themes",
+            title = strings.appManageThemesTitle,
             description = if (state.themeCatalogLoading) {
-                "Loading the catalog…"
+                strings.appLoadingCatalog
             } else {
-                "Install, update and remove themes; installs into the current scheme slot"
+                strings.appManageThemesDesc
             },
             onClick = {
                 controller.loadThemeCatalog()
@@ -7978,27 +8497,27 @@ private fun ThemeAppearanceGroup(state: UiState, controller: VibecodiumControlle
             enabled = !state.themeCatalogLoading,
         )
         SettingsActionRow(
-            title = "Check for updates",
+            title = strings.appCheckUpdatesTitle,
             description = when {
-                state.themeCheckingUpdates -> "Checking installed themes…"
-                updateCount > 0 -> "$updateCount update${if (updateCount == 1) "" else "s"} available"
-                else -> "Compare installed themes with GitHub"
+                state.themeCheckingUpdates -> strings.appCheckingThemes
+                updateCount > 0 -> "$updateCount"
+                else -> strings.appCompareGithub
             },
             onClick = controller::checkThemeUpdates,
             showDivider = false,
             enabled = state.installedThemes.isNotEmpty() && !state.themeCheckingUpdates,
         )
     }
-    SettingsGroup("Accent") {
+    SettingsGroup(strings.appGroupAccent) {
         SettingsAccentRow(
             selected = settings.accentColor,
             onSelect = controller::setAccentColor,
         )
     }
     if (state.themeWarnings.isNotEmpty()) {
-        SettingsGroup("Compatibility") {
+        SettingsGroup(strings.appGroupCompatibility) {
             SettingsInfoRow(
-                title = "Theme notes",
+                title = strings.appThemeNotes,
                 value = state.themeWarnings.joinToString("\n"),
                 multiline = true,
             )
@@ -8017,19 +8536,20 @@ private fun ThemeAppearanceGroup(state: UiState, controller: VibecodiumControlle
 @Composable
 private fun SettingsAccentRow(selected: Int?, onSelect: (Int?) -> Unit) {
     val palette = LocalVibecodiumPalette.current
+    val strings = LocalAppStrings.current
     val presets = listOf(
-        "Theme" to null,
-        "Violet" to 0xFF8A5CF5.toInt(),
-        "Red" to 0xFFE93147.toInt(),
-        "Green" to 0xFF08B94E.toInt(),
-        "Blue" to 0xFF086DDD.toInt(),
-        "Orange" to 0xFFEC7500.toInt(),
-        "Pink" to 0xFFD53984.toInt(),
+        strings.appAccentTheme to null,
+        strings.appAccentViolet to 0xFF8A5CF5.toInt(),
+        strings.appAccentRed to 0xFFE93147.toInt(),
+        strings.appAccentGreen to 0xFF08B94E.toInt(),
+        strings.appAccentBlue to 0xFF086DDD.toInt(),
+        strings.appAccentOrange to 0xFFEC7500.toInt(),
+        strings.appAccentPink to 0xFFD53984.toInt(),
     )
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("Accent color", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(strings.appAccentTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Text(
-            "Used by buttons, links and selection; “Theme” keeps the theme's own accent",
+            strings.appAccentDesc,
             modifier = Modifier.padding(top = 2.dp),
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -8142,16 +8662,16 @@ private fun ThemeManagerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (slot == ThemeSlot.Light) "Light theme" else "Dark theme",
+                        if (slot == ThemeSlot.Light) LocalAppStrings.current.appLightThemeTitle else LocalAppStrings.current.appDarkThemeTitle,
                         modifier = Modifier.weight(1f),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     TextButton(onClick = { installedOnly = !installedOnly }) {
-                        Text(if (installedOnly) "Show all" else "Installed only")
+                        Text(if (installedOnly) LocalAppStrings.current.themeShowAll else LocalAppStrings.current.themeInstalledOnly)
                     }
                     IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Close, contentDescription = LocalAppStrings.current.close, modifier = Modifier.size(20.dp))
                     }
                 }
                 OutlinedTextField(
@@ -8160,7 +8680,7 @@ private fun ThemeManagerDialog(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
-                    placeholder = { Text("Search themes", fontSize = 14.sp) },
+                    placeholder = { Text(LocalAppStrings.current.themeSearchPlaceholder, fontSize = 14.sp) },
                 )
                 if (state.themeCatalogLoading || state.themeCheckingUpdates) {
                     LinearProgressIndicator(
@@ -8178,12 +8698,12 @@ private fun ThemeManagerDialog(
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.error,
                         )
-                        TextButton(onClick = { controller.clearThemeError() }) { Text("Dismiss") }
+                        TextButton(onClick = { controller.clearThemeError() }) { Text(LocalAppStrings.current.dismiss) }
                     }
                 }
                 if (visible.isEmpty() && !state.themeCatalogLoading) {
                     Text(
-                        if (installedOnly) "No installed themes yet." else "No themes match this search.",
+                        if (installedOnly) LocalAppStrings.current.themeNoInstalled else LocalAppStrings.current.themeNoMatch,
                         modifier = Modifier.padding(16.dp),
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -8211,12 +8731,13 @@ private fun ThemeCatalogRow(
     val darkActive = state.settings.darkThemeName == entry.name
     val active = if (slot == ThemeSlot.Light) lightActive else darkActive
     val busy = state.themeBusy == entry.name
+    val strings = LocalAppStrings.current
     val badge = when {
-        active -> "Active" to true
-        lightActive && darkActive -> "Light + Dark" to false
-        lightActive -> "Light" to false
-        darkActive -> "Dark" to false
-        entry.installed -> "Installed" to false
+        active -> strings.themeBadgeActive to true
+        lightActive && darkActive -> strings.themeBadgeLightDark to false
+        lightActive -> strings.themeBadgeLight to false
+        darkActive -> strings.themeBadgeDark to false
+        entry.installed -> strings.themeBadgeInstalled to false
         else -> null
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -8265,19 +8786,19 @@ private fun ThemeCatalogRow(
                 if (busy) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else if (!entry.installed) {
-                    ThemeActionButton("Install", primary = true) {
+                    ThemeActionButton(strings.themeInstall, primary = true) {
                         controller.installTheme(entry.name, slot)
                     }
                 } else {
                     if (!active) {
-                        ThemeActionButton("Use", primary = true) {
+                        ThemeActionButton(strings.themeUse, primary = true) {
                             controller.setThemeName(slot, entry.name)
                         }
                     }
                     if (entry.updateVersion != null) {
-                        ThemeActionButton("Update") { controller.updateTheme(entry.name) }
+                        ThemeActionButton(strings.themeUpdate) { controller.updateTheme(entry.name) }
                     }
-                    ThemeActionButton("Remove") { controller.uninstallTheme(entry.name) }
+                    ThemeActionButton(strings.remove) { controller.uninstallTheme(entry.name) }
                 }
             }
         }
@@ -8346,6 +8867,132 @@ private fun formatDownloads(count: Int): String = when {
 }
 
 @Composable
+private fun LocalizationSettingsContent(state: UiState, controller: VibecodiumController) {
+    val settings = state.settings
+    val loc = settings.localization
+    val daily = settings.dailyNotes
+    val calendar = settings.calendar
+    val strings = LocalAppStrings.current
+    val locale = LocalAppLocale.current
+    val zoneId = LocalAppZoneId.current
+    val timePattern = LocalAppTimePattern.current
+
+    var nowInstant by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(zoneId) {
+        while (true) {
+            nowInstant = Instant.now()
+            delay(15_000L)
+        }
+    }
+    val sampleNow = remember(nowInstant, zoneId) {
+        LocalDateTime.ofInstant(nowInstant, zoneId)
+    }
+
+    val previewDate = remember(daily.format, sampleNow, locale) {
+        expandDailyNoteFormat(daily.format.trim().ifEmpty { "{{YYYY}}-{{MM}}-{{DD}}" }, sampleNow, locale)
+    }
+    val previewTime = remember(daily.timeFormat, timePattern, sampleNow, locale) {
+        formatDailyTimeText(daily.timeFormat.trim().ifEmpty { timePattern }, sampleNow, locale)
+    }
+    val previewCalendar = remember(sampleNow, locale) {
+        localizedDateHeading(sampleNow.toLocalDate(), locale)
+    }
+
+    val zoneOptions = remember(loc.timeZoneId, strings.optionSystem, nowInstant) {
+        timeZoneOptions(loc.timeZoneId, strings.optionSystem, nowInstant)
+    }
+
+    SettingsGroup(strings.locGroupLanguage) {
+        SettingsChoiceRow(
+            title = strings.locAppLanguageTitle,
+            description = strings.locAppLanguageDesc,
+            value = loc.appLanguage,
+            options = listOf(
+                strings.optionSystem to AppLanguage.System,
+                strings.optionEnglish to AppLanguage.English,
+                strings.optionRussian to AppLanguage.Russian,
+            ),
+            onSelect = controller::setAppLanguage,
+            showDivider = true,
+        )
+        SettingsChoiceRow(
+            title = strings.locDictationLanguageTitle,
+            description = strings.locDictationLanguageDesc,
+            value = settings.dictationLanguage,
+            options = listOf(
+                strings.optionAutomatic to "auto",
+                strings.optionEnglish to "en",
+                strings.optionRussian to "ru",
+            ),
+            onSelect = controller::setDictationLanguage,
+            showDivider = false,
+        )
+    }
+
+    SettingsGroup(strings.locGroupDateTime) {
+        SettingsChoiceRow(
+            title = strings.locTimeFormatTitle,
+            description = strings.locTimeFormatDesc,
+            value = loc.timeFormatMode,
+            options = listOf(
+                strings.optionSystem to TimeFormatMode.System,
+                strings.optionTime24h to TimeFormatMode.Hour24,
+                strings.optionTime12h to TimeFormatMode.Hour12,
+            ),
+            onSelect = controller::setTimeFormatMode,
+            showDivider = true,
+        )
+        SettingsChoiceRow(
+            title = strings.locDateFormatTitle,
+            description = strings.locDateFormatDesc,
+            value = daily.format,
+            options = dailyFormatOptions(daily.format, locale, strings),
+            onSelect = controller::setDailyNoteFormat,
+            showDivider = true,
+        )
+        SettingsChoiceRow(
+            title = strings.locFirstDayTitle,
+            description = strings.locFirstDayDesc,
+            value = calendar.firstDayOfWeek,
+            options = listOf(
+                strings.optionMonday to FirstDayOfWeek.Monday,
+                strings.optionSunday to FirstDayOfWeek.Sunday,
+            ),
+            onSelect = controller::setCalendarFirstDayOfWeek,
+            showDivider = true,
+        )
+        SettingsChoiceRow(
+            title = strings.locTimeZoneTitle,
+            description = strings.locTimeZoneDesc,
+            value = loc.timeZoneId,
+            options = zoneOptions,
+            onSelect = controller::setTimeZoneId,
+            showDivider = false,
+        )
+    }
+
+    SettingsGroup(strings.locGroupPreview) {
+        SettingsInfoRow(
+            title = strings.locPreviewDateTitle,
+            value = previewDate,
+            showDivider = true,
+        )
+        SettingsInfoRow(
+            title = strings.locPreviewTimeTitle,
+            value = previewTime,
+            showDivider = true,
+        )
+        SettingsInfoRow(
+            title = strings.locPreviewCalendarTitle,
+            value = previewCalendar,
+            detail = "${timeZoneSummary(loc.timeZoneId, strings.optionSystem, nowInstant)} · ${strings.locPreviewHint}",
+            showDivider = false,
+            multiline = true,
+        )
+    }
+}
+
+@Composable
 private fun SettingsSectionContent(
     section: SettingsSection,
     state: UiState,
@@ -8361,11 +9008,13 @@ private fun SettingsSectionContent(
     ) {
         when (section) {
             SettingsSection.Appearance -> {
+                val strings = LocalAppStrings.current
+                val fontOptions = remember(strings) { editorFontFaceOptions(strings) }
                 ThemeAppearanceGroup(state, controller)
-                SettingsGroup("Text") {
+                SettingsGroup(strings.appGroupText) {
                     SettingsSliderRow(
-                        title = "Text scale",
-                        description = "Scales interface text.",
+                        title = strings.appTextScaleTitle,
+                        description = strings.appTextScaleDesc,
                         value = settings.textScale,
                         range = AppSettingsJson.MIN_TEXT_SCALE..AppSettingsJson.MAX_TEXT_SCALE,
                         format = { "${(it * 100).roundToInt()}%" },
@@ -8373,8 +9022,8 @@ private fun SettingsSectionContent(
                         showDivider = true,
                     )
                     SettingsStepperRow(
-                        title = "Editor font size",
-                        description = "Body text in the source editor. Line spacing follows it.",
+                        title = strings.appEditorFontSizeTitle,
+                        description = strings.appEditorFontSizeDesc,
                         value = settings.editorFontDp,
                         range = AppSettingsJson.MIN_EDITOR_FONT_DP..AppSettingsJson.MAX_EDITOR_FONT_DP,
                         format = { "$it dp" },
@@ -8382,8 +9031,8 @@ private fun SettingsSectionContent(
                         showDivider = true,
                     )
                     SettingsStepperRow(
-                        title = "Code block font size",
-                        description = "Fenced code blocks. Can be smaller than body text.",
+                        title = strings.appCodeFontSizeTitle,
+                        description = strings.appCodeFontSizeDesc,
                         value = settings.codeFontDp,
                         range = AppSettingsJson.MIN_CODE_FONT_DP..AppSettingsJson.MAX_CODE_FONT_DP,
                         format = { "$it dp" },
@@ -8391,33 +9040,33 @@ private fun SettingsSectionContent(
                         showDivider = true,
                     )
                     SettingsChoiceRow(
-                        title = "Text font",
-                        description = "Markdown prose, lists, quotes and headings",
+                        title = strings.appTextFontTitle,
+                        description = strings.appTextFontDesc,
                         value = settings.textFontFace,
-                        options = EDITOR_FONT_FACE_OPTIONS,
+                        options = fontOptions,
                         onSelect = controller::setTextFontFace,
                     )
                     EditorFontSample(settings.textFontFace, showDivider = true)
                     SettingsChoiceRow(
-                        title = "Code font",
-                        description = "Fenced and inline code, and code files",
+                        title = strings.appCodeFontTitle,
+                        description = strings.appCodeFontDesc,
                         value = settings.codeFontFace,
-                        options = EDITOR_FONT_FACE_OPTIONS,
+                        options = fontOptions,
                         onSelect = controller::setCodeFontFace,
                     )
                     EditorFontSample(settings.codeFontFace)
                 }
-                SettingsGroup("Interface") {
+                SettingsGroup(strings.appGroupInterface) {
                     SettingsSwitchRow(
-                        title = "Auto-hide header",
-                        description = "Hide the header and floating buttons while scrolling",
+                        title = strings.appAutoHideHeaderTitle,
+                        description = strings.appAutoHideHeaderDesc,
                         checked = settings.autoHideChrome,
                         onChange = controller::setAutoHideChrome,
                         showDivider = true,
                     )
                     SettingsSwitchRow(
-                        title = "Bottom navbar",
-                        description = "Experimental floating navigation bar",
+                        title = strings.appBottomNavbarTitle,
+                        description = strings.appBottomNavbarDesc,
                         checked = settings.navbarEnabled,
                         onChange = controller::setNavbarEnabled,
                         showDivider = false,
@@ -8425,39 +9074,42 @@ private fun SettingsSectionContent(
                 }
             }
 
+            SettingsSection.Localization -> LocalizationSettingsContent(state, controller)
+
             SettingsSection.Editor -> {
+                val strings = LocalAppStrings.current
                 var colorHeading by remember { mutableStateOf<Int?>(null) }
-                SettingsGroup("View") {
+                SettingsGroup(strings.edGroupView) {
                     SettingsChoiceRow(
-                        title = "Default view",
-                        description = "Used when a note is opened in a new tab",
+                        title = strings.edDefaultViewTitle,
+                        description = strings.edDefaultViewDesc,
                         value = settings.defaultEditorMode,
                         options = listOf(
-                            "Editing" to EditorMode.Source,
-                            "Reading" to EditorMode.Preview,
+                            strings.edEditing to EditorMode.Source,
+                            strings.edReading to EditorMode.Preview,
                         ),
                         onSelect = controller::setDefaultEditorMode,
                         showDivider = true,
                     )
                     SettingsSwitchRow(
-                        title = "Highlight current line",
-                        description = "Tint the line with the caret while editing",
+                        title = strings.edHighlightLineTitle,
+                        description = strings.edHighlightLineDesc,
                         checked = settings.highlightCurrentLine,
                         onChange = controller::setHighlightCurrentLine,
                         showDivider = true,
                     )
                     SettingsSwitchRow(
-                        title = "Highlight wrapped lines in gutter",
-                        description = "Tint the whole wrapped line in the gutter instead of only the caret row",
+                        title = strings.edHighlightGutterTitle,
+                        description = strings.edHighlightGutterDesc,
                         checked = settings.highlightWrappedLineInGutter,
                         onChange = controller::setHighlightWrappedLineInGutter,
                         showDivider = false,
                     )
                 }
-                SettingsGroup("Saving") {
+                SettingsGroup(strings.edGroupSaving) {
                     SettingsChoiceRow(
-                        title = "Autosave delay",
-                        description = "How long to wait after the last edit",
+                        title = strings.edAutosaveTitle,
+                        description = strings.edAutosaveDesc,
                         value = settings.autoSaveDelayMs,
                         options = listOf(
                             "300 ms" to 300,
@@ -8467,7 +9119,7 @@ private fun SettingsSectionContent(
                         onSelect = controller::setAutoSaveDelay,
                     )
                 }
-                SettingsGroup("Headings") {
+                SettingsGroup(strings.edGroupHeadings) {
                     HEADING_LEVELS.forEachIndexed { index, (level, range) ->
                         HeadingStyleRow(
                             level = level,
@@ -8497,37 +9149,37 @@ private fun SettingsSectionContent(
             SettingsSection.Dictation -> DictationSettingsGroup(state, controller)
 
             SettingsSection.Files -> {
-                SettingsGroup("Explorer") {
+                val strings = LocalAppStrings.current
+                SettingsGroup(strings.filesGroupExplorer) {
                     SettingsSwitchRow(
-                        title = "File preview",
-                        description = "Read-only preview card below the file tree: tap a " +
-                            "note or image to preview it, open it with the card header button",
+                        title = strings.filesPreviewTitle,
+                        description = strings.filesPreviewDesc,
                         checked = settings.filePreview,
                         onChange = controller::setFilePreviewEnabled,
                         showDivider = false,
                     )
                 }
-                SettingsGroup("Vault") {
-                    SettingsInfoRow("Name", state.vaultName ?: "—")
+                SettingsGroup(strings.filesGroupVault) {
+                    SettingsInfoRow(strings.filesName, state.vaultName ?: "—")
                     SettingsInfoRow(
-                        "Storage",
-                        if (state.vaultKind == "saf") "SAF folder" else "Local folder",
+                        strings.filesStorage,
+                        if (state.vaultKind == "saf") strings.filesSafFolder else strings.filesLocalFolder,
                         showDivider = state.vaultRoot != null,
                     )
                     state.vaultRoot?.let {
-                        SettingsInfoRow("Location", "Vault folder", detail = it, showDivider = false)
+                        SettingsInfoRow(strings.filesLocation, strings.filesVaultFolder, detail = it, showDivider = false)
                     }
                 }
-                SettingsGroup("Actions") {
+                SettingsGroup(strings.filesGroupActions) {
                     SettingsActionRow(
-                        title = "Refresh files",
-                        description = "Rescan the vault tree",
+                        title = strings.filesRefreshTitle,
+                        description = strings.filesRefreshDesc,
                         onClick = { controller.refreshNotes() },
                         showDivider = true,
                     )
                     SettingsActionRow(
-                        title = "Reset folder state",
-                        description = "Expand every folder again",
+                        title = strings.filesResetFoldersTitle,
+                        description = strings.filesResetFoldersDesc,
                         onClick = { controller.resetCollapsedFolders() },
                         showDivider = false,
                     )
@@ -8537,74 +9189,84 @@ private fun SettingsSectionContent(
             SettingsSection.DailyNotes -> {
                 val daily = settings.dailyNotes
                 val calendar = settings.calendar
-                SettingsGroup("Daily notes") {
+                val strings = LocalAppStrings.current
+                val locale = LocalAppLocale.current
+                SettingsGroup(strings.sectionDailyNotes) {
                     SettingsSwitchRow(
-                        title = "Enable daily notes",
-                        description = "Show the daily note button in the sidebar",
+                        title = strings.dailyEnableTitle,
+                        description = strings.dailyEnableDesc,
                         checked = daily.enabled,
                         onChange = controller::setDailyNotesEnabled,
                         showDivider = true,
                     )
                     SettingsSwitchRow(
-                        title = "Calendar panel",
-                        description = "Monthly calendar in the sidebar linked to your daily notes",
+                        title = strings.dailyCalendarPanelTitle,
+                        description = strings.dailyCalendarPanelDesc,
                         checked = calendar.enabled,
                         onChange = controller::setCalendarEnabled,
                         showDivider = true,
                     )
                     SettingsChoiceRow(
-                        title = "First day of week",
-                        description = "Choose which weekday starts each row in the calendar grid",
+                        title = strings.locFirstDayTitle,
+                        description = strings.locFirstDayDesc,
                         value = calendar.firstDayOfWeek,
                         options = listOf(
-                            "Monday" to FirstDayOfWeek.Monday,
-                            "Sunday" to FirstDayOfWeek.Sunday,
+                            strings.optionMonday to FirstDayOfWeek.Monday,
+                            strings.optionSunday to FirstDayOfWeek.Sunday,
                         ),
                         onSelect = controller::setCalendarFirstDayOfWeek,
                         showDivider = false,
                     )
                 }
-                SettingsGroup("Note") {
+                SettingsGroup(strings.dailyGroupNote) {
                     SettingsChoiceRow(
-                        title = "Date format",
-                        description = "Preset examples; the custom format below stays editable",
+                        title = strings.locDateFormatTitle,
+                        description = strings.dailyDateFormatDesc,
                         value = daily.format,
-                        options = dailyFormatOptions(daily.format),
+                        options = dailyFormatOptions(daily.format, locale, strings),
                         onSelect = controller::setDailyNoteFormat,
                         showDivider = true,
                     )
                     SettingsTextFieldRow(
-                        title = "File name format",
-                        description = "Placeholders: {{YYYY}} year, {{YY}} short year, " +
-                            "{{MM}}/{{M}} month, {{DD}}/{{D}} day, {{HH}}/{{H}} hour, " +
-                            "{{mm}}/{{m}} minute, {{ss}}/{{s}} second. Other text is used as is.",
+                        title = strings.dailyFileNameFormatTitle,
+                        description = strings.dailyFileNameFormatDesc,
                         value = daily.format,
                         placeholder = "{{YYYY}}-{{MM}}-{{DD}}",
                         onValueChange = controller::setDailyNoteFormat,
                         showDivider = true,
                     )
                     SettingsTextFieldRow(
-                        title = "Time entry format",
-                        description = "Format for timestamp headings (## HH:mm) and the calendar + entry button",
+                        title = strings.dailyTimeEntryFormatTitle,
+                        description = strings.dailyTimeEntryFormatDesc,
                         value = daily.timeFormat,
                         placeholder = "HH:mm",
                         onValueChange = controller::setDailyTimeFormat,
                         showDivider = true,
                     )
                     SettingsChoiceRow(
-                        title = "Folder",
-                        description = "Relative to the vault root; the note folder is created when needed",
+                        title = strings.dailyFolderTitle,
+                        description = strings.dailyFolderDesc,
                         value = daily.folder,
-                        options = dailyFolderOptions(state, daily.folder),
+                        options = dailyFolderOptions(state, daily.folder, strings),
                         onSelect = controller::setDailyNoteFolder,
                         showDivider = true,
                     )
                     SettingsChoiceRow(
-                        title = "Template",
-                        description = "Markdown note copied into a new daily note",
+                        title = strings.dailyTemplateTitle,
+                        description = strings.dailyTemplateDesc,
                         value = daily.template,
-                        options = dailyTemplateOptions(state, daily.template),
+                        options = dailyTemplateOptions(state, daily.template, strings),
                         onSelect = controller::setDailyNoteTemplate,
+                    )
+                }
+                SettingsGroup(strings.templatesGroup) {
+                    SettingsChoiceRow(
+                        title = strings.templatesFolderTitle,
+                        description = strings.templatesFolderDesc,
+                        value = settings.templates.folder,
+                        options = dailyFolderOptions(state, settings.templates.folder, strings),
+                        onSelect = controller::setTemplatesFolder,
+                        showDivider = false,
                     )
                 }
             }
@@ -8612,16 +9274,17 @@ private fun SettingsSectionContent(
             SettingsSection.Sync -> SyncSettingsContent(state, controller)
 
             SettingsSection.Advanced -> {
-                SettingsGroup("Preferences") {
+                val strings = LocalAppStrings.current
+                SettingsGroup(strings.advGroupPreferences) {
                     SettingsActionRow(
-                        title = "Reset settings",
-                        description = "Restore every app preference to its default",
+                        title = strings.advResetTitle,
+                        description = strings.advResetDesc,
                         onClick = { controller.resetSettings() },
                         showDivider = true,
                     )
                     SettingsActionRow(
-                        title = "Refresh search index",
-                        description = "Rebuild the full-text index for this vault",
+                        title = strings.advReindexTitle,
+                        description = strings.advReindexDesc,
                         onClick = { controller.rebuildSearchIndex() },
                         showDivider = false,
                     )
@@ -8629,27 +9292,28 @@ private fun SettingsSectionContent(
             }
 
             SettingsSection.About -> {
+                val strings = LocalAppStrings.current
                 val coreVersion = remember {
                     runCatching { CoreJson.data(CoreBridge.nativeVersion()).optString("version") }
                         .getOrDefault("0.1.0")
                 }
-                SettingsGroup("App") {
+                SettingsGroup(strings.aboutGroupApp) {
                     SettingsInfoRow(
                         "Vibecodium",
                         BuildConfig.VERSION_NAME,
                         detail = "Rust core · Compose shell",
                     )
-                    SettingsInfoRow("Rust core", coreVersion)
-                    SettingsInfoRow("Platform", "Android · Compose", showDivider = false)
+                    SettingsInfoRow(strings.aboutRustCore, coreVersion)
+                    SettingsInfoRow(strings.aboutPlatform, "Android · Compose", showDivider = false)
                 }
-                SettingsGroup("Vault") {
+                SettingsGroup(strings.filesGroupVault) {
                     SettingsInfoRow(
-                        "Name",
-                        state.vaultName ?: "No vault open",
+                        strings.filesName,
+                        state.vaultName ?: strings.aboutNoVault,
                         showDivider = state.vaultRoot != null,
                     )
                     state.vaultRoot?.let {
-                        SettingsInfoRow("Location", "Vault folder", detail = it, showDivider = false)
+                        SettingsInfoRow(strings.filesLocation, strings.filesVaultFolder, detail = it, showDivider = false)
                     }
                 }
             }
@@ -8993,11 +9657,12 @@ private fun HeadingColorDialog(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     var hex by remember(current) { mutableStateOf(HeadingColors.hex(current)) }
     val parsed = HeadingColors.parseHex(hex)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("$title colour") },
+        title = { Text("$title ${strings.edColorSuffix}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HeadingColors.presets.chunked(4).forEach { row ->
@@ -9038,23 +9703,23 @@ private fun HeadingColorDialog(
                 onClick = { parsed?.let { onSelect("#%06X".format(it)) } },
                 enabled = parsed != null,
             ) {
-                Text("Apply")
+                Text(strings.apply)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         },
     )
 }
 
 private fun headingColor(rgb: Int): Color = Color(0xFF000000.toInt() or rgb)
 
-private val EDITOR_FONT_FACE_OPTIONS = listOf(
-    "System" to EditorFontFace.System,
+private fun editorFontFaceOptions(strings: AppStrings): List<Pair<String, EditorFontFace>> = listOf(
+    strings.appFontSystem to EditorFontFace.System,
     "Source Sans 3" to EditorFontFace.SourceSans3,
     "Roboto" to EditorFontFace.Roboto,
-    "Monospace" to EditorFontFace.Mono,
-    "Serif" to EditorFontFace.Serif,
+    strings.appFontMono to EditorFontFace.Mono,
+    strings.appFontSerif to EditorFontFace.Serif,
 )
 
 private fun EditorFontFace.previewFamily(): FontFamily = when (this) {
@@ -9291,6 +9956,270 @@ private fun <T> SettingsChoiceDialog(
     }
 }
 
+/**
+ * Modal template picker mirroring desktop `template_picker.rs`: lists Markdown
+ * templates from `settings.templates.folder`, filters as the user types, and
+ * inserts the chosen template into the active note.
+ */
+@Composable
+private fun TemplatePickerDialog(
+    state: UiState,
+    controller: VibecodiumController,
+) {
+    val strings = LocalAppStrings.current
+    val palette = LocalVibecodiumPalette.current
+    val templatesFolder = state.settings.templates.folder
+    val allTemplates = remember(state.notes, templatesFolder) {
+        collectTemplates(state.notes, templatesFolder)
+    }
+    var query by remember { mutableStateOf("") }
+    var queryFocused by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val filtered = remember(allTemplates, query) {
+        filterTemplates(allTemplates, query)
+    }
+
+    Dialog(
+        onDismissRequest = controller::closeTemplatePicker,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .statusBarsPadding()
+                .imePadding()
+                .pointerInput(Unit) { detectTapGestures(onTap = { controller.closeTemplatePicker() }) },
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            val listMaxHeight = (maxHeight - 136.dp)
+                .coerceAtLeast(120.dp)
+                .coerceAtMost(maxHeight * 0.6f)
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 16.dp)
+                    .pointerInput(Unit) { detectTapGestures { } },
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+            ) {
+                Column {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            strings.templatesInsertTitle,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        IconButton(
+                            onClick = {
+                                controller.closeTemplatePicker()
+                                controller.openSettings(SettingsSection.DailyNotes.name)
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = strings.templatesFolderTitle,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (queryFocused) palette.backgroundAlt else palette.surface,
+                            )
+                            .border(
+                                width = if (queryFocused) 1.5.dp else 1.dp,
+                                color = if (queryFocused) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    palette.outline
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                focusRequester.requestFocus()
+                            }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (queryFocused) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    strings.templatesSearchPlaceholder,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        filtered.firstOrNull()?.let { controller.insertTemplate(it.path) }
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { queryFocused = it.isFocused },
+                            )
+                        }
+                        if (query.isNotEmpty()) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = strings.cancel,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { query = "" },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    if (filtered.isEmpty()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                strings.templatesEmpty,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val folderLabel = templatesFolder.ifBlank { strings.dailyVaultRoot }
+                            Text(
+                                folderLabel,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (allTemplates.isEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        controller.closeTemplatePicker()
+                                        controller.openSettings(SettingsSection.DailyNotes.name)
+                                    },
+                                ) {
+                                    Text(strings.templatesChooseFolder)
+                                }
+                            }
+                        }
+                    } else {
+                        Box(Modifier.fillMaxWidth()) {
+                            val scrollState = rememberScrollState()
+                            var viewportPx by remember { mutableStateOf(0) }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = listMaxHeight)
+                                    .onSizeChanged { viewportPx = it.height }
+                                    .verticalScroll(scrollState)
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                filtered.forEach { item: TemplateItem ->
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable { controller.insertTemplate(item.path) }
+                                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                                    ) {
+                                        Text(
+                                            item.title,
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        item.subtitle?.let { sub ->
+                                            Text(
+                                                sub,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            val density = LocalDensity.current
+                            val contentPx = viewportPx + scrollState.maxValue
+                            if (scrollState.maxValue > 0 && viewportPx > 0 && contentPx > 0) {
+                                val track = with(density) { viewportPx.toDp() }
+                                val thumb = (track * (viewportPx.toFloat() / contentPx))
+                                    .coerceAtLeast(24.dp)
+                                    .coerceAtMost(track)
+                                val maxOffset = (track - thumb).coerceAtLeast(0.dp)
+                                val offset = maxOffset * (scrollState.value.toFloat() / scrollState.maxValue)
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(end = 3.dp)
+                                        .offset(y = offset)
+                                        .width(6.dp)
+                                        .height(thumb)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF9E9E9E))
+                                        .border(1.dp, Color(0xFF4A4A4A), CircleShape),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private data class DailyFormatPreset(val title: String?, val format: String)
 
 private val DAILY_FORMAT_PRESETS = listOf(
@@ -9306,27 +10235,38 @@ private val DAILY_FORMAT_PRESETS = listOf(
     DailyFormatPreset(null, "{{MMM}} {{D}}, {{YYYY}}"),
 )
 
-private fun dailyFormatOptions(current: String): List<Pair<String, String>> {
+private fun dailyFormatOptions(
+    current: String,
+    locale: Locale = Locale.ENGLISH,
+    strings: AppStrings = EnglishStringsFallback,
+): List<Pair<String, String>> {
     val sample = LocalDateTime.of(2026, 11, 12, 0, 0)
     val options = DAILY_FORMAT_PRESETS.map { preset ->
-        val example = expandDailyNoteFormat(preset.format, sample)
+        val example = expandDailyNoteFormat(preset.format, sample, locale)
         val label = if (preset.title == null) example else "$example · ${preset.title}"
         label to preset.format
     }
     if (options.none { it.second == current }) {
         val label = if (current.isEmpty()) {
-            "ISO date fallback · custom"
+            "${strings.optionIsoFallback} · ${strings.optionCustom}"
         } else {
-            "${expandDailyNoteFormat(current, sample)} · custom"
+            "${expandDailyNoteFormat(current, sample, locale)} · ${strings.optionCustom}"
         }
         return listOf(label to current) + options
     }
     return options
 }
 
-private fun dailyFolderOptions(state: UiState, current: String): List<Pair<String, String>> =
+private val EnglishStringsFallback: AppStrings
+    get() = appStringsFor(Locale.ENGLISH)
+
+private fun dailyFolderOptions(
+    state: UiState,
+    current: String,
+    strings: AppStrings = EnglishStringsFallback,
+): List<Pair<String, String>> =
     buildList {
-        add("Vault root" to "")
+        add(strings.dailyVaultRoot to "")
         for (folder in state.folders) {
             add(folder to folder)
         }
@@ -9335,13 +10275,17 @@ private fun dailyFolderOptions(state: UiState, current: String): List<Pair<Strin
         }
     }
 
-private fun dailyTemplateOptions(state: UiState, current: String): List<Pair<String, String>> {
+private fun dailyTemplateOptions(
+    state: UiState,
+    current: String,
+    strings: AppStrings = EnglishStringsFallback,
+): List<Pair<String, String>> {
     val notes = state.notes
         .map { it.path }
         .filter { it.endsWith(".md", ignoreCase = true) }
         .sortedBy { it.lowercase(Locale.ROOT) }
     return buildList {
-        add("No template" to "")
+        add(strings.dailyNoTemplate to "")
         for (path in notes) {
             add(path to path)
         }
@@ -9459,7 +10403,12 @@ internal fun SettingsInfoRow(
 private fun ColumnScope.SyncSettingsContent(state: UiState, controller: VibecodiumController) {
     val sync = state.sync
     val vaultSync = state.vaultSync
-    SettingsGroup("Sync") {
+    val strings = LocalAppStrings.current
+    val appLocale = LocalAppLocale.current
+    val appZoneId = LocalAppZoneId.current
+    val appTimePattern = LocalAppTimePattern.current
+
+    SettingsGroup(strings.sectionSync) {
         SyncRunCard(
             busy = sync.busy,
             connected = sync.connected,
@@ -9470,61 +10419,71 @@ private fun ColumnScope.SyncSettingsContent(state: UiState, controller: Vibecodi
         )
     }
 
-    SettingsGroup("Connection") {
+    SettingsGroup(strings.syncGroupConnection) {
         SettingsInfoRow(
-            "Status",
+            strings.syncStatus,
             when {
                 sync.busy -> when {
                     sync.progressTotal > 0 -> "${sync.progressDone}/${sync.progressTotal}"
-                    sync.localFiles > 0 -> "${sync.localFiles} files"
-                    else -> "Syncing"
+                    sync.localFiles > 0 -> "${sync.localFiles}"
+                    else -> strings.syncingLabel
                 }
-                vaultSync.paused -> "Paused"
-                sync.connected -> "Connected"
-                else -> "Not connected"
+                vaultSync.paused -> strings.syncPaused
+                sync.connected -> strings.syncConnected
+                else -> strings.syncNotConnected
             },
-            detail = if (sync.busy) "Syncing" else sync.accountName,
+            detail = if (sync.busy) strings.syncingLabel else sync.accountName,
         )
         SettingsInfoRow(
-            "Remote folder",
+            strings.syncRemoteFolder,
             controller.syncRemoteFolder(),
-            detail = "Dropbox folder for this vault",
+            detail = strings.syncRemoteFolderDetail,
         )
         SettingsInfoRow(
-            "Files",
+            strings.syncFiles,
             if (sync.localFiles == 0 && sync.remoteFiles == 0) {
                 "—"
             } else {
-                "${sync.localFiles} local · ${sync.remoteFiles} remote"
+                "${sync.localFiles} ${strings.syncLocalLabel} · ${sync.remoteFiles} ${strings.syncRemoteLabel}"
             },
         )
         SettingsInfoRow(
-            "To sync",
+            strings.syncToSync,
             if (sync.planned == 0) "—" else sync.planned.toString(),
         )
         SettingsInfoRow(
-            "Last sync",
-            if (sync.lastSync > 0) dateTimeLabel(sync.lastSync) else "Never",
+            strings.syncLastSync,
+            if (sync.lastSync > 0) {
+                formatLocalizedDateTime(
+                    millis = sync.lastSync,
+                    dateFormat = state.settings.dailyNotes.dateFormat,
+                    timePattern = appTimePattern,
+                    locale = appLocale,
+                    zoneId = appZoneId,
+                )
+            } else {
+                strings.never
+            },
             showDivider = sync.message.isNotBlank(),
         )
         if (sync.message.isNotBlank()) {
-            SettingsInfoRow("Last result", sync.message, showDivider = false, multiline = true)
+            SettingsInfoRow(strings.syncLastResult, sync.message, showDivider = false, multiline = true)
         }
     }
 
-    SettingsGroup("Dropbox account") {
+    SettingsGroup(strings.syncGroupAccount) {
         if (sync.connected) {
             SettingsActionRow(
-                title = "Disconnect Dropbox",
-                description = "Remove the stored Dropbox token from this device",
+                title = strings.syncDisconnectTitle,
+                description = strings.syncDisconnectDesc,
                 enabled = !sync.busy,
                 onClick = { controller.disconnectDropbox() },
                 showDivider = false,
             )
         } else {
             SettingsActionRow(
-                title = "Connect Dropbox",
-                description = "Sign in and start syncing this vault",
+                title = strings.syncConnectTitle,
+                description = strings.syncConnectDesc,
                 enabled = !sync.busy,
                 onClick = { controller.connectDropbox() },
                 showDivider = false,
@@ -9533,89 +10492,89 @@ private fun ColumnScope.SyncSettingsContent(state: UiState, controller: Vibecodi
     }
 
     if (!sync.connected) {
-        SettingsGroup("Setup") {
+        SettingsGroup(strings.syncGroupSetup) {
             SettingsTextFieldRow(
-                title = "Dropbox app key",
-                description = "Loopback redirect: http://127.0.0.1:47219/",
+                title = strings.syncAppKeyTitle,
+                description = strings.syncAppKeyDesc,
                 value = sync.clientId,
-                placeholder = "Dropbox app key",
+                placeholder = strings.syncAppKeyTitle,
                 onValueChange = controller::updateSyncClientId,
                 showDivider = false,
             )
         }
     }
 
-    SettingsGroup("Automatic") {
+    SettingsGroup(strings.syncGroupAutomatic) {
         SettingsSwitchRow(
-            title = "Sync on open",
-            description = "Run a pass when this vault opens",
+            title = strings.syncOnOpenTitle,
+            description = strings.syncOnOpenDesc,
             checked = sync.autoSync,
             onChange = controller::setAutoSync,
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "Pause sync",
-            description = "Block manual and automatic passes",
+            title = strings.syncPauseTitle,
+            description = strings.syncPauseDesc,
             checked = vaultSync.paused,
             onChange = controller::setSyncPaused,
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "Prevent sleep",
-            description = "Keep the device awake while a sync pass runs",
+            title = strings.syncPreventSleepTitle,
+            description = strings.syncPreventSleepDesc,
             checked = vaultSync.preventSleep,
             onChange = controller::setPreventSleep,
             showDivider = false,
         )
     }
 
-    SettingsGroup("Selective sync") {
+    SettingsGroup(strings.syncGroupSelective) {
         SettingsSwitchRow(
-            title = "Notes",
-            description = "Markdown notes always sync",
+            title = strings.syncNotesTitle,
+            description = strings.syncNotesDesc,
             checked = true,
             onChange = {},
             enabled = false,
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "Images",
+            title = strings.syncImagesTitle,
             description = "PNG, JPEG, GIF, WebP, SVG",
             checked = vaultSync.allowImages,
             onChange = { controller.setSyncCategory(SyncFileCategory.Images, it) },
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "Audio",
+            title = strings.syncAudioTitle,
             description = "MP3, WAV, FLAC, OGG, M4A",
             checked = vaultSync.allowAudio,
             onChange = { controller.setSyncCategory(SyncFileCategory.Audio, it) },
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "Video",
+            title = strings.syncVideoTitle,
             description = "MP4, MOV, WebM, MKV",
             checked = vaultSync.allowVideo,
             onChange = { controller.setSyncCategory(SyncFileCategory.Video, it) },
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "PDFs",
-            description = "Portable document files",
+            title = strings.syncPdfsTitle,
+            description = strings.syncPdfsDesc,
             checked = vaultSync.allowPdf,
             onChange = { controller.setSyncCategory(SyncFileCategory.Pdf, it) },
             showDivider = true,
         )
         SettingsSwitchRow(
-            title = "Other files",
-            description = "Code, documents and extensions not listed above",
+            title = strings.syncOtherTitle,
+            description = strings.syncOtherDesc,
             checked = vaultSync.allowOther,
             onChange = { controller.setSyncCategory(SyncFileCategory.Other, it) },
             showDivider = false,
         )
     }
 
-    SettingsGroup("Excluded folders") {
+    SettingsGroup(strings.syncGroupExcluded) {
         SettingsFolderEditor(
             folders = vaultSync.excludedFolders,
             onAdd = controller::addSyncExcludedFolder,
@@ -9623,43 +10582,43 @@ private fun ColumnScope.SyncSettingsContent(state: UiState, controller: Vibecodi
         )
     }
 
-    SettingsGroup("Advanced") {
+    SettingsGroup(strings.syncGroupAdvanced) {
         SettingsTextFieldRow(
-            title = "Device name",
-            description = "Stored with this vault's sync profile",
+            title = strings.syncDeviceNameTitle,
+            description = strings.syncDeviceNameDesc,
             value = vaultSync.deviceName,
-            placeholder = "Android device",
+            placeholder = strings.syncDevicePlaceholder,
             onValueChange = controller::setSyncDeviceName,
             showDivider = true,
         )
         SettingsInfoRow(
-            "Conflict handling",
-            "Conflict copy",
-            detail = "Automatic merge is not available for Dropbox sync",
+            strings.syncConflictTitle,
+            strings.syncConflictValue,
+            detail = strings.syncConflictDetail,
         )
         SettingsInfoRow(
-            "Version history",
+            strings.syncHistoryTitle,
             "Dropbox",
-            detail = "Use the Dropbox app to restore previous versions",
+            detail = strings.syncHistoryDetail,
         )
         SettingsInfoRow(
-            "Deleted files",
+            strings.syncDeletedTitle,
             "Dropbox",
-            detail = "Use the Dropbox app to restore deleted files",
+            detail = strings.syncDeletedDetail,
         )
         SettingsInfoRow(
-            "Vault size",
+            strings.syncSizeTitle,
             "Dropbox",
-            detail = "Storage usage is shown in the Dropbox account",
+            detail = strings.syncSizeDetail,
             showDivider = false,
         )
     }
 
-    SettingsGroup("Vault configuration") {
+    SettingsGroup(strings.syncGroupVaultConfig) {
         SettingsInfoRow(
-            "App settings",
-            "Local only",
-            detail = "Plugins, hotkeys and themes are not synchronised by this build",
+            strings.syncAppSettingsTitle,
+            strings.syncLocalOnly,
+            detail = strings.syncAppSettingsDetail,
             showDivider = false,
         )
     }
@@ -9679,13 +10638,14 @@ private fun SyncRunCard(
     onSync: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     val enabled = busy || (connected && !paused)
-    val title = if (busy) "Stop sync" else "Sync now"
+    val title = if (busy) strings.syncStopTitle else strings.syncNowTitle
     val description = when {
-        busy -> progress.ifBlank { "Working…" }
-        paused -> "Sync is paused"
-        !connected -> "Connect Dropbox first"
-        else -> "Run a sync pass now"
+        busy -> progress.ifBlank { strings.syncWorking }
+        paused -> strings.syncPausedDesc
+        !connected -> strings.syncConnectFirst
+        else -> strings.syncRunNowDesc
     }
     val accent = when {
         busy -> MaterialTheme.colorScheme.error
@@ -9813,7 +10773,7 @@ private fun SettingsFolderEditor(
             ) {
                 Icon(
                     Icons.Default.Add,
-                    contentDescription = "Add excluded folder",
+                    contentDescription = LocalAppStrings.current.excludedAdd,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -9826,7 +10786,7 @@ private fun SettingsFolderEditor(
         }
         if (folders.isEmpty()) {
             Text(
-                "No folders excluded",
+                LocalAppStrings.current.excludedEmpty,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -9847,7 +10807,7 @@ private fun SettingsFolderEditor(
                     ) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Remove $folder",
+                            contentDescription = "${LocalAppStrings.current.excludedRemovePrefix} $folder",
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -9863,28 +10823,38 @@ private fun SettingsFolderEditor(
     }
 }
 
-private fun syncSubtitle(state: UiState): String {
+private fun syncSubtitle(
+    state: UiState,
+    strings: AppStrings,
+    timePattern: String,
+    locale: Locale,
+    zoneId: java.time.ZoneId,
+): String {
     val sync = state.sync
     return when {
         sync.busy -> when {
             sync.progressKind == SyncProgressKind.ReadingLocal && sync.progressTotal > 0 ->
-                "Reading local files ${sync.progressDone}/${sync.progressTotal}"
+                "${strings.readingLocalFiles} ${sync.progressDone}/${sync.progressTotal}"
             sync.progressKind == SyncProgressKind.Transferring && sync.progressTotal > 0 ->
-                "Syncing cloud files ${sync.progressDone}/${sync.progressTotal}"
-            else -> "Syncing…"
+                "${strings.syncingCloudFiles} ${sync.progressDone}/${sync.progressTotal}"
+            else -> strings.syncingLabel
         }
-        sync.connected && sync.lastSync > 0 -> "Synced ${timeLabel(sync.lastSync)}"
-        sync.connected -> "Dropbox connected"
-        state.vaultKind == "saf" -> "SAF vault"
+        sync.connected && sync.lastSync > 0 ->
+            "${strings.syncedPrefix} ${
+                formatLocalizedSyncStamp(
+                    millis = sync.lastSync,
+                    dateFormat = state.settings.dailyNotes.format,
+                    timePattern = timePattern,
+                    locale = locale,
+                    zoneId = zoneId,
+                    yesterdayLabel = strings.yesterdayLabel,
+                )
+            }"
+        sync.connected -> strings.dropboxConnected
+        state.vaultKind == "saf" -> strings.safVault
         else -> "Vibecodium"
     }
 }
-
-private fun timeLabel(millis: Long): String =
-    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(millis))
-
-private fun dateTimeLabel(millis: Long): String =
-    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
 
 @Composable
 private fun AttachmentViewer(state: UiState, controller: VibecodiumController, modifier: Modifier) {
@@ -9926,7 +10896,7 @@ private fun AttachmentViewer(state: UiState, controller: VibecodiumController, m
             ) {
                 Icon(
                     Icons.Default.Close,
-                    contentDescription = "Close",
+                    contentDescription = LocalAppStrings.current.close,
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )

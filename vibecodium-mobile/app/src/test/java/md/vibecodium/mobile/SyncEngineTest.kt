@@ -57,6 +57,8 @@ class SyncEngineTest {
             modified.remove(path)
         }
 
+        override suspend fun lastModified(path: String): Long = modified[path] ?: 0L
+
         override fun close() = Unit
     }
 
@@ -102,6 +104,11 @@ class SyncEngineTest {
     private class FakeProvider : SyncProvider {
         val remote = ConcurrentHashMap<String, ByteArray>()
         val revs = ConcurrentHashMap<String, Int>()
+        val history = ConcurrentHashMap<Pair<String, String>, ByteArray>()
+        val contentHashes = ConcurrentHashMap<String, String>()
+        val serverModified = ConcurrentHashMap<String, Long>()
+        val clientModified = ConcurrentHashMap<String, Long>()
+        var beforeUpload: ((String, ByteArray, String?) -> Unit)? = null
         val root = "/vault"
         var listCalls = 0
         var latestCursorCalls = 0
@@ -117,7 +124,14 @@ class SyncEngineTest {
         override suspend fun listFolder(root: String): List<RemoteEntry> {
             listCalls += 1
             return remote.map { (path, bytes) ->
-                RemoteEntry(path, "rev-${revs[path]}", "", bytes.size.toLong())
+                RemoteEntry(
+                    path = path,
+                    rev = "rev-${revs[path]}",
+                    contentHash = contentHashes[path].orEmpty(),
+                    size = bytes.size.toLong(),
+                    serverModified = serverModified[path] ?: 0L,
+                    clientModified = clientModified[path] ?: 0L,
+                )
             }
         }
 
@@ -131,17 +145,37 @@ class SyncEngineTest {
         override suspend fun metadata(path: String): RemoteEntry? {
             val relative = key(path)
             val bytes = remote[relative] ?: return null
-            return RemoteEntry(relative, "rev-${revs[relative]}", "", bytes.size.toLong())
+            return RemoteEntry(
+                path = relative,
+                rev = "rev-${revs[relative]}",
+                contentHash = contentHashes[relative].orEmpty(),
+                size = bytes.size.toLong(),
+                serverModified = serverModified[relative] ?: 0L,
+                clientModified = clientModified[relative] ?: 0L,
+            )
         }
 
         override suspend fun download(path: String): RemoteDownload {
             val relative = key(path)
             val bytes = remote[relative] ?: throw DropboxException(409, "path/not_found")
-            return RemoteDownload(bytes, "rev-${revs[relative]}", "")
+            return RemoteDownload(
+                bytes = bytes,
+                rev = "rev-${revs[relative]}",
+                contentHash = contentHashes[relative].orEmpty(),
+                serverModified = serverModified[relative] ?: 0L,
+                clientModified = clientModified[relative] ?: 0L,
+            )
+        }
+
+        override suspend fun downloadRev(path: String, rev: String): RemoteDownload? {
+            val relative = key(path)
+            val bytes = history[relative to rev] ?: return null
+            return RemoteDownload(bytes = bytes, rev = rev, contentHash = "")
         }
 
         override suspend fun upload(path: String, bytes: ByteArray, rev: String?): RemoteEntry {
             val relative = key(path)
+            beforeUpload?.invoke(relative, bytes, rev)
             val current = revs[relative]
             if (rev != null && rev != "rev-$current") {
                 throw DropboxException(409, "conflict")
@@ -149,7 +183,15 @@ class SyncEngineTest {
             val next = (current ?: 0) + 1
             remote[relative] = bytes
             revs[relative] = next
-            return RemoteEntry(relative, "rev-$next", "", bytes.size.toLong())
+            history[relative to "rev-$next"] = bytes
+            return RemoteEntry(
+                path = relative,
+                rev = "rev-$next",
+                contentHash = contentHashes[relative].orEmpty(),
+                size = bytes.size.toLong(),
+                serverModified = serverModified[relative] ?: 0L,
+                clientModified = clientModified[relative] ?: 0L,
+            )
         }
 
         override suspend fun delete(path: String) {
@@ -164,7 +206,7 @@ class SyncEngineTest {
         records: FakeRecords,
         provider: FakeProvider,
         progress: suspend (SyncProgress) -> Unit = {},
-    ) = SyncEngine(repository, "vault", records, provider, progress = progress)
+    ) = SyncEngine(repository, "vault", records, provider, log = SyncLog.Noop, progress = progress)
 
     @Test
     fun progressCountersAreLabelledPerPhase() = runBlocking {
@@ -282,10 +324,13 @@ class SyncEngineTest {
         val outcome = engine.sync("/vault")
 
         assertEquals(1, outcome.conflicts)
-        assertEquals("local edit", repository.files["note.md"]?.toString(Charsets.UTF_8))
-        assertTrue(repository.files.keys.any { it.contains("conflict") })
+        // With a common base revision, three-way merge mirrors the desktop engine:
+        // remote wins the conflicting line and the displaced local text is saved in the copy.
+        assertEquals("remote edit", repository.files["note.md"]?.toString(Charsets.UTF_8))
+        val copy = repository.files.entries.first { it.key.contains("conflict") }
+        assertEquals("local edit\n", copy.value.toString(Charsets.UTF_8))
         assertTrue(provider.remote.keys.any { it.contains("conflict") })
-        assertEquals("local edit", provider.remote["note.md"]?.toString(Charsets.UTF_8))
+        assertEquals("remote edit", provider.remote["note.md"]?.toString(Charsets.UTF_8))
     }
 
     @Test
@@ -395,5 +440,221 @@ class SyncEngineTest {
 
         assertEquals(1, outcome.deletedLocal)
         assertTrue(repository.files.isEmpty())
+    }
+
+    @Test
+    fun newerRemoteWinsConflictWhenBaselineMissing() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["note.md"] = "old local".toByteArray()
+        repository.modified["note.md"] = 1_000L
+        val provider = FakeProvider()
+        provider.remote["note.md"] = "newer remote".toByteArray()
+        provider.revs["note.md"] = 2
+        provider.serverModified["note.md"] = 5_000L
+
+        val outcome = engine(repository, FakeRecords(), provider).sync("/vault")
+
+        assertEquals(1, outcome.conflicts)
+        assertEquals("newer remote", repository.files["note.md"]?.toString(Charsets.UTF_8))
+        assertEquals("newer remote", provider.remote["note.md"]?.toString(Charsets.UTF_8))
+        val localCopy = repository.files.entries.first { it.key.contains("conflict") }
+        assertEquals("old local", localCopy.value.toString(Charsets.UTF_8))
+        assertEquals("old local", provider.remote[localCopy.key]?.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun emptyLocalDoesNotOverwriteNonEmptyRemoteOnConflict() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["note.md"] = ByteArray(0)
+        repository.modified["note.md"] = 9_000L
+        val provider = FakeProvider()
+        provider.remote["note.md"] = "important text".toByteArray()
+        provider.revs["note.md"] = 3
+        provider.serverModified["note.md"] = 1_000L
+
+        val outcome = engine(repository, FakeRecords(), provider).sync("/vault")
+
+        assertEquals(1, outcome.conflicts)
+        assertEquals("important text", repository.files["note.md"]?.toString(Charsets.UTF_8))
+        assertEquals("important text", provider.remote["note.md"]?.toString(Charsets.UTF_8))
+        val emptyCopy = repository.files.entries.first { it.key.contains("conflict") }
+        assertEquals(0, emptyCopy.value.size)
+    }
+
+    @Test
+    fun uploadConflictWithIdenticalBytesDoesNotCreateCopy() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["note.md"] = "same".toByteArray()
+        repository.modified["note.md"] = 1_000L
+        val records = FakeRecords()
+        val provider = FakeProvider()
+        val eng = engine(repository, records, provider)
+        eng.sync("/vault")
+
+        repository.files["note.md"] = "updated".toByteArray()
+        repository.modified["note.md"] = 2_000L
+        var simulated = false
+        provider.beforeUpload = { path, bytes, _ ->
+            if (!simulated && path == "note.md") {
+                simulated = true
+                provider.remote[path] = bytes
+                provider.revs[path] = 2
+            }
+        }
+
+        val outcome = eng.sync("/vault")
+
+        assertEquals(0, outcome.conflicts)
+        assertTrue(repository.files.keys.none { it.contains("conflict") })
+        assertTrue(provider.remote.keys.none { it.contains("conflict") })
+        assertEquals("rev-2", records.get("vault", "note.md")?.remoteRev)
+    }
+
+    @Test
+    fun remoteRevChangeWithSameContentHashIsNoop() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["note.md"] = "unchanged".toByteArray()
+        repository.modified["note.md"] = 1_000L
+        val records = FakeRecords().apply {
+            put(
+                "vault",
+                SyncRecord(
+                    path = "note.md",
+                    localHash = "ignored",
+                    localSize = 9L,
+                    localModified = 1_000L,
+                    remoteRev = "rev-1",
+                    remoteHash = "hash-same",
+                    updatedAt = 1_000L,
+                ),
+            )
+        }
+        val provider = FakeProvider()
+        provider.remote["note.md"] = "unchanged".toByteArray()
+        provider.revs["note.md"] = 2
+        provider.contentHashes["note.md"] = "hash-same"
+
+        val outcome = engine(repository, records, provider).sync("/vault")
+
+        assertEquals(0, outcome.downloaded)
+        assertEquals(0, outcome.conflicts)
+        assertEquals(0, outcome.uploaded)
+    }
+
+    @Test
+    fun downloadRecordsActualRepositoryLastModified() = runBlocking {
+        val repository = FakeRepository()
+        val provider = FakeProvider()
+        provider.remote["note.md"] = "from remote".toByteArray()
+        provider.revs["note.md"] = 1
+        val records = FakeRecords()
+
+        engine(repository, records, provider).sync("/vault")
+
+        val actualModified = repository.modified["note.md"]
+        assertEquals(actualModified, records.get("vault", "note.md")?.localModified)
+    }
+
+    @Test
+    fun deltaRecreatedFileUnderRemovedFolderIsDownloadedAndOldChildDeleted() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["Archive/old.md"] = "old".toByteArray()
+        val records = FakeRecords()
+        val provider = FakeProvider()
+        val eng = engine(repository, records, provider)
+        eng.sync("/vault")
+
+        provider.remote.remove("Archive/old.md")
+        provider.revs.remove("Archive/old.md")
+        provider.remote["Archive/new.md"] = "recreated".toByteArray()
+        provider.revs["Archive/new.md"] = 1
+        provider.deltaPayload = RemoteDelta(
+            changed = listOf(RemoteEntry("Archive/new.md", "rev-1", "", 9)),
+            removed = listOf("Archive"),
+            cursor = "cursor-1",
+        )
+
+        val outcome = eng.sync("/vault")
+
+        assertEquals(1, outcome.deletedLocal)
+        assertEquals(1, outcome.downloaded)
+        assertEquals("recreated", repository.files["Archive/new.md"]?.toString(Charsets.UTF_8))
+        assertTrue(!repository.files.containsKey("Archive/old.md"))
+    }
+
+    @Test
+    fun dailyNoteAppendsOnBothSidesMergeCleanlyWithoutConflictCopy() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["Календарь/25-12-2026.md"] = "# Утро\nбаза\n".toByteArray()
+        repository.modified["Календарь/25-12-2026.md"] = 1_000L
+        val records = FakeRecords()
+        val provider = FakeProvider()
+        val eng = engine(repository, records, provider)
+        eng.sync("/vault")
+
+        repository.files["Календарь/25-12-2026.md"] = "# Утро\nбаза\n\n## 12:55\nтелефон\n".toByteArray()
+        repository.modified["Календарь/25-12-2026.md"] = 2_000L
+        provider.remote["Календарь/25-12-2026.md"] = "# Утро\nбаза\n\n## 13:29\nдесктоп\n".toByteArray()
+        provider.revs["Календарь/25-12-2026.md"] = 2
+        provider.history["Календарь/25-12-2026.md" to "rev-2"] = provider.remote["Календарь/25-12-2026.md"]!!
+
+        val outcome = eng.sync("/vault")
+
+        assertEquals(0, outcome.conflicts)
+        assertEquals(1, outcome.uploaded)
+        assertTrue(repository.files.keys.none { it.contains("conflict") })
+        assertTrue(provider.remote.keys.none { it.contains("conflict") })
+        val merged = repository.files["Календарь/25-12-2026.md"]!!.toString(Charsets.UTF_8)
+        assertTrue(merged.contains("телефон"))
+        assertTrue(merged.contains("десктоп"))
+        assertEquals(merged, provider.remote["Календарь/25-12-2026.md"]!!.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun overlappingSameLineEditKeepsRemoteAndPreservesDisplacedLine() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["note.md"] = "один\nдва\nтри\n".toByteArray()
+        repository.modified["note.md"] = 1_000L
+        val records = FakeRecords()
+        val provider = FakeProvider()
+        val eng = engine(repository, records, provider)
+        eng.sync("/vault")
+
+        repository.files["note.md"] = "один\nдва с телефона\nтри\n".toByteArray()
+        repository.modified["note.md"] = 2_000L
+        provider.remote["note.md"] = "один\nдва с десктопа\nтри\n".toByteArray()
+        provider.revs["note.md"] = 2
+        provider.history["note.md" to "rev-2"] = provider.remote["note.md"]!!
+
+        val outcome = eng.sync("/vault")
+
+        assertEquals(1, outcome.conflicts)
+        assertEquals("один\nдва с десктопа\nтри\n", repository.files["note.md"]!!.toString(Charsets.UTF_8))
+        assertEquals("один\nдва с десктопа\nтри\n", provider.remote["note.md"]!!.toString(Charsets.UTF_8))
+        val copy = repository.files.entries.first { it.key.contains("conflict") }
+        assertTrue(copy.value.toString(Charsets.UTF_8).contains("два с телефона"))
+    }
+
+    @Test
+    fun conflictCopyIncludesSanitizedDeviceLabel() = runBlocking {
+        val repository = FakeRepository()
+        repository.files["note.md"] = "local".toByteArray()
+        val provider = FakeProvider()
+        provider.remote["note.md"] = "remote".toByteArray()
+        provider.revs["note.md"] = 1
+        val eng = SyncEngine(
+            repository,
+            "vault",
+            FakeRecords(),
+            provider,
+            log = SyncLog.Noop,
+            deviceLabel = "Redmi/Note:12",
+        )
+
+        val outcome = eng.sync("/vault")
+
+        assertEquals(1, outcome.conflicts)
+        val copyPath = repository.files.keys.first { it.contains("conflict") }
+        assertTrue("expected sanitized device label in $copyPath", copyPath.contains("Redmi Note 12"))
     }
 }

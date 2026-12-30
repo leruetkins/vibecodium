@@ -226,6 +226,32 @@ impl OrbitCamera3D {
         (n.cbrt() * CAMERA_DISTANCE2NODES_FACTOR).clamp(760.0, 6000.0)
     }
 
+    pub(crate) fn is_initialized(&self) -> bool {
+        self.initialized
+    }
+
+    pub(crate) fn zoom_scale(&self) -> f32 {
+        self.default_distance / self.target_distance.max(DISTANCE_MIN)
+    }
+
+    /// Initializes the 3D camera distance from a saved zoom ratio
+    /// (`default_distance / target_distance`) without easing flicker.
+    pub(crate) fn set_zoom_scale(&mut self, scale: f32, node_count: usize) {
+        let default_d = Self::default_distance_for_nodes(node_count);
+        let ratio = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let d = (default_d / ratio).clamp(DISTANCE_MIN, DISTANCE_MAX);
+        self.default_distance = default_d;
+        self.distance = d;
+        self.target_distance = d;
+        self.zoom_anchor = None;
+        self.focus_anim = None;
+        self.initialized = true;
+    }
+
     pub(crate) fn ensure_initialized(&mut self, node_count: usize) {
         if !self.initialized {
             let d = Self::default_distance_for_nodes(node_count);

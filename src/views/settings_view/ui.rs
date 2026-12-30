@@ -2149,6 +2149,7 @@ impl SettingsView {
     pub(super) fn render_titlebar(&self, window: &Window, cx: &Context<Self>) -> gpui::Div {
         let theme = &self.theme;
         let is_maximized = window.is_maximized();
+        let macos_inset = crate::views::app_view::macos_traffic_light_inset(window);
         let title = format!("{} — Vibecodium", self.t("settings.title"));
 
         div()
@@ -2196,7 +2197,8 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .w(px(138.0))
-                            .px_3()
+                            .when(macos_inset == 0.0, |d| d.px_3())
+                            .when(macos_inset > 0.0, |d| d.pl(px(macos_inset)).pr_3())
                             .gap_2()
                             .h_full()
                             .child(icons::icon(icons::ICON_SETTINGS, 14.0, theme.accent))

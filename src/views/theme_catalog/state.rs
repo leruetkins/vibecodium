@@ -67,7 +67,11 @@ impl ThemeCatalogWindowManager {
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(window_title.into()),
                 appears_transparent: true,
-                traffic_light_position: None,
+                traffic_light_position: if cfg!(target_os = "macos") {
+                    Some(gpui::point(px(12.0), px(10.0)))
+                } else {
+                    None
+                },
             }),
             window_min_size: Some(gpui::size(px(560.0), px(420.0))),
             window_decorations: Some(WindowDecorations::Client),

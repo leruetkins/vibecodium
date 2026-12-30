@@ -79,6 +79,11 @@ pub struct CodeCheckpoints {
     wanted: usize,
     /// Running background scan, if any.
     scan: Option<Receiver<ScanBatch>>,
+    /// Persisted checkpoint hint `(line, state before line)` validated against
+    /// the file's `(len, mtime)` on open, so mid-document windows render code
+    /// blocks with their real font and backdrop from the very first frame
+    /// while the background scan populates the full table.
+    hint: Option<(usize, CodeScanState)>,
 }
 
 impl Clone for CodeCheckpoints {
@@ -89,6 +94,7 @@ impl Clone for CodeCheckpoints {
             cursor: self.cursor,
             wanted: self.wanted,
             scan: None,
+            hint: self.hint,
         }
     }
 }
@@ -107,6 +113,7 @@ impl CodeCheckpoints {
             cursor: CodeScanState::default(),
             wanted: 0,
             scan: None,
+            hint: None,
         }
     }
 
@@ -142,6 +149,9 @@ impl CodeCheckpoints {
         self.cursor = self.blocks[keep];
         self.wanted = self.scanned;
         self.scan = None;
+        if self.hint.is_some_and(|(hl, _)| hl > line) {
+            self.hint = None;
+        }
     }
 
     /// Forget everything. Used when the whole text is replaced wholesale, as in
@@ -153,6 +163,31 @@ impl CodeCheckpoints {
         self.cursor = CodeScanState::default();
         self.wanted = 0;
         self.scan = None;
+        self.hint = None;
+    }
+
+    /// Seeds a persisted checkpoint hint `(line, state before line)` when the
+    /// exact scan has not reached `line` yet.
+    pub fn set_hint(&mut self, line: usize, state: CodeScanState) {
+        if line > self.scanned {
+            self.hint = Some((line, state));
+        }
+    }
+
+    /// Returns the best known checkpoint at or before `line` (either from the
+    /// exact table or from a persisted hint within `SYNC_SCAN_LINES`), for
+    /// persisting across restarts.
+    pub fn best_checkpoint_at_or_before(&self, line: usize) -> Option<(usize, CodeScanState)> {
+        if line <= self.scanned {
+            let k = (line / CHECKPOINT_LINES).min(self.blocks.len() - 1);
+            return Some((k * CHECKPOINT_LINES, self.blocks[k]));
+        }
+        if let Some((hint_line, hint_state)) = self.hint {
+            if hint_line <= line && line - hint_line <= SYNC_SCAN_LINES {
+                return Some((hint_line, hint_state));
+            }
+        }
+        None
     }
 
     /// State before `line`, or `None` if the scan has not reached it yet.
@@ -281,6 +316,9 @@ impl CodeCheckpoints {
                 }
             }
         }
+        if self.hint.is_some_and(|(hl, _)| self.scanned >= hl) {
+            self.hint = None;
+        }
         if finished {
             self.scan = None;
         }
@@ -308,15 +346,22 @@ impl CodeCheckpoints {
 
     /// Fence state before `line`, scanning forward from the nearest checkpoint using `crop::Rope`.
     pub fn state_at_rope(&self, rope: &crop::Rope, line: usize) -> Option<CodeScanState> {
-        if line > self.scanned {
+        let (base, base_state) = if line <= self.scanned {
+            let k = (line / CHECKPOINT_LINES).min(self.blocks.len().saturating_sub(1));
+            (k * CHECKPOINT_LINES, self.blocks[k])
+        } else if let Some((hint_line, hint_state)) = self.hint {
+            if hint_line <= line && line - hint_line <= SYNC_SCAN_LINES {
+                (hint_line, hint_state)
+            } else {
+                return None;
+            }
+        } else {
             return None;
-        }
-        let k = (line / CHECKPOINT_LINES).min(self.blocks.len().saturating_sub(1));
-        let base = k * CHECKPOINT_LINES;
+        };
         if base >= line {
-            return Some(self.blocks[k]);
+            return Some(base_state);
         }
-        let mut scanner = CodeScanner::from_state(self.blocks[k]);
+        let mut scanner = CodeScanner::from_state(base_state);
         let base_byte = if base < rope.line_len() { rope.byte_of_line(base) } else { rope.byte_len() };
         let line_byte = if line < rope.line_len() { rope.byte_of_line(line) } else { rope.byte_len() };
         let slice = if base_byte < line_byte { rope.byte_slice(base_byte..line_byte).to_string() } else { String::new() };

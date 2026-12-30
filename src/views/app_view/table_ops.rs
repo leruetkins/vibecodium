@@ -87,6 +87,37 @@ impl AppView {
         cell_w: f32,
         scale_factor: f32,
     ) -> Arc<RowShapedLayout> {
+        Self::get_or_shape_row_with_spans(
+            row_cache,
+            text_system,
+            line,
+            classified,
+            v,
+            is_active_line,
+            reveal,
+            typography,
+            font_family,
+            cell_w,
+            scale_factor,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn get_or_shape_row_with_spans(
+        row_cache: &std::cell::RefCell<HashMap<u64, Arc<RowShapedLayout>>>,
+        text_system: &gpui::WindowTextSystem,
+        line: &str,
+        classified: &crate::markdown::LineKind<'_>,
+        v: &crate::markdown::VisualRow,
+        is_active_line: bool,
+        reveal: &crate::markdown::InlineReveal,
+        typography: &crate::settings::EditorTypography,
+        font_family: &SharedString,
+        cell_w: f32,
+        scale_factor: f32,
+        preparsed_spans: Option<(&[crate::markdown::SyntaxSpan], usize)>,
+    ) -> Arc<RowShapedLayout> {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         line.hash(&mut hasher);
@@ -115,7 +146,7 @@ impl AppView {
             }
         }
 
-        let layout = Arc::new(shape_row(text_system, line, classified, v, is_active_line, reveal, typography, font_family, cell_w, scale_factor));
+        let layout = Arc::new(super::row_shape::shape_row_with_spans(text_system, line, classified, v, is_active_line, reveal, typography, font_family, cell_w, scale_factor, preparsed_spans));
         if let Ok(mut cache) = row_cache.try_borrow_mut() {
             // Bounded the same way a frame is: the visible row set. A large
             // vault scroll leaves stale entries behind; drop the whole cache

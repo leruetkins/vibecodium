@@ -50,7 +50,14 @@ private data class PreloadedTabs(
     val saved: SavedTabs,
     val activeIndex: Int,
     val activeText: String,
+    val fromCache: Boolean = false,
 )
+
+/** Actions exposed through Android launcher icon shortcuts. */
+enum class QuickAction {
+    NewNote,
+    DailyNote,
+}
 
 /**
  * Holds the phone shell state, owns the active [VaultRepository] and every JNI
@@ -96,6 +103,91 @@ class VibecodiumController(context: Context) {
      * waiting for the popup window's first draw.
      */
     var popupCover by mutableStateOf(false)
+    var tabsMenuOpen by mutableStateOf(false)
+    var tabsAnchorBottomPx by mutableStateOf(0)
+    /** Set when the active tab is closed from the open tab dropdown so the
+     *  editor body is not switched/loaded behind the menu until dismissal or
+     *  manual tab selection. */
+    var pendingMenuTabSwitch by mutableStateOf(false)
+        private set
+    /** Freezes the visible active tab in the dropdown and header while a
+     *  menu-initiated switch waits for the target note's first rendered frame. */
+    var menuVisualActiveTab by mutableStateOf<Int?>(null)
+        private set
+
+    fun freezeMenuVisualTab() {
+        if (menuVisualActiveTab == null) {
+            menuVisualActiveTab = state.activeTab
+        }
+    }
+
+    fun openTabsMenu() {
+        // Capture the outgoing note before the dropdown cover is raised so
+        // switching back to it later closes the menu in a single frame.
+        activeEditorView?.captureCurrentTabSnapshot()
+        pendingMenuTabSwitch = false
+        menuVisualActiveTab = null
+        popupCover = true
+        tabsMenuOpen = true
+        preloadOpenTabs()
+    }
+
+    private val preloadingTabPaths = mutableSetOf<String>()
+
+    /** Preloads bodies of unloaded open tabs (newest/active first, capped at 12)
+     *  so switching tabs from the dropdown never stalls on SAF disk reads. */
+    private fun preloadOpenTabs() {
+        val repository = repository ?: return
+        val candidates = state.tabs
+            .asReversed()
+            .filter { !it.isLoaded && it.path !in preloadingTabPaths }
+            .take(12)
+        if (candidates.isEmpty()) return
+        for (tab in candidates) {
+            preloadingTabPaths.add(tab.path)
+        }
+        scope.launch {
+            for (target in candidates) {
+                try {
+                    val text = repository.readNotePreferPath(target.path, target.uri)
+                    val uri = repository.uriFor(target.path) ?: target.uri
+                    val tabs = state.tabs.toMutableList()
+                    val idx = tabs.indexOfFirst { it.path == target.path && !it.isLoaded }
+                    if (idx >= 0) {
+                        val cur = tabs[idx]
+                        tabs[idx] = cur.copy(
+                            text = text,
+                            selection = cur.selection.coerceIn(0, text.length),
+                            uri = uri,
+                            isLoaded = true,
+                        )
+                        state = state.copy(tabs = tabs)
+                    }
+                } catch (error: Throwable) {
+                    error.rethrowIfCancelled()
+                } finally {
+                    preloadingTabPaths.remove(target.path)
+                }
+            }
+        }
+    }
+
+    fun dismissTabsMenu(selectFallback: Boolean = true) {
+        val needsSwitch = pendingMenuTabSwitch
+        if (selectFallback && needsSwitch && state.activeTab in state.tabs.indices) {
+            selectTab(state.activeTab) {
+                pendingMenuTabSwitch = false
+                menuVisualActiveTab = null
+                tabsMenuOpen = false
+                popupCover = false
+            }
+            return
+        }
+        pendingMenuTabSwitch = false
+        menuVisualActiveTab = null
+        tabsMenuOpen = false
+        popupCover = false
+    }
 
     /** Live dictation session; observed only by the microphone overlay. */
     var dictation by mutableStateOf(DictationUiState())
@@ -113,7 +205,7 @@ class VibecodiumController(context: Context) {
     private var dictationStatusJob: Job? = null
     private var dictationPath: String? = null
     private var dictationDraftSource: String? = null
-    private var pendingQuickDictate: Boolean? = null
+    private var pendingQuickAction: QuickAction? = null
     private val dictationWake = Channel<Unit>(Channel.CONFLATED)
 
     var playbackRequester: (() -> Unit)? = null
@@ -168,14 +260,14 @@ class VibecodiumController(context: Context) {
             // is remembered separately so a restart keeps the preview closed.
             filePreview = FilePreviewUiState(enabled = savedFilePreviewEnabled(settings)),
             knownVaults = VaultListStore.load(appContext),
-            themeLightPalette = lightConfig
-                ?.palette(dark = false, isTablet = tablet)
-                ?.withAccent(settings.accentColor)
-                ?: ThemePalette.defaultLight(),
-            themeDarkPalette = darkConfig
-                ?.palette(dark = true, isTablet = tablet)
-                ?.withAccent(settings.accentColor)
-                ?: ThemePalette.defaultDark(),
+            themeLightPalette = (
+                lightConfig?.palette(dark = false, isTablet = tablet)
+                    ?: ThemePalette.defaultLight()
+                ).withAccent(settings.accentColor),
+            themeDarkPalette = (
+                darkConfig?.palette(dark = true, isTablet = tablet)
+                    ?: ThemePalette.defaultDark()
+                ).withAccent(settings.accentColor),
             themeWarnings = ThemeManager.collapseWarnings(
                 lightConfig?.warnings.orEmpty() + darkConfig?.warnings.orEmpty(),
             ),
@@ -196,6 +288,9 @@ class VibecodiumController(context: Context) {
                 (settings.darkThemeName.isNotBlank() && darkConfig == null)
         if (needsThemeRebuild) refreshThemeState()
         VaultLocatorStore.load(appContext)?.let { locator ->
+            // Preload the saved viewport bitmap in parallel so cold start paints
+            // the last note on the very first shell frame while TextureView boots.
+            preloadColdStartSnapshot(locator.value)
             // Keep the launch spinner up until the repository and the saved
             // tabs are ready, instead of flashing the start and empty screens.
             state = state.copy(booting = true, loading = true)
@@ -226,11 +321,11 @@ class VibecodiumController(context: Context) {
         openLocator(VaultLocator.Local(File(trimmed).absolutePath))
     }
 
-    fun openVaultChooser() {
+    fun openVaultChooser(keepDrawer: Boolean = false) {
         closeExplorerActions()
         state = state.copy(
             vaultChooserOpen = true,
-            drawer = null,
+            drawer = if (keepDrawer) state.drawer else null,
             settingsOpen = false,
             settingsSection = null,
         )
@@ -319,14 +414,26 @@ class VibecodiumController(context: Context) {
             state = state.copy(loading = true, booting = true, message = null)
             closeRepository()
             try {
-                val (repository, preloaded) = withContext(Dispatchers.IO) {
+                val (repository, preloaded, cachedLists) = withContext(Dispatchers.IO) {
                     val repo = VaultRepositories.open(appContext, locator)
                     // Read the saved tabs and active note here, while the main
                     // thread is still composing the first frame.
                     val tabs = runCatching { preloadTabs(repo, locator.value) }.getOrNull()
-                    repo to tabs
+                    val lists = runCatching {
+                        ExplorerListCache.load(appContext, locator.value)?.let { cached ->
+                            FileLists(
+                                notes = cached.entries
+                                    .filter { it.isNote }
+                                    .map { noteItem(it.path, it.name) },
+                                entries = cached.entries,
+                                folders = cached.folders,
+                                tree = buildExplorerTree(cached.entries, cached.folders),
+                            )
+                        }
+                    }.getOrNull()
+                    Triple(repo, tabs, lists)
                 }
-                applyRepository(repository, locator, preloaded)
+                applyRepository(repository, locator, preloaded, cachedLists)
             } catch (error: Throwable) {
                 error.rethrowIfCancelled()
                 state = UiState(
@@ -344,6 +451,7 @@ class VibecodiumController(context: Context) {
         repository: VaultRepository,
         locator: VaultLocator,
         preloaded: PreloadedTabs? = null,
+        cachedLists: FileLists? = null,
     ) {
         this.repository = repository
         this.locator = locator
@@ -373,10 +481,10 @@ class VibecodiumController(context: Context) {
             vaultRoot = locator.value,
             vaultKind = if (repository.isScoped) "saf" else "file",
             knownVaults = knownVaults,
-            notes = emptyList(),
-            entries = emptyList(),
-            explorerTree = emptyList(),
-            folders = emptyList(),
+            notes = cachedLists?.notes ?: emptyList(),
+            entries = cachedLists?.entries ?: emptyList(),
+            explorerTree = cachedLists?.tree ?: emptyList(),
+            folders = cachedLists?.folders ?: emptyList(),
             collapsedFolders = collapsedFolders,
             vaultSync = vaultSync,
             recentFiles = recentFiles,
@@ -410,22 +518,33 @@ class VibecodiumController(context: Context) {
             explorerRenameValue = "",
             explorerRenameFolder = false,
             openAfterRenamePath = null,
-            calendar = CalendarUiState(),
+            calendar = run {
+                val today = LocalDate.now(appZoneId())
+                val pages = buildYearPages(today.year)
+                CalendarUiState(
+                    currentYear = today.year,
+                    currentMonth = today.monthValue,
+                    selectedDate = today,
+                    yearPages = pages,
+                    yearPage = findYearPage(pages, today.year),
+                )
+            },
         )
         calendarPreviewJob?.cancel()
         if (restoreTabs(repository, preloaded)) persistTabs()
         // Saved tabs are now in memory. Only at this point may the shell show
         // the empty "new note" state when nothing was restored.
         state = state.copy(booting = false)
-        pendingQuickDictate?.let { dictate ->
-            pendingQuickDictate = null
-            runQuickAction(dictate)
+        pendingQuickAction?.let { action ->
+            pendingQuickAction = null
+            runQuickAction(action)
         }
         refreshSyncState()
         // Let the restored editor reach its first frame before the SAF tree
         // walk and search-index build compete for IO/CPU.
         scope.launch {
             delay(900)
+            preloadOpenTabs()
             refreshLists(repository)
         }
         // Warm the full-text index in the background; [search] answers from
@@ -485,6 +604,9 @@ class VibecodiumController(context: Context) {
                         tabs[activeIndex].text,
                         force = tabs[activeIndex].mode == EditorMode.Preview,
                     )
+                    if (preload.fromCache) {
+                        verifyCachedActiveTab(repository, tabs[activeIndex].path, activeText)
+                    }
                 }
             },
             1500L,
@@ -492,16 +614,52 @@ class VibecodiumController(context: Context) {
         return true
     }
 
+    /** Re-reads the active note through SAF after a cached cold start and
+     *  silently updates it if it changed externally while the user hasn't edited. */
+    private suspend fun verifyCachedActiveTab(
+        repository: VaultRepository,
+        path: String,
+        cachedText: String,
+    ) {
+        val currentUri = state.tabs.firstOrNull { it.path == path }?.uri
+        val fresh = runCatching {
+            repository.readNotePreferPath(path, currentUri)
+        }.getOrNull() ?: return
+        if (fresh == cachedText) return
+        val key = locatorKey()
+        if (key.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                ActiveNoteCache.save(appContext, key, path, fresh)
+            }
+        }
+        val idx = state.tabs.indexOfFirst { it.path == path }
+        if (idx < 0) return
+        val cur = state.tabs[idx]
+        if (cur.dirty || cur.text != cachedText) return
+        val tabs = state.tabs.toMutableList()
+        tabs[idx] = cur.copy(
+            text = fresh,
+            selection = cur.selection.coerceIn(0, fresh.length),
+        )
+        state = state.copy(tabs = tabs)
+        if (idx == state.activeTab) {
+            refreshDerived(fresh, force = cur.mode == EditorMode.Preview)
+        }
+    }
+
     /**
-     * Loads the saved tabs and reads the active note on IO. Runs during the
-     * first Compose composition so startup does not wait for the read once the
-     * main thread becomes free. Never throws; an unreadable active note falls
-     * back to the first readable saved tab.
+     * Loads the saved tabs and reads the active note on IO. Prefers the local
+     * [ActiveNoteCache] so cold start avoids the ~200 ms SAF IPC round-trip and
+     * verifies against disk in the background after the first frame.
      */
     private suspend fun preloadTabs(repository: VaultRepository, key: String): PreloadedTabs? {
         val saved = TabStore.load(appContext, key) ?: return null
         if (saved.tabs.isEmpty()) return null
         var activeIndex = saved.active.coerceIn(0, saved.tabs.lastIndex)
+        val cachedText = ActiveNoteCache.load(appContext, key, saved.tabs[activeIndex].path)
+        if (cachedText != null) {
+            return PreloadedTabs(saved, activeIndex, cachedText, fromCache = true)
+        }
         var activeText = runCatching {
             repository.readNotePreferPath(
                 saved.tabs[activeIndex].path,
@@ -522,7 +680,8 @@ class VibecodiumController(context: Context) {
             }
         }
         val text = activeText ?: return null
-        return PreloadedTabs(saved, activeIndex, text)
+        ActiveNoteCache.save(appContext, key, saved.tabs[activeIndex].path, text)
+        return PreloadedTabs(saved, activeIndex, text, fromCache = false)
     }
 
     /** Completes the tree after the shell is already visible. */
@@ -531,13 +690,19 @@ class VibecodiumController(context: Context) {
             val lists = loadFileLists(repository)
             if (this.repository !== repository) return
             val tabs = tabsWithUris(state.tabs)
-            state = state.copy(
-                notes = lists.notes,
-                entries = lists.entries,
-                folders = lists.folders,
-                explorerTree = lists.tree,
-                tabs = tabs,
-            )
+            val changed = lists.notes != state.notes ||
+                lists.entries != state.entries ||
+                lists.folders != state.folders ||
+                tabs != state.tabs
+            if (changed) {
+                state = state.copy(
+                    notes = lists.notes,
+                    entries = lists.entries,
+                    folders = lists.folders,
+                    explorerTree = lists.tree,
+                    tabs = tabs,
+                )
+            }
             if (state.tabs.isNotEmpty()) persistTabs()
             if (state.sync.autoSync && state.sync.connected && !state.vaultSync.paused) {
                 delay(700)
@@ -643,7 +808,7 @@ class VibecodiumController(context: Context) {
     fun openDailyNote() {
         val daily = state.settings.dailyNotes
         if (!daily.enabled) return
-        openOrCreateDailyNoteAt(LocalDateTime.now(), isToday = true)
+        openOrCreateDailyNoteAt(LocalDateTime.now(appZoneId()), isToday = true)
     }
 
     /**
@@ -652,7 +817,7 @@ class VibecodiumController(context: Context) {
      * (or create from template) without appending a timestamp entry.
      */
     fun openOrCreateDailyNoteForDate(date: LocalDate) {
-        val now = LocalDateTime.now()
+        val now = LocalDateTime.now(appZoneId())
         val isToday = date == now.toLocalDate()
         val targetDt = LocalDateTime.of(date, now.toLocalTime())
         if (!isToday) {
@@ -673,8 +838,8 @@ class VibecodiumController(context: Context) {
      */
     fun openExistingDailyNoteWithEntry(path: String) {
         val repository = repository ?: return
-        val now = LocalDateTime.now()
-        val heading = formatDailyTimeHeading(state.settings.dailyNotes.timeFormat, now)
+        val now = LocalDateTime.now(appZoneId())
+        val heading = formatDailyTimeHeading(state.settings.dailyNotes.timeFormat, now, appLocale())
         scope.launch {
             try {
                 appendEntryAndOpen(repository, path, heading)
@@ -688,15 +853,16 @@ class VibecodiumController(context: Context) {
     private fun openOrCreateDailyNoteAt(targetDt: LocalDateTime, isToday: Boolean) {
         val repository = repository ?: return
         val daily = state.settings.dailyNotes
-        val path = dailyNotePath(daily, targetDt)
-        val stem = dailyNoteFileStem(daily.format, targetDt)
+        val locale = appLocale()
+        val path = dailyNotePath(daily, targetDt, locale)
+        val stem = dailyNoteFileStem(daily.format, targetDt, locale)
         val folder = normalizeDailyNoteFolder(daily.folder)
         scope.launch {
             try {
                 val existingText = readNoteOrNull(repository, path)
                 if (existingText != null) {
                     if (isToday) {
-                        val heading = formatDailyTimeHeading(daily.timeFormat, targetDt)
+                        val heading = formatDailyTimeHeading(daily.timeFormat, targetDt, locale)
                         appendEntryAndOpen(repository, path, heading)
                     } else {
                         openNote(path, modeOverride = EditorMode.Source, focusEditor = false)
@@ -720,11 +886,12 @@ class VibecodiumController(context: Context) {
                         now = targetDt,
                         dateFormat = daily.dateFormat,
                         timeFormat = daily.timeFormat,
+                        locale = locale,
                     )
                 }
                 if (isToday) {
                     if (text.isBlank()) {
-                        val heading = formatDailyTimeHeading(daily.timeFormat, targetDt)
+                        val heading = formatDailyTimeHeading(daily.timeFormat, targetDt, locale)
                         text = "$heading\n"
                     } else if (!text.endsWith('\n')) {
                         text += "\n"
@@ -821,6 +988,137 @@ class VibecodiumController(context: Context) {
 
     fun newNote() = createNoteUnder("", open = true)
 
+    fun openTemplatePicker() {
+        closeExplorerActions()
+        state = state.copy(templatePickerOpen = true)
+    }
+
+    fun closeTemplatePicker() {
+        if (state.templatePickerOpen) {
+            state = state.copy(templatePickerOpen = false)
+        }
+    }
+
+    /**
+     * Reads, expands, and inserts the chosen template into the active note
+     * (merging YAML frontmatter cleanly), or creates a new note when none is open.
+     * Mirrors `aquilum-gpui/src/views/template_picker.rs::insert_template_from_path`.
+     */
+    fun insertTemplate(templatePath: String) {
+        val repository = repository ?: return
+        state = state.copy(templatePickerOpen = false, drawer = null)
+        val tplSettings = state.settings.templates
+        val now = LocalDateTime.now(appZoneId())
+        val locale = appLocale()
+        val targetIndex = state.activeTab.takeIf { it in state.tabs.indices }
+
+        scope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) { readNoteOrNull(repository, templatePath) }
+                    ?: return@launch
+
+                if (targetIndex == null) {
+                    val (name, path) = createUniqueNote(repository, "", ".md")
+                    val stem = name.substringBeforeLast('.', name)
+                    val expanded = expandTemplateContent(
+                        raw = raw,
+                        title = stem,
+                        folder = "",
+                        now = now,
+                        dateFormat = tplSettings.dateFormat,
+                        timeFormat = tplSettings.timeFormat,
+                        locale = locale,
+                    )
+                    repository.writeNote(path, expanded)
+                    rememberRecentEdit(path)
+                    val lists = loadFileLists(repository)
+                    state = state.copy(
+                        notes = lists.notes,
+                        entries = lists.entries,
+                        folders = lists.folders,
+                        explorerTree = lists.tree,
+                    )
+                    openNote(
+                        path,
+                        modeOverride = EditorMode.Source,
+                        focusEditor = true,
+                        revealOffset = expanded.length,
+                    )
+                    return@launch
+                }
+
+                val currentTab = state.tabs.getOrNull(targetIndex) ?: return@launch
+                val baseText = if (currentTab.isLoaded) {
+                    currentTab.text
+                } else {
+                    withContext(Dispatchers.IO) { repository.readNote(currentTab.path) }
+                }
+                val noteTitle = titleOf(currentTab.path)
+                val noteFolder = currentTab.path.substringBeforeLast('/', "")
+                val expanded = expandTemplateContent(
+                    raw = raw,
+                    title = noteTitle,
+                    folder = noteFolder,
+                    now = now,
+                    dateFormat = tplSettings.dateFormat,
+                    timeFormat = tplSettings.timeFormat,
+                    locale = locale,
+                )
+                if (expanded.isEmpty()) return@launch
+
+                val editor = activeEditorView
+                val useNativeEditor =
+                    state.activeTab == targetIndex &&
+                        state.editorMode == EditorMode.Source &&
+                        currentTab.isLoaded &&
+                        editor != null
+
+                if (useNativeEditor) {
+                    val (selStart, selEnd) = editor.selectionRange()
+                    val plan = computeTemplateInsertEdits(baseText, selStart, selEnd, expanded)
+                    val fmEdit = plan.frontmatterEdit
+                    val bodyEdit = plan.bodyEdit
+                    if (fmEdit != null) {
+                        editor.replaceRange(fmEdit.start, fmEdit.end, fmEdit.replacement)
+                        if (bodyEdit != null) {
+                            editor.replaceRange(bodyEdit.start, bodyEdit.end, bodyEdit.replacement)
+                        }
+                    } else if (bodyEdit != null) {
+                        if (bodyEdit.start == selStart && bodyEdit.end == selEnd) {
+                            editor.insertText(bodyEdit.replacement)
+                        } else {
+                            editor.replaceRange(bodyEdit.start, bodyEdit.end, bodyEdit.replacement)
+                        }
+                    }
+                    editor.focusEditor()
+                    return@launch
+                }
+
+                val caret = currentTab.selection.coerceIn(0, baseText.length)
+                val plan = computeTemplateInsertEdits(baseText, caret, caret, expanded)
+                val (updatedText, newCursor) = applyTemplateInsertPlan(baseText, caret, caret, plan)
+                val tabs = state.tabs.toMutableList()
+                val liveTab = tabs.getOrNull(targetIndex)
+                if (liveTab != null && liveTab.path == currentTab.path) {
+                    tabs[targetIndex] = liveTab.copy(
+                        text = updatedText,
+                        selection = newCursor,
+                        isLoaded = true,
+                        dirty = true,
+                    )
+                    state = state.copy(tabs = tabs)
+                    if (targetIndex == state.activeTab) {
+                        refreshDerived(updatedText, force = state.editorMode == EditorMode.Preview)
+                    }
+                    persistTab(targetIndex)
+                }
+            } catch (error: Throwable) {
+                error.rethrowIfCancelled()
+                state = state.copy(message = error.message ?: "Could not insert the template")
+            }
+        }
+    }
+
     fun consumeFocusRequest() {
         if (state.focusRequestId != 0L) {
             state = state.copy(focusRequestId = 0L)
@@ -861,8 +1159,48 @@ class VibecodiumController(context: Context) {
     /** The editor view currently on screen, used by the bottom toolbar. */
     private var activeEditorView: NativeEditorView? = null
 
+    @Volatile
+    private var pendingColdStartSnapshot: ColdStartEditorSnapshot.Loaded? = null
+    private var coldStartSnapshotUsed = false
+
+    private fun preloadColdStartSnapshot(vaultKey: String) {
+        if (vaultKey.isEmpty()) return
+        Thread({
+            val loaded = ColdStartEditorSnapshot.load(appContext, vaultKey) ?: return@Thread
+            scope.launch(Dispatchers.Main) {
+                if (coldStartSnapshotUsed) {
+                    if (!loaded.bitmap.isRecycled) loaded.bitmap.recycle()
+                    return@launch
+                }
+                val view = activeEditorView
+                if (view != null) {
+                    coldStartSnapshotUsed = true
+                    pendingColdStartSnapshot = null
+                    view.setColdStartSnapshot(loaded)
+                } else {
+                    pendingColdStartSnapshot?.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                    pendingColdStartSnapshot = loaded
+                }
+            }
+        }, "vibecodium-snapshot-load").apply { isDaemon = true }.start()
+    }
+
+    fun saveColdStartSnapshot() {
+        val key = locatorKey()
+        if (key.isEmpty()) return
+        activeEditorView?.saveColdStartSnapshot(key)
+    }
+
     fun attachEditorView(view: NativeEditorView?) {
         activeEditorView = view
+        if (view != null && !coldStartSnapshotUsed) {
+            val loaded = pendingColdStartSnapshot
+            if (loaded != null) {
+                pendingColdStartSnapshot = null
+                coldStartSnapshotUsed = true
+                view.setColdStartSnapshot(loaded)
+            }
+        }
     }
 
     // ------------------------------------------------------------- dictation
@@ -1041,35 +1379,27 @@ class VibecodiumController(context: Context) {
         return terms.sortedBy { term -> if (term.any { it in 'A'..'Z' || it in 'a'..'z' }) 0 else 1 }
     }
 
-    /** Handles the Android app-icon shortcuts ("New note" and "Dictate a note"). */
-    fun handleQuickAction(dictate: Boolean) {
+    /** Handles the Android app-icon shortcuts ("New note" and "Daily note"). */
+    fun handleQuickAction(action: QuickAction) {
         if (state.booting || state.loading || repository == null) {
-            pendingQuickDictate = dictate
+            pendingQuickAction = action
             return
         }
-        runQuickAction(dictate)
+        runQuickAction(action)
     }
 
-    private fun runQuickAction(dictate: Boolean) {
-        if (dictate && dictation.active) {
-            dictationPath?.let { path ->
-                openNote(path, modeOverride = EditorMode.Source, focusEditor = false)
-            }
-            return
+    private fun runQuickAction(action: QuickAction) {
+        when (action) {
+            QuickAction.NewNote -> createNoteForQuickAction()
+            QuickAction.DailyNote -> openDailyNote()
         }
-        if (dictate && !dictationReady()) {
-            openSettings("Dictation")
-            return
-        }
-        createNoteForQuickAction(dictate)
     }
 
-    private fun createNoteForQuickAction(dictate: Boolean) {
+    private fun createNoteForQuickAction() {
         val repository = repository ?: return
         scope.launch {
             try {
-                val name = uniqueUntitled("", ".md")
-                repository.createNote(name, "")
+                val (_, path) = createUniqueNote(repository, "", ".md")
                 val lists = loadFileLists(repository)
                 state = state.copy(
                     notes = lists.notes,
@@ -1078,13 +1408,10 @@ class VibecodiumController(context: Context) {
                     explorerTree = lists.tree,
                 )
                 openNote(
-                    name,
+                    path,
                     modeOverride = EditorMode.Source,
-                    focusEditor = !dictate,
+                    focusEditor = true,
                 )
-                if (dictate) {
-                    dictationShortcutRequest += 1
-                }
             } catch (error: Throwable) {
                 error.rethrowIfCancelled()
                 state = state.copy(message = error.message ?: "Could not create a note")
@@ -1503,6 +1830,14 @@ class VibecodiumController(context: Context) {
         try {
             repository.writeNote(tab.path, tab.text)
             rememberRecentEdit(tab.path)
+            if (index == state.activeTab) {
+                val key = locatorKey()
+                if (key.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        ActiveNoteCache.save(appContext, key, tab.path, tab.text)
+                    }
+                }
+            }
             val tabs = state.tabs.toMutableList()
             val current = tabs.getOrNull(index)
             if (current != null && current.path == tab.path && current.text == tab.text) {
@@ -1596,9 +1931,11 @@ class VibecodiumController(context: Context) {
         val mode = modeOverride ?: target.mode
         val focusReq = if (focusEditor) state.focusRequestId + 1 else state.focusRequestId
 
+        val wasPendingMenuSwitch = pendingMenuTabSwitch
+        pendingMenuTabSwitch = false
         if (!target.isLoaded) {
             // Switch right away so the tab row turns active and the menu can
-            // close; the body loads behind the editor spinner.
+            // close once the first frame renders.
             state = state.copy(
                 activeTab = index,
                 editorMode = mode,
@@ -1613,7 +1950,7 @@ class VibecodiumController(context: Context) {
             return
         }
 
-        val sameTab = index == state.activeTab
+        val sameTab = index == state.activeTab && !wasPendingMenuSwitch
         val tabs = if (mode != target.mode) {
             val list = state.tabs.toMutableList()
             list[index] = target.copy(mode = mode)
@@ -1633,7 +1970,38 @@ class VibecodiumController(context: Context) {
             titleRenamePath = if (sameTab) state.titleRenamePath else null,
             titleRenameValue = if (sameTab) state.titleRenameValue else "",
         )
-        if (sameTab) onReady?.invoke() else awaitTabFrame(target.path, onReady)
+        if (sameTab) {
+            onReady?.invoke()
+        } else {
+            val view = if (state.viewerPath == null) activeEditorView else null
+            val hitSnapshot = view?.showTabSnapshotIfCached(
+                target.text,
+                target.language,
+                mode == EditorMode.Preview,
+                target.path,
+                propertiesCollapsed(),
+            ) == true
+            if (hitSnapshot) {
+                // Close the menu on the very next frame while the cached 1:1
+                // snapshot covers the editor; the live fast 1x render replaces
+                // it invisibly as soon as its buffer latches.
+                onReady?.invoke()
+            } else {
+                awaitTabFrame(target.path, onReady)
+            }
+            // Start loading the new note into the native surface immediately
+            // instead of waiting ~40 ms for Compose's AndroidView.update pass.
+            view?.let {
+                it.setEditorPreview(mode == EditorMode.Preview)
+                it.setEditor(
+                    target.text,
+                    target.selection,
+                    target.language,
+                    target.path,
+                    propertiesCollapsed(),
+                )
+            }
+        }
         if (pushHistory) pushHistory(target.path)
         scope.launch {
             refreshDerived(
@@ -1752,22 +2120,35 @@ class VibecodiumController(context: Context) {
                 }
             }
         }
+        val closingActive = index == state.activeTab
+        val keepMenuOpen = tabsMenuOpen
+        menuVisualActiveTab = null
         val active = removeTabState(index)
         if (active >= 0) {
-            val target = state.tabs[active]
-            if (!target.isLoaded) {
-                loadTabContent(active)
+            if (keepMenuOpen) {
+                if (closingActive) {
+                    pendingMenuTabSwitch = true
+                }
             } else {
-                val mode = target.mode
-                state = state.copy(editorMode = mode)
-                scope.launch {
-                    refreshDerived(
-                        target.text,
-                        force = mode == EditorMode.Preview,
-                    )
+                val target = state.tabs[active]
+                if (!target.isLoaded) {
+                    loadTabContent(active)
+                } else {
+                    val mode = target.mode
+                    state = state.copy(editorMode = mode)
+                    scope.launch {
+                        refreshDerived(
+                            target.text,
+                            force = mode == EditorMode.Preview,
+                        )
+                    }
                 }
             }
         } else {
+            tabsMenuOpen = false
+            popupCover = false
+            pendingMenuTabSwitch = false
+            menuVisualActiveTab = null
             state = state.copy(headings = emptyList(), stats = DocStats(0, 0, 0), lines = emptyList(), markdownText = "")
         }
         persistTabs()
@@ -1775,6 +2156,10 @@ class VibecodiumController(context: Context) {
 
     /** Closes every open tab; dirty documents are saved first. */
     fun closeAllTabs() {
+        tabsMenuOpen = false
+        popupCover = false
+        pendingMenuTabSwitch = false
+        menuVisualActiveTab = null
         if (state.tabs.isEmpty()) return
         saveJob?.cancel()
         val dirty = state.tabs.filter { it.dirty && it.isLoaded }
@@ -2277,14 +2662,74 @@ class VibecodiumController(context: Context) {
     }
 
     private fun uniqueUntitled(parent: String, extension: String = ""): String {
-        val used = childNames(parent)
+        val baseName = appStringsFor(appLocale()).untitledName
+        val used = childNames(parent).map { it.lowercase() }.toSet()
         var counter = 0
-        var stem = "Untitled"
-        while ("$stem$extension" in used) {
+        var stem = baseName
+        while ("$stem$extension".lowercase() in used) {
             counter += 1
-            stem = "Untitled $counter"
+            stem = "$baseName $counter"
         }
         return "$stem$extension"
+    }
+
+    /**
+     * Picks the first free localized untitled note name under [parent] and
+     * creates it. Loads the real vault listing when memory is still empty (for
+     * example on a cold-start launcher shortcut) and retries on
+     * `"Already exists"` so a stale tree can never block creating a new note.
+     */
+    private suspend fun createUniqueNote(
+        repository: VaultRepository,
+        parent: String,
+        extension: String = ".md",
+    ): Pair<String, String> {
+        val baseName = appStringsFor(appLocale()).untitledName
+        val used = childNames(parent).map { it.lowercase() }.toMutableSet()
+        if (state.entries.isEmpty() && state.folders.isEmpty()) {
+            val lists = runCatching { loadFileLists(repository) }.getOrNull()
+            if (lists != null) {
+                val prefix = if (parent.isEmpty()) "" else "$parent/"
+                for (folder in lists.folders) {
+                    if (folder.startsWith(prefix)) {
+                        val rest = folder.substring(prefix.length)
+                        if (rest.isNotEmpty() && '/' !in rest) used.add(rest.lowercase())
+                    }
+                }
+                for (entry in lists.entries) {
+                    if (entry.path.startsWith(prefix)) {
+                        val rest = entry.path.substring(prefix.length)
+                        if (rest.isNotEmpty() && '/' !in rest) used.add(rest.lowercase())
+                    }
+                }
+            }
+        }
+        var counter = 0
+        while (counter < 10_000) {
+            val stem = if (counter == 0) baseName else "$baseName $counter"
+            val name = "$stem$extension"
+            if (name.lowercase() in used) {
+                counter += 1
+                continue
+            }
+            val path = if (parent.isEmpty()) name else "$parent/$name"
+            try {
+                repository.createNote(path, "")
+                return name to path
+            } catch (error: Throwable) {
+                error.rethrowIfCancelled()
+                val msg = error.message.orEmpty()
+                if (msg.contains("Already exists", ignoreCase = true) ||
+                    msg.contains("exists", ignoreCase = true)
+                ) {
+                    used.add(name.lowercase())
+                    counter += 1
+                    continue
+                }
+                throw error
+            }
+        }
+        error("Could not find a free note name")
     }
 
     private fun expandAncestors(path: String) {
@@ -2312,9 +2757,7 @@ class VibecodiumController(context: Context) {
         val repository = repository ?: return
         scope.launch {
             try {
-                val name = uniqueUntitled(parent, ".md")
-                val path = if (parent.isEmpty()) name else "$parent/$name"
-                repository.createNote(path, "")
+                val (name, path) = createUniqueNote(repository, parent, ".md")
                 val lists = loadFileLists(repository)
                 if (renameInline) {
                     val collapsed = expandedForNewEntry(parent)
@@ -2967,6 +3410,9 @@ class VibecodiumController(context: Context) {
 
     fun setNavbarEnabled(enabled: Boolean) = updateSettings { it.copy(navbarEnabled = enabled) }
 
+    fun setLandscapePortraitWidth(enabled: Boolean) =
+        updateSettings { it.copy(landscapePortraitWidth = enabled) }
+
     fun setDefaultEditorMode(mode: EditorMode) = updateSettings { it.copy(defaultEditorMode = mode) }
 
     fun setAutoSaveDelay(millis: Int) = updateSettings { it.copy(autoSaveDelayMs = millis) }
@@ -2995,6 +3441,10 @@ class VibecodiumController(context: Context) {
         it.copy(dailyNotes = it.dailyNotes.copy(template = path.trim()))
     }
 
+    fun setTemplatesFolder(folder: String) = updateSettings {
+        it.copy(templates = it.templates.copy(folder = normalizeDailyNoteFolder(folder)))
+    }
+
     fun setDailyDateFormat(format: String) = updateSettings {
         it.copy(dailyNotes = it.dailyNotes.copy(dateFormat = format.trim()))
     }
@@ -3012,6 +3462,40 @@ class VibecodiumController(context: Context) {
 
     fun setCalendarFirstDayOfWeek(firstDayOfWeek: FirstDayOfWeek) = updateSettings {
         it.copy(calendar = it.calendar.copy(firstDayOfWeek = firstDayOfWeek))
+    }
+
+    // ----------------------------------------------------------- localization
+
+    private fun appLocale(): java.util.Locale =
+        resolveAppLocale(state.settings.localization.appLanguage)
+
+    private fun appZoneId(): java.time.ZoneId =
+        resolveAppZoneId(state.settings.localization.timeZoneId)
+
+    fun setAppLanguage(language: AppLanguage) = updateSettings {
+        it.copy(localization = it.localization.copy(appLanguage = language))
+    }
+
+    fun setTimeFormatMode(mode: TimeFormatMode) {
+        val pattern = resolveTimePattern(mode, appContext)
+        updateSettings {
+            it.copy(
+                localization = it.localization.copy(timeFormatMode = mode),
+                dailyNotes = it.dailyNotes.copy(timeFormat = pattern),
+            )
+        }
+    }
+
+    fun setTimeZoneId(zoneId: String) {
+        val clean = zoneId.trim()
+        val valid = if (clean.isEmpty() || runCatching { java.time.ZoneId.of(clean) }.isSuccess) {
+            clean
+        } else {
+            return
+        }
+        updateSettings {
+            it.copy(localization = it.localization.copy(timeZoneId = valid))
+        }
     }
 
     fun resetSettings() {
@@ -3072,13 +3556,14 @@ class VibecodiumController(context: Context) {
             } else {
                 state.installedThemes
             }
+            val accentColor = state.settings.accentColor
             state = state.copy(
                 themeLightPalette = lightConfig
                     .palette(dark = false, isTablet = tablet)
-                    .withAccent(settings.accentColor),
+                    .withAccent(accentColor),
                 themeDarkPalette = darkConfig
                     .palette(dark = true, isTablet = tablet)
-                    .withAccent(settings.accentColor),
+                    .withAccent(accentColor),
                 themeWarnings = ThemeManager.collapseWarnings(
                     lightConfig.warnings + darkConfig.warnings,
                 ),
@@ -3562,6 +4047,8 @@ class VibecodiumController(context: Context) {
             val account = runCatching { provider.accountName() }.getOrDefault("Dropbox")
             val remoteRoot = remoteRootFor(state.vaultName ?: "vibecodium")
             val syncSettings = state.vaultSync
+            val syncLog = FileSyncLog(java.io.File(appContext.filesDir, "sync.log"))
+            val deviceLabel = syncDeviceLabel(syncSettings.deviceName)
             val engine = SyncEngine(
                 repository,
                 key,
@@ -3575,6 +4062,8 @@ class VibecodiumController(context: Context) {
                     allowOther = syncSettings.allowOther,
                     excludedFolders = syncSettings.excludedFolders,
                 ),
+                log = syncLog,
+                deviceLabel = deviceLabel,
             ) { progress ->
                 val now = SystemClock.elapsedRealtime()
                 val countsChanged = progress.localFiles != state.sync.localFiles ||
@@ -3721,6 +4210,18 @@ class VibecodiumController(context: Context) {
         appContext.startActivity(intent)
     }
 
+    private fun syncDeviceLabel(configuredName: String): String {
+        val custom = configuredName.trim()
+        if (custom.isNotEmpty()) return custom
+        val id = prefs.getString(KEY_SYNC_DEVICE_ID, "").orEmpty().ifBlank {
+            java.util.UUID.randomUUID().toString().replace("-", "").take(8).also { generated ->
+                prefs.edit().putString(KEY_SYNC_DEVICE_ID, generated).apply()
+            }
+        }
+        val model = android.os.Build.MODEL.orEmpty().trim().ifBlank { "android" }
+        return "$model-$id"
+    }
+
     private fun remoteRootFor(name: String): String {
         val clean = name.trim()
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
@@ -3752,6 +4253,7 @@ class VibecodiumController(context: Context) {
     // --------------------------------------------------------------- overlays
 
     fun toggleDrawer(drawer: Drawer) {
+        if (tabsMenuOpen) dismissTabsMenu(selectFallback = false)
         if (state.drawer != null) closeExplorerActions()
         val next = if (state.drawer == drawer) null else drawer
         state = state.copy(drawer = next, titleRenamePath = null, titleRenameValue = "")
@@ -3774,7 +4276,7 @@ class VibecodiumController(context: Context) {
     // --------------------------------------------------------------- calendar
 
     fun calendarGoToToday() {
-        val today = LocalDate.now()
+        val today = LocalDate.now(appZoneId())
         val cal = state.calendar
         state = state.copy(
             calendar = cal.copy(
@@ -4131,6 +4633,10 @@ class VibecodiumController(context: Context) {
     }
 
     fun back() {
+        if (state.templatePickerOpen) {
+            state = state.copy(templatePickerOpen = false)
+            return
+        }
         if (state.vaultChooserOpen) {
             state = state.copy(vaultChooserOpen = false)
             return
@@ -4230,6 +4736,11 @@ class VibecodiumController(context: Context) {
     }
 
     fun dispose() {
+        pendingColdStartSnapshot?.let {
+            if (!it.bitmap.isRecycled) it.bitmap.recycle()
+        }
+        pendingColdStartSnapshot = null
+        coldStartSnapshotUsed = true
         DictationService.controlListener = null
         CoreBridge.setDictationHost(null)
         stopDictationNow()
@@ -4345,6 +4856,16 @@ class VibecodiumController(context: Context) {
                 state = state.copy(tabs = tabs)
             }
             TabStore.save(appContext, key, tabs, state.activeTab)
+            val active = tabs.getOrNull(state.activeTab)?.takeIf { it.isLoaded }
+            if (active != null) {
+                scope.launch(Dispatchers.IO) {
+                    ActiveNoteCache.save(appContext, key, active.path, active.text)
+                }
+            } else if (tabs.isEmpty()) {
+                scope.launch(Dispatchers.IO) {
+                    ActiveNoteCache.clear(appContext)
+                }
+            }
         }
     }
 
@@ -4375,6 +4896,12 @@ class VibecodiumController(context: Context) {
         val entries = loadEntries(snapshot.files)
         val folders = snapshot.folders.filterNot { isServicePath(it) }
         val tree = withContext(Dispatchers.Default) { buildExplorerTree(entries, folders) }
+        val key = locatorKey()
+        if (key.isNotEmpty() && this.repository === repository) {
+            withContext(Dispatchers.IO) {
+                ExplorerListCache.save(appContext, key, entries, folders)
+            }
+        }
         return FileLists(
             notes = notes,
             entries = entries,
@@ -4404,6 +4931,7 @@ class VibecodiumController(context: Context) {
 
     private companion object {
         const val KEY_SYNC_ON_OPEN = "sync_on_open"
+        const val KEY_SYNC_DEVICE_ID = "sync_device_id"
     }
 }
 

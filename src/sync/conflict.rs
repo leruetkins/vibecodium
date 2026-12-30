@@ -286,20 +286,52 @@ fn merge(
     remember(vault, facts.path, written, UNKNOWN, uploaded)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeepBothWinner {
+    Local,
+    Remote,
+}
+
+fn choose_keep_both_winner(
+    local_size: u64,
+    local_modified: u64,
+    remote_size: u64,
+    remote_modified: u64,
+) -> (KeepBothWinner, &'static str) {
+    if local_size == 0 && remote_size > 0 {
+        (KeepBothWinner::Remote, "empty_guard")
+    } else if remote_size == 0 && local_size > 0 {
+        (KeepBothWinner::Local, "empty_guard")
+    } else if local_modified > 0 && remote_modified > 0 && remote_modified > local_modified {
+        (KeepBothWinner::Remote, "remote_newer")
+    } else if local_modified > 0 && remote_modified > 0 && local_modified > remote_modified {
+        (KeepBothWinner::Local, "local_newer")
+    } else {
+        (KeepBothWinner::Local, "default_local")
+    }
+}
+
 fn keep_both(vault: &Vault<'_>, facts: &Facts<'_>, path: &Path, remote: &RemoteFile) -> Result<(), SyncError> {
     let label = copy_stem(&title(path), &LocalMinute::now(), vault.device, vault.language);
     let extension = path
         .extension()
         .map(|ext| format!(".{}", ext.to_string_lossy()))
         .unwrap_or_else(|| ".md".to_owned());
+    let local_file = facts.local;
+    let (winner, reason) = match local_file {
+        Some(file) => choose_keep_both_winner(file.size, file.modified, remote.size, remote.modified),
+        None => (KeepBothWinner::Remote, "local_missing"),
+    };
     if vault.log.enabled() {
-        let local = match facts.local {
+        let local = match local_file {
             Some(file) => format!("size={} modified={}", file.size, file.modified),
             None => "none".to_owned(),
         };
         vault.log.line(format_args!(
-            "conflict_keep_both path={:?} remote=({}) local=({}) device={} label={:?}",
+            "conflict_keep_both path={:?} winner={:?} reason={} remote=({}) local=({}) device={} label={:?}",
             facts.path,
+            winner,
+            reason,
             remote_summary(remote),
             local,
             vault.device,
@@ -309,6 +341,45 @@ fn keep_both(vault: &Vault<'_>, facts: &Facts<'_>, path: &Path, remote: &RemoteF
     let net = vault.net();
     let staged = stage(&net, remote)?;
     let content = staged.open()?;
+    if winner == KeepBothWinner::Remote {
+        let expected = local_file.map(|_| local_hash(vault.root, facts)).transpose()?;
+        let copy = if let Some(local) = local_file {
+            let local_content = FileContent::open(path)?;
+            let created = free_copy(path, &label, &extension, |target| create_content(target, &local_content))?;
+            if vault.log.enabled() {
+                vault.log.line(format_args!(
+                    "conflict_copy_created path={:?} copy={:?} cause=Diverged winner=Remote local_size={} remote_rev={}",
+                    facts.path, created, local.size, remote.rev
+                ));
+            }
+            Some(created)
+        } else {
+            None
+        };
+        let written = match write_content_checked(path, &content, expected.as_deref()) {
+            WriteOutcome::Written(hash) => hash,
+            WriteOutcome::Conflict { .. } => {
+                if let Some(copy) = copy {
+                    let _ = fs::remove_file(copy);
+                }
+                return Err(SyncError::Changed);
+            }
+            WriteOutcome::Failed(error) => {
+                if let Some(copy) = copy {
+                    let _ = fs::remove_file(copy);
+                }
+                return Err(SyncError::File(error));
+            }
+        };
+        let saved = stat(&fs::metadata(path)?)?;
+        if vault.log.enabled() {
+            vault.log.line(format_args!(
+                "conflict_keep_both_pulled path={:?} hash={} rev={} checksum={} copy={:?}",
+                facts.path, written, remote.rev, remote.checksum, copy
+            ));
+        }
+        return remember(vault, facts.path, written, saved, remote.clone());
+    }
     let copy = free_copy(path, &label, &extension, |target| create_content(target, &content))?;
     if vault.log.enabled() {
         vault.log.line(format_args!(

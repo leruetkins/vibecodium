@@ -114,4 +114,25 @@ class OverscrollTest {
         assertEquals(5000f, caught.drag(-20f, scroll = 5000f, maxScroll = 5000f, pullLimit = 7200f), 0f)
         assertTrue("Restored pull must shrink", caught.pull < rubberBandPull(300f, viewport))
     }
+
+    @Test
+    fun oppositeEdgePullIsDroppedInsteadOfTrappingScroll() {
+        val edge = EdgeOverscroll()
+        val max = 5000f
+
+        // Top-edge pull caught at the bottom (rebound past zero) must not block scrolling up.
+        edge.restore(-3f)
+        assertEquals(max - 40f, edge.drag(-40f, scroll = max, maxScroll = max, pullLimit = 7200f), 0f)
+        assertEquals(0f, edge.pull, 0f)
+
+        // Bottom-edge pull caught at the top must not block scrolling down.
+        edge.restore(3f)
+        assertEquals(40f, edge.drag(40f, scroll = 0f, maxScroll = max, pullLimit = 7200f), 0f)
+        assertEquals(0f, edge.pull, 0f)
+
+        // Stale pull inside the document bounds must clear immediately.
+        edge.restore(-50f)
+        assertEquals(960f, edge.drag(-40f, scroll = 1000f, maxScroll = max, pullLimit = 7200f), 0f)
+        assertEquals(0f, edge.pull, 0f)
+    }
 }

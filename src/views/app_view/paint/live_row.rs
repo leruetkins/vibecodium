@@ -79,6 +79,8 @@ pub(crate) fn render_live_styled_row(
     code_body_lines: Option<usize>,
     // Body font size `row_prefix_geometry` shapes markers at.
     base_font_size: f32,
+    // Optional spans already parsed for this line's inline content in the current frame.
+    preparsed_spans: Option<&[crate::markdown::SyntaxSpan]>,
 ) -> gpui::Div {
     if let Some((tbl, table_layout, cursor_col, line_idx, row_h, has_h_scroll)) = table_render {
         if line_idx == tbl.sep_line() {
@@ -360,10 +362,18 @@ pub(crate) fn render_live_styled_row(
             .collect()
     };
 
+    let resolve_spans = |rest: &str| -> std::borrow::Cow<'_, [crate::markdown::SyntaxSpan]> {
+        if let Some(spans) = preparsed_spans {
+            std::borrow::Cow::Borrowed(spans)
+        } else {
+            std::borrow::Cow::Owned(crate::markdown::parse_inline_syntax_spans(rest))
+        }
+    };
+
     match classified {
         crate::markdown::LineKind::Heading1(_) => {
             let rest = line.strip_prefix("# ").unwrap_or(line);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let h_size = headings.h1.font_size as f32;
             let h_color = crate::markdown::heading_color_to_rgb(&headings.h1.color_name);
             let h_weight = if headings.h1.bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL };
@@ -412,7 +422,7 @@ pub(crate) fn render_live_styled_row(
         }
         crate::markdown::LineKind::Heading2(_) => {
             let rest = line.strip_prefix("## ").unwrap_or(line);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let h_size = headings.h2.font_size as f32;
             let h_color = crate::markdown::heading_color_to_rgb(&headings.h2.color_name);
             let h_weight = if headings.h2.bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL };
@@ -461,7 +471,7 @@ pub(crate) fn render_live_styled_row(
         }
         crate::markdown::LineKind::Heading3(_) => {
             let rest = line.strip_prefix("### ").unwrap_or(line);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let h_size = headings.h3.font_size as f32;
             let h_color = crate::markdown::heading_color_to_rgb(&headings.h3.color_name);
             let h_weight = if headings.h3.bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL };
@@ -510,7 +520,7 @@ pub(crate) fn render_live_styled_row(
         }
         crate::markdown::LineKind::Heading4(_) => {
             let rest = line.strip_prefix("#### ").unwrap_or(line);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let h_size = headings.h4.font_size as f32;
             let h_color = crate::markdown::heading_color_to_rgb(&headings.h4.color_name);
             let h_weight = if headings.h4.bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL };
@@ -559,7 +569,7 @@ pub(crate) fn render_live_styled_row(
         }
         crate::markdown::LineKind::Heading5(_) => {
             let rest = line.strip_prefix("##### ").unwrap_or(line);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let h_size = headings.h5.font_size as f32;
             let h_color = crate::markdown::heading_color_to_rgb(&headings.h5.color_name);
             let h_weight = if headings.h5.bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL };
@@ -608,7 +618,7 @@ pub(crate) fn render_live_styled_row(
         }
         crate::markdown::LineKind::Heading6(_) => {
             let rest = line.strip_prefix("###### ").unwrap_or(line);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let h_size = headings.h6.font_size as f32;
             let h_color = crate::markdown::heading_color_to_rgb(&headings.h6.color_name);
             let h_weight = if headings.h6.bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL };
@@ -672,7 +682,7 @@ pub(crate) fn render_live_styled_row(
             let marker = callout.map_or(prefix, |c| &line[..c.bytes]);
             let marker_chars = callout.map_or(prefix_chars, |c| c.chars);
             let rest = callout.map_or(&line[marker.len()..], |c| c.title);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let prefix_text = if is_active_line && sub_idx == 0 {
                 marker.to_string()
             } else if callout.is_some() && sub_idx > 0 {
@@ -871,7 +881,7 @@ pub(crate) fn render_live_styled_row(
             let space_after = task.as_ref().map_or(false, |task| task.space_after);
             let indent = &line[..indent_bytes];
             let rest = if line.len() >= prefix_bytes { &line[prefix_bytes..] } else { "" };
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let task_color = if *checked { Some(theme.text_muted) } else { None };
             let guides = indent_guides();
 
@@ -1032,7 +1042,7 @@ pub(crate) fn render_live_styled_row(
             let show_raw = crate::markdown::bullet_marker_range(line)
                 .map_or(false, |(a, b)| reveal.shows(a, b));
             let bullet_text = crate::markdown::bullet_paint_text(bullet, show_raw);
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let guides = indent_guides();
             // An idle row draws the dot itself, sized in cells so it stays centred
             // in its marker cell; a caret or selection on the marker shows the raw
@@ -1135,7 +1145,7 @@ pub(crate) fn render_live_styled_row(
             };
             let num_chars = num_part.chars().count();
             let prefix_chars = indent_chars + num_chars;
-            let spans = crate::markdown::parse_inline_syntax_spans(rest);
+            let spans = resolve_spans(rest);
             let guides = indent_guides();
 
             let prefix_w = prefix_layout.as_ref().map_or(prefix_chars as f32 * cell_w, |p| p.total_w);
@@ -1335,7 +1345,7 @@ pub(crate) fn render_live_styled_row(
             }
         }
         crate::markdown::LineKind::Paragraph(_) => {
-            let spans = crate::markdown::parse_inline_syntax_spans(line);
+            let spans = resolve_spans(line);
             let row_spans = crate::markdown::slice_syntax_spans_revealed(&spans, char_start, char_end, 0, reveal);
             div()
                 .flex()

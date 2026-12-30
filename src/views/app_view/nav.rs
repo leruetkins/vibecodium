@@ -336,7 +336,7 @@ impl AppView {
             .workspace_path
             .as_ref()
             .is_some_and(|root| self.state.sync_settings_for(root).enabled);
-        self.reload_file_tree_async_then(sync_after, cx);
+        self.reload_file_tree_async_then(sync_after, true, cx);
     }
 
     /// Walks the vault on a background thread and swaps the finished tree in
@@ -348,13 +348,25 @@ impl AppView {
     /// rescans) goes through this. Handlers that immediately open/navigate a
     /// path they just created keep the synchronous `reload_file_tree`.
     pub fn reload_file_tree_async(&mut self, cx: &mut Context<Self>) {
-        self.reload_file_tree_async_then(false, cx);
+        self.reload_file_tree_async_then(false, false, cx);
     }
 
-    fn reload_file_tree_async_then(&mut self, sync_after: bool, cx: &mut Context<Self>) {
+    fn reload_file_tree_async_then(
+        &mut self,
+        sync_after: bool,
+        spin_button: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ws) = self.state.workspace_path.clone() else {
             return;
         };
+        if spin_button {
+            self.reload_in_flight = self.reload_in_flight.saturating_add(1);
+            if let Some(indicator) = self.sync_indicator.as_ref().and_then(|w| w.upgrade()) {
+                indicator.update(cx, |ind, cx| ind.set_reloading(true, cx));
+            }
+            cx.notify();
+        }
         let entity = cx.weak_entity();
         let mut async_cx = cx.to_async();
         let background = cx.background_executor().clone();
@@ -365,6 +377,16 @@ impl AppView {
             let _ = entity.update(&mut async_cx, |this, cx| {
                 this.state.apply_file_tree(tree);
                 this.state.publish_snapshot();
+                if spin_button {
+                    this.reload_in_flight = this.reload_in_flight.saturating_sub(1);
+                    if this.reload_in_flight == 0 {
+                        if let Some(indicator) =
+                            this.sync_indicator.as_ref().and_then(|w| w.upgrade())
+                        {
+                            indicator.update(cx, |ind, cx| ind.set_reloading(false, cx));
+                        }
+                    }
+                }
                 if sync_after {
                     this.state.sync.request(std::time::Duration::ZERO);
                 }

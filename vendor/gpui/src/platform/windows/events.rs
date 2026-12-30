@@ -600,8 +600,28 @@ impl WindowsWindowInner {
             modifiers,
             touch_phase: TouchPhase::Moved,
         });
+        // Temporary wheel debug log (uncomment to diagnose dropped wheel events; writes to std::env::temp_dir()).
+        // let raw_delta = wparam.signed_hiword();
         let handled = !func(input).propagate;
         self.state.borrow_mut().callbacks.input = Some(func);
+        // {
+        //     use std::io::Write;
+        //     let ts = std::time::SystemTime::now()
+        //         .duration_since(std::time::UNIX_EPOCH)
+        //         .map(|d| d.as_millis())
+        //         .unwrap_or(0);
+        //     if let Ok(mut f) = std::fs::OpenOptions::new()
+        //         .create(true)
+        //         .append(true)
+        //         .open(std::env::temp_dir().join("vibecodium-wheel-debug.log"))
+        //     {
+        //         let _ = writeln!(
+        //             f,
+        //             "[{ts}] WM_MOUSEWHEEL raw={raw_delta} dist={wheel_distance:.4} scroll_amt={wheel_scroll_amount} phys=({},{}) scale={scale_factor:.2} shift={} handled={handled}",
+        //             cursor_point.x, cursor_point.y, modifiers.shift
+        //         );
+        //     }
+        // }
 
         if handled { Some(0) } else { Some(1) }
     }

@@ -65,16 +65,57 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import md.vibecodium.mobile.AppStrings
 import md.vibecodium.mobile.FormattingAction
+import md.vibecodium.mobile.LocalAppStrings
 import md.vibecodium.mobile.SelectionToolbarState
 import kotlin.math.roundToInt
 
 /** The groups of the desktop editor's right-click menu. */
-internal enum class FormattingSection(val title: String) {
-    Formatting("Formatting"),
-    Paragraph("Paragraph"),
-    Grammar("School parsing"),
-    Insert("Insert"),
+internal enum class FormattingSection {
+    Formatting,
+    Paragraph,
+    Grammar,
+    Insert,
+}
+
+private fun FormattingSection.title(strings: AppStrings): String = when (this) {
+    FormattingSection.Formatting -> strings.fmtSectionFormatting
+    FormattingSection.Paragraph -> strings.fmtSectionParagraph
+    FormattingSection.Grammar -> strings.fmtSectionGrammar
+    FormattingSection.Insert -> strings.fmtSectionInsert
+}
+
+private fun formattingActionLabel(action: FormattingAction, strings: AppStrings): String = when (action) {
+    FormattingAction.Bold -> strings.fmtBold
+    FormattingAction.Italic -> strings.fmtItalic
+    FormattingAction.Strikethrough -> strings.fmtStrikethrough
+    FormattingAction.Highlight -> strings.fmtHighlight
+    FormattingAction.InlineCode -> strings.fmtInlineCode
+    FormattingAction.Heading1 -> "${strings.fmtHeading} 1"
+    FormattingAction.Heading2 -> "${strings.fmtHeading} 2"
+    FormattingAction.Heading3 -> "${strings.fmtHeading} 3"
+    FormattingAction.Heading4 -> "${strings.fmtHeading} 4"
+    FormattingAction.Heading5 -> "${strings.fmtHeading} 5"
+    FormattingAction.Heading6 -> "${strings.fmtHeading} 6"
+    FormattingAction.BulletList -> strings.fmtBulletList
+    FormattingAction.NumberedList -> strings.fmtNumberedList
+    FormattingAction.TaskList -> strings.fmtTaskList
+    FormattingAction.Quote -> strings.fmtQuote
+    FormattingAction.GrammarSubject -> strings.fmtSubject
+    FormattingAction.GrammarPredicate -> strings.fmtPredicate
+    FormattingAction.GrammarDefinition -> strings.fmtDefinition
+    FormattingAction.GrammarObject -> strings.fmtObject
+    FormattingAction.GrammarAdverbial -> strings.fmtAdverbial
+    FormattingAction.GrammarAddress -> strings.fmtAddress
+    FormattingAction.GrammarIntroductory -> strings.fmtIntroductory
+    FormattingAction.Link -> strings.fmtInternalLink
+    FormattingAction.ExternalLink -> strings.fmtExternalLink
+    FormattingAction.Callout -> strings.fmtCallout
+    FormattingAction.CodeBlock -> strings.fmtCodeBlock
+    FormattingAction.Table -> strings.fmtTable
+    FormattingAction.Math -> strings.fmtMathBlock
+    FormattingAction.Footnote -> strings.fmtFootnote
 }
 
 private data class FormattingEntry(
@@ -328,15 +369,16 @@ private fun ToolbarPage(
     onSelectAll: () -> Unit,
     onMore: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     Row(Modifier.fillMaxWidth().height(ToolbarHeight)) {
         if (state.readOnly) {
-            ToolbarButton("Copy", 1f, state.canCopy, onCopy)
-            ToolbarButton("Select all", 1.5f, true, onSelectAll)
+            ToolbarButton(strings.fmtCopy, 1f, state.canCopy, onCopy)
+            ToolbarButton(strings.fmtSelectAll, 1.5f, true, onSelectAll)
         } else {
-            ToolbarButton("Cut", 1f, state.canCut, onCut)
-            ToolbarButton("Copy", 1f, state.canCopy, onCopy)
-            ToolbarButton("Paste", 1f, state.canPaste, onPaste)
-            ToolbarButton("Select all", 1.7f, true, onSelectAll)
+            ToolbarButton(strings.fmtCut, 1f, state.canCut, onCut)
+            ToolbarButton(strings.fmtCopy, 1f, state.canCopy, onCopy)
+            ToolbarButton(strings.fmtPaste, 1f, state.canPaste, onPaste)
+            ToolbarButton(strings.fmtSelectAll, 1.7f, true, onSelectAll)
             ToolbarButton("⋮", 0.7f, true, onMore, icon = true)
         }
     }
@@ -350,6 +392,7 @@ private fun RowScope.ToolbarButton(
     onClick: () -> Unit,
     icon: Boolean = false,
 ) {
+    val strings = LocalAppStrings.current
     val color = if (enabled) {
         MaterialTheme.colorScheme.onSurface
     } else {
@@ -365,7 +408,7 @@ private fun RowScope.ToolbarButton(
                 indication = null,
                 onClick = onClick,
             )
-            .semantics { contentDescription = if (icon) "More" else label },
+            .semantics { contentDescription = if (icon) strings.fmtMore else label },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -390,29 +433,30 @@ private fun MenuRootPage(
             .verticalScroll(rememberScrollState())
             .padding(vertical = 4.dp),
     ) {
-        BackRow(title = "Back", onBack = onBack)
+        val strings = LocalAppStrings.current
+        BackRow(title = strings.back, onBack = onBack)
         MenuDivider()
         MenuRow(
             glyph = "B",
-            title = FormattingSection.Formatting.title,
+            title = FormattingSection.Formatting.title(strings),
             hasSubmenu = true,
         ) { onSelect(FormattingSection.Formatting) }
         MenuDivider()
         MenuRow(
             glyph = "¶",
-            title = FormattingSection.Paragraph.title,
+            title = FormattingSection.Paragraph.title(strings),
             hasSubmenu = true,
         ) { onSelect(FormattingSection.Paragraph) }
         MenuDivider()
         MenuRow(
             glyph = "S",
-            title = FormattingSection.Grammar.title,
+            title = FormattingSection.Grammar.title(strings),
             hasSubmenu = true,
         ) { onSelect(FormattingSection.Grammar) }
         MenuDivider()
         MenuRow(
             glyph = "+",
-            title = FormattingSection.Insert.title,
+            title = FormattingSection.Insert.title(strings),
             hasSubmenu = true,
         ) { onSelect(FormattingSection.Insert) }
     }
@@ -430,13 +474,14 @@ private fun SubmenuPage(
             .verticalScroll(rememberScrollState())
             .padding(vertical = 4.dp),
     ) {
-        BackRow(title = section.title, onBack = onBack)
+        val strings = LocalAppStrings.current
+        BackRow(title = section.title(strings), onBack = onBack)
         entriesFor(section).forEach { entry ->
             MenuDivider()
             MenuRow(
                 glyph = entry.glyph,
                 icon = entry.icon,
-                title = entry.label,
+                title = formattingActionLabel(entry.action, strings),
                 onClick = { onAction(entry.action) },
             )
         }
@@ -519,7 +564,7 @@ private fun BackRow(title: String, onBack: () -> Unit) {
     ) {
         Icon(
             Icons.Default.KeyboardArrowLeft,
-            contentDescription = "Back",
+            contentDescription = LocalAppStrings.current.back,
             modifier = Modifier.size(22.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

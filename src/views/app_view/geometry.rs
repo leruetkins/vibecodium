@@ -1,5 +1,21 @@
 use super::*;
 
+// Temporary wheel debug log helper (uncomment together with call sites to diagnose wheel scrolling).
+// pub(crate) fn log_wheel_debug(msg: &str) {
+//     use std::io::Write;
+//     let ts = std::time::SystemTime::now()
+//         .duration_since(std::time::UNIX_EPOCH)
+//         .map(|d| d.as_millis())
+//         .unwrap_or(0);
+//     if let Ok(mut f) = std::fs::OpenOptions::new()
+//         .create(true)
+//         .append(true)
+//         .open(std::env::temp_dir().join("vibecodium-wheel-debug.log"))
+//     {
+//         let _ = writeln!(f, "[{ts}] {msg}");
+//     }
+// }
+
 /// Minimum width of a single editor pane so the top strip keeps the new-note
 /// button, active tab (at least icon + close button), `+`, tabs dropdown, and
 /// right-sidebar toggle visible without crushing the active tab.
@@ -763,7 +779,10 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn render_note_width_slider(&self, theme: &Theme, cx: &Context<Self>) -> gpui::Stateful<Div> {
+    pub fn render_note_width_slider_for(&self, app: Entity<AppView>, theme: &Theme) -> gpui::Stateful<Div> {
+        let app_down = app.clone();
+        let app_wheel = app.clone();
+        let app_click = app;
         const TRACK_W: f32 = 120.0;
         const THUMB_W: f32 = 16.0;
 
@@ -839,32 +858,36 @@ impl AppView {
                                 .shadow_sm(),
                         )
                     })
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        if !this.word_wrap {
-                            return;
-                        }
                         let click_x: f32 = event.position.x.into();
-                        let track_x = this.note_width_slider_origin_x.get();
-                        let rel_x = click_x - track_x;
-                        let new_pct = ((rel_x / TRACK_W) * 100.0).round().clamp(0.0, 100.0) as u32;
-                        this.is_dragging_note_width_slider = true;
-                        this.set_editor_width_pct(new_pct, window, cx);
-                    }))
-                    .on_scroll_wheel(cx.listener(move |this, event: &gpui::ScrollWheelEvent, window, cx| {
+                        app_down.update(cx, |this, cx| {
+                            if !this.word_wrap {
+                                return;
+                            }
+                            let track_x = this.note_width_slider_origin_x.get();
+                            let rel_x = click_x - track_x;
+                            let new_pct = ((rel_x / TRACK_W) * 100.0).round().clamp(0.0, 100.0) as u32;
+                            this.is_dragging_note_width_slider = true;
+                            this.set_editor_width_pct(new_pct, window, cx);
+                        });
+                    })
+                    .on_scroll_wheel(move |event: &gpui::ScrollWheelEvent, window, cx| {
                         cx.stop_propagation();
-                        if !this.word_wrap {
-                            return;
-                        }
                         let delta = match event.delta {
                             gpui::ScrollDelta::Lines(l) => l.y * 3.0,
                             gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 8.0,
                         };
-                        let curr = this.config.editor.editor_width_pct as f32;
-                        let next = (curr + delta).round().clamp(0.0, 100.0) as u32;
-                        this.set_editor_width_pct(next, window, cx);
-                        this.save_settings(cx);
-                    })),
+                        app_wheel.update(cx, |this, cx| {
+                            if !this.word_wrap {
+                                return;
+                            }
+                            let curr = this.config.editor.editor_width_pct as f32;
+                            let next = (curr + delta).round().clamp(0.0, 100.0) as u32;
+                            this.set_editor_width_pct(next, window, cx);
+                            this.save_settings(cx);
+                        });
+                    }),
             )
             // Value badge (purple rectangle with white number, clicking cycles 30 → 45 → 80 → 100)
             .child(
@@ -887,14 +910,16 @@ impl AppView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.word_wrap {
-                            return;
-                        }
-                        let next = crate::settings::next_note_width_preset(this.config.editor.editor_width_pct);
-                        this.set_editor_width_pct(next, window, cx);
-                        this.save_settings(cx);
-                    })),
+                    .on_click(move |_, window, cx| {
+                        app_click.update(cx, |this, cx| {
+                            if !this.word_wrap {
+                                return;
+                            }
+                            let next = crate::settings::next_note_width_preset(this.config.editor.editor_width_pct);
+                            this.set_editor_width_pct(next, window, cx);
+                            this.save_settings(cx);
+                        });
+                    }),
             )
     }
 
@@ -1646,6 +1671,12 @@ pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
     }
 
     pub(crate) fn set_editor_scroll_top_f64(&self, scroll_y: f64) {
+        // if let Some(ease) = self.wheel_ease.get() {
+        //     log_wheel_debug(&format!(
+        //         "CANCEL_EASE new={scroll_y:.3} old_scroll={:.3} ease_start={:.3} ease_target={:.3}",
+        //         self.editor_scroll.get(), ease.start, ease.target
+        //     ));
+        // }
         self.wheel_ease.set(None);
         self.editor_scroll.set(scroll_y.max(0.0));
     }
@@ -1738,6 +1769,10 @@ pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
                     return;
                 }
                 let delta = -f64::from(l.y) * f64::from(self.editor_typography().row_height);
+                // log_wheel_debug(&format!(
+                //     "HANDLE_LINES cur={current:.3} max={max_scroll:.3} l.y={:.4} delta={delta:.3} smooth={}",
+                //     l.y, self.config.editor.wheel_smooth_scroll
+                // ));
                 if !self.config.editor.wheel_smooth_scroll {
                     let next = (current + delta).clamp(0.0, max_scroll);
                     self.set_editor_scroll_top_f64(next);
@@ -1766,7 +1801,11 @@ pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
                         None => (current, 0.0),
                     };
                     let target = (base + delta).clamp(0.0, max_scroll);
-                    if (target - current).abs() > 0.01 {
+                    let set_ease = (target - current).abs() > 0.01;
+                    // log_wheel_debug(&format!(
+                    //     "HANDLE_EASE base={base:.3} target={target:.3} vel={velocity:.1} dur={duration_secs:.3} set={set_ease}"
+                    // ));
+                    if set_ease {
                         self.wheel_ease
                             .set(Some(WheelEase::new(current, target, velocity, duration_secs)));
                     } else {
@@ -1789,16 +1828,26 @@ pub(super) fn scroll_visual_row_to_top(&mut self, line: usize, col: usize) {
             return;
         };
         let now = std::time::Instant::now();
-        if now.duration_since(anim.t0).as_secs_f32() >= anim.duration_secs {
+        let elapsed = now.duration_since(anim.t0).as_secs_f32();
+        if elapsed >= anim.duration_secs {
+            // log_wheel_debug(&format!(
+            //     "STEP_DONE elapsed={elapsed:.4}/{:.4} target={:.3}",
+            //     anim.duration_secs, anim.target
+            // ));
             self.wheel_ease.set(None);
             // Direct write, not through `set_editor_scroll_top_f64`: that
             // would cancel this very landing.
             self.editor_scroll.set(anim.target.max(0.0));
             return;
         }
+        let pos = anim.position_at(now).max(0.0);
+        // log_wheel_debug(&format!(
+        //     "STEP elapsed={elapsed:.4}/{:.4} pos={pos:.3} target={:.3}",
+        //     anim.duration_secs, anim.target
+        // ));
         window.request_animation_frame();
         // Direct write for the same reason as above.
-        self.editor_scroll.set(anim.position_at(now).max(0.0));
+        self.editor_scroll.set(pos);
     }
 
     /// Starts middle-button smart scroll for the editor.

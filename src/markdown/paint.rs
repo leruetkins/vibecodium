@@ -257,6 +257,21 @@ pub fn row_painted_text(
     reveal: &InlineReveal,
     headings: &crate::settings::HeadingsSettings,
 ) -> PaintedRow {
+    row_painted_text_with_spans(line, classified, v, is_active_line, reveal, headings, None)
+}
+
+/// Same as [`row_painted_text`], reusing spans already parsed by
+/// [`line_inline_spans`] when supplied.
+#[allow(clippy::too_many_arguments)]
+pub fn row_painted_text_with_spans(
+    line: &str,
+    classified: &LineKind<'_>,
+    v: &VisualRow,
+    is_active_line: bool,
+    reveal: &InlineReveal,
+    headings: &crate::settings::HeadingsSettings,
+    preparsed_spans: Option<(&[SyntaxSpan], usize)>,
+) -> PaintedRow {
     let mut segments: Vec<PaintedSegment> = Vec::new();
     let mut line_chars: Vec<usize> = Vec::new();
 
@@ -399,13 +414,20 @@ pub fn row_painted_text(
             push_verbatim(&mut segments, &mut line_chars, &text, v.char_start, base_bold, base_italic, false);
         }
         _ => {
-            let (spans, content_offset) = line_inline_spans(line, classified);
+            let owned_spans;
+            let (spans, content_offset) = match preparsed_spans {
+                Some((s, offset)) => (s, offset),
+                None => {
+                    owned_spans = line_inline_spans(line, classified);
+                    (owned_spans.0.as_slice(), owned_spans.1)
+                }
+            };
             let s = v.char_start.saturating_sub(content_offset);
             let e = v.char_end.saturating_sub(content_offset);
             // The span slice starts at `char_start` chars into the line; skip the block
             // prefix the renderer paints separately.
             let mut src = content_offset + s;
-            for visible in slice_syntax_spans_revealed(&spans, s, e, content_offset, reveal) {
+            for visible in slice_syntax_spans_revealed(spans, s, e, content_offset, reveal) {
                 // A grammar fragment paints escape-resolved text, so its runs are
                 // pushed separately from the plain span table.
                 if let SyntaxSpan::Grammar { kind, line_color, text_color, text, content } = &visible.span {

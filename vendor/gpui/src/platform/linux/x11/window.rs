@@ -319,8 +319,11 @@ pub struct X11WindowState {
     pub(crate) fullscreen: bool,    client_side_decorations_supported: bool,
     pub(crate) decorations: WindowDecorations,
     // CSD fallback (Astra Linux/Fly WM mishandles _NET_WM_MOVERESIZE): active
-    // during a manual move, holds (press_root_x, press_root_y, origin_x, origin_y)
-    pub(crate) window_manual_move: Option<(i32, i32, i32, i32)>,
+    // during a manual move.
+    pub(crate) window_manual_move: Option<ManualWindowMove>,
+    // Last known non-maximized, non-fullscreen outer size in device pixels,
+    // used to anchor the cursor when pulling a maximized window down.
+    last_restored_size: Option<(i32, i32)>,
     // CSD fallback: active during a manual edge resize
     pub(crate) window_manual_resize: Option<ManualWindowResize>,
     // Cached top-left position of the window in root coordinates, refreshed on
@@ -330,6 +333,23 @@ pub struct X11WindowState {
     edge_constraints: Option<EdgeConstraints>,
     pub handle: AnyWindowHandle,
     last_insets: [u32; 4],
+}
+
+/// Pointer movement threshold in device pixels before pulling a maximized
+/// window down restores it to windowed mode.
+const UNMAXIMIZE_DRAG_THRESHOLD_PX: i32 = 6;
+
+/// State of an active manual (CSD-style) window move.
+pub(crate) struct ManualWindowMove {
+    press_root_x: i32,
+    press_root_y: i32,
+    last_pointer_root: (i32, i32),
+    origin_x: i32,
+    origin_y: i32,
+    pending_unmaximize: bool,
+    awaiting_restore_configure: bool,
+    anchor_x_ratio: f32,
+    anchor_y: i32,
 }
 
 /// State of an active manual (CSD-style) window resize.
@@ -765,6 +785,7 @@ impl X11WindowState {
                 maximized_vertical: false,
                 maximized_horizontal: false,
                 window_manual_move: None,
+                last_restored_size: None,
                 window_manual_resize: None,
                 window_root_origin: (0, 0),
                 hidden: false,
@@ -840,7 +861,7 @@ impl Drop for X11Window {
 }
 
 enum WmHintPropertyState {
-    // Remove = 0,
+    Remove = 0,
     // Add = 1,
     Toggle = 2,
 }
@@ -1160,9 +1181,12 @@ impl X11WindowStatePtr {
 
     pub fn set_bounds(&self, bounds: Bounds<i32>) -> anyhow::Result<()> {
         let mut resize_args = None;
+        let mut restore_reposition = None;
         let is_resize;
         {
             let mut state = self.state.borrow_mut();
+            let raw_w = bounds.size.width.max(1);
+            let raw_h = bounds.size.height.max(1);
             let bounds = bounds.map(|f| px(f as f32 / state.scale_factor));
 
             is_resize = bounds.size.width != state.bounds.size.width
@@ -1174,6 +1198,28 @@ impl X11WindowStatePtr {
                 state.bounds.size = bounds.size;
             } else {
                 state.bounds = bounds;
+            }
+
+            let is_windowed = !state.maximized_vertical
+                && !state.maximized_horizontal
+                && !state.fullscreen;
+            if is_windowed {
+                state.last_restored_size = Some((raw_w, raw_h));
+            }
+            if (is_windowed || is_resize)
+                && let Some(ref mut mv) = state.window_manual_move
+                && mv.awaiting_restore_configure
+            {
+                mv.awaiting_restore_configure = false;
+                let (px_x, px_y) = mv.last_pointer_root;
+                let ox = px_x - (raw_w as f32 * mv.anchor_x_ratio).round() as i32;
+                let oy = px_y - mv.anchor_y.clamp(0, raw_h.saturating_sub(1));
+                mv.press_root_x = px_x;
+                mv.press_root_y = px_y;
+                mv.origin_x = ox;
+                mv.origin_y = oy;
+                state.window_root_origin = (ox, oy);
+                restore_reposition = Some((ox, oy));
             }
 
             let gpu_size = query_render_extent(&self.xcb, self.x_window)?;
@@ -1190,6 +1236,18 @@ impl X11WindowStatePtr {
                     sync::set_counter(&self.xcb, state.counter_id, value),
                 )?;
             }
+        }
+
+        if let Some((x, y)) = restore_reposition {
+            // LOCAL PATCH: snap the unmaximized window under the cursor
+            // after the WM delivers the restored geometry.
+            let _ = check_reply(
+                || "X11 ConfigureWindow to reposition restored window failed.",
+                self.xcb
+                    .configure_window(self.x_window, &xproto::ConfigureWindowAux::new().x(x).y(y)),
+            )
+            .log_err();
+            xcb_flush(&self.xcb);
         }
 
         let mut callbacks = self.callbacks.borrow_mut();
@@ -1836,6 +1894,38 @@ impl X11WindowStatePtr {
         .log_err();
     }
 
+    /// Explicitly removes maximized state via _NET_WM_STATE.
+    pub(crate) fn unmaximize(&self) {
+        maybe!({
+            let state = self.state.borrow();
+            let message = xproto::ClientMessageEvent::new(
+                32,
+                self.x_window,
+                state.atoms._NET_WM_STATE,
+                [
+                    WmHintPropertyState::Remove as u32,
+                    state.atoms._NET_WM_STATE_MAXIMIZED_VERT,
+                    state.atoms._NET_WM_STATE_MAXIMIZED_HORZ,
+                    1,
+                    0,
+                ],
+            );
+            check_reply(
+                || "X11 SendEvent to unmaximize a window failed.",
+                self.xcb.send_event(
+                    false,
+                    state.x_root_window,
+                    xproto::EventMask::SUBSTRUCTURE_REDIRECT
+                        | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+                    message,
+                ),
+            )?;
+            xcb_flush(&self.xcb);
+            anyhow::Ok(())
+        })
+        .log_err();
+    }
+
     /// Starts a manual (CSD-style) window move: remembers the press position in
     /// root coordinates and the current window origin. Used on Astra Linux/Fly
     /// WM where _NET_WM_MOVERESIZE makes the window manager close the window.
@@ -1849,26 +1939,73 @@ impl X11WindowStatePtr {
         })
         .log_err();
         let Some(reply) = reply else { return };
+        let origin_x = reply.dst_x as i32;
+        let origin_y = reply.dst_y as i32;
         {
             let mut state = self.state.borrow_mut();
-            state.window_manual_move = Some((
+            let cur_w = (state.bounds.size.width.0 * state.scale_factor).round().max(1.0) as i32;
+            let anchor_x_ratio = ((press_root_x - origin_x) as f32 / cur_w as f32).clamp(0.0, 1.0);
+            let anchor_y = (press_root_y - origin_y).max(0);
+            let pending_unmaximize = state.maximized_vertical || state.maximized_horizontal;
+            state.window_manual_move = Some(ManualWindowMove {
                 press_root_x,
                 press_root_y,
-                reply.dst_x as i32,
-                reply.dst_y as i32,
-            ));
-            state.window_root_origin = (reply.dst_x as i32, reply.dst_y as i32);
+                last_pointer_root: (press_root_x, press_root_y),
+                origin_x,
+                origin_y,
+                pending_unmaximize,
+                awaiting_restore_configure: false,
+                anchor_x_ratio,
+                anchor_y,
+            });
+            state.window_root_origin = (origin_x, origin_y);
         }
         xcb_flush(&self.xcb);
     }
 
     /// Moves the window so it follows the pointer during a manual CSD move.
+    /// LOCAL PATCH: when the drag starts from a maximized window, remove
+    /// `_NET_WM_STATE_MAXIMIZED_*` after crossing a small threshold so dragging
+    /// the titlebar down restores the window instead of leaving it pinned.
     pub(crate) fn extend_manual_window_move(&self, pointer_root_x: i32, pointer_root_y: i32) {
-        let Some((press_x, press_y, win_x, win_y)) = self.state.borrow().window_manual_move else {
-            return;
+        let (target_x, target_y, should_unmaximize) = {
+            let mut state = self.state.borrow_mut();
+            let fallback_size = (
+                (state.bounds.size.width.0 * state.scale_factor).round().max(1.0) as i32,
+                (state.bounds.size.height.0 * state.scale_factor).round().max(1.0) as i32,
+            );
+            let last_restored_size = state.last_restored_size;
+            let Some(ref mut mv) = state.window_manual_move else {
+                return;
+            };
+            mv.last_pointer_root = (pointer_root_x, pointer_root_y);
+            if mv.pending_unmaximize {
+                let dx = pointer_root_x - mv.press_root_x;
+                let dy = pointer_root_y - mv.press_root_y;
+                if dx.abs() < UNMAXIMIZE_DRAG_THRESHOLD_PX
+                    && dy.abs() < UNMAXIMIZE_DRAG_THRESHOLD_PX
+                {
+                    return;
+                }
+                mv.pending_unmaximize = false;
+                mv.awaiting_restore_configure = true;
+                let (est_w, est_h) = last_restored_size.unwrap_or(fallback_size);
+                let ox = pointer_root_x - (est_w as f32 * mv.anchor_x_ratio).round() as i32;
+                let oy = pointer_root_y - mv.anchor_y.clamp(0, est_h.saturating_sub(1));
+                mv.press_root_x = pointer_root_x;
+                mv.press_root_y = pointer_root_y;
+                mv.origin_x = ox;
+                mv.origin_y = oy;
+                (ox, oy, true)
+            } else {
+                let tx = mv.origin_x + (pointer_root_x - mv.press_root_x);
+                let ty = mv.origin_y + (pointer_root_y - mv.press_root_y);
+                (tx, ty, false)
+            }
         };
-        let target_x = win_x + (pointer_root_x - press_x);
-        let target_y = win_y + (pointer_root_y - press_y);
+        if should_unmaximize {
+            self.unmaximize();
+        }
         maybe!({
             check_reply(
                 || "X11 ConfigureWindow for manual window move failed.",

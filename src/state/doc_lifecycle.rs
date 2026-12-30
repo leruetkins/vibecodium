@@ -67,7 +67,7 @@ impl AppState {
         let path = meta.path.clone();
         let title = meta.title.clone();
 
-        let buf = if path.to_string_lossy() == "Welcome.md" {
+        let mut buf = if path.to_string_lossy() == "Welcome.md" {
             DocumentBuffer::new(doc_id, path.clone(), title, DEFAULT_WELCOME_NOTE.to_owned(), 1)
         } else {
             match DocumentBuffer::from_file(doc_id, path.clone(), title.clone(), 1) {
@@ -79,12 +79,33 @@ impl AppState {
             }
         };
 
+        self.apply_saved_code_checkpoint(&mut buf);
         self.documents.insert(doc_id, buf);
         let norm = Self::normalize_path(&path);
         self.by_path.insert(norm, doc_id);
 
         self.evict_inactive_documents_excluding(Some(doc_id));
         true
+    }
+
+    /// Seeds a persisted code-fence checkpoint on `buf` if the file's
+    /// `(len, mtime)` stamp matches the saved entry.
+    pub(crate) fn apply_saved_code_checkpoint(&self, buf: &mut DocumentBuffer) {
+        let Some(cp) = self.note_states.get(&buf.path).and_then(|s| s.code_checkpoint) else {
+            return;
+        };
+        let Some((file_len, mtime_ms)) = disk_stamp_pair(buf.disk_stamp) else {
+            return;
+        };
+        if cp.file_len == file_len && cp.mtime_ms == mtime_ms {
+            buf.code_checkpoints.set_hint(
+                cp.line,
+                crate::markdown::CodeScanState {
+                    in_code_block: cp.in_code_block,
+                    block_id: cp.block_id,
+                },
+            );
+        }
     }
 
     /// Applies finished background disk scans of large notes (disk hash and
@@ -212,8 +233,9 @@ impl AppState {
         }
 
         let doc_id = DocumentId::new();
-        let buf = DocumentBuffer::from_file(doc_id, path.to_path_buf(), title.clone(), 1)
+        let mut buf = DocumentBuffer::from_file(doc_id, path.to_path_buf(), title.clone(), 1)
             .unwrap_or_else(|_| DocumentBuffer::new(doc_id, path.to_path_buf(), title.clone(), String::new(), 1));
+        self.apply_saved_code_checkpoint(&mut buf);
         self.documents.insert(doc_id, buf);
         self.by_path.insert(norm, doc_id);
         self.doc_meta.insert(

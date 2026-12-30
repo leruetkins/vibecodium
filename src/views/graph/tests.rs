@@ -1193,6 +1193,7 @@ fn restore_panels_applies_filters_and_keeps_field_values_pending() {
             exact: true,
             enabled: true,
         }],
+        ..GraphPanelState::default()
     };
     view.restore_panels(&index, &dir, &panels);
 
@@ -1281,6 +1282,8 @@ fn graph_panels_are_stored_per_vault() {
             exact: true,
             enabled: true,
         }],
+        scale: Some(0.35),
+        scale_3d: Some(1.75),
     };
     save_panels(&vault_a, &panels);
 
@@ -1306,6 +1309,8 @@ fn graph_panels_are_stored_per_vault() {
     assert_eq!(loaded.handshake_to.text, "B");
     assert!(loaded.handshake_to.exact);
     assert_eq!(loaded.handshake_excludes[0].text, "C");
+    assert_eq!(loaded.scale, Some(0.35));
+    assert_eq!(loaded.scale_3d, Some(1.75));
 
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1350,6 +1355,84 @@ fn disabled_filter_blocks_keep_queries_without_filtering() {
     assert!(!view.filter_panel.config.exclude_filters_enabled);
     assert_eq!(view.filter_panel.pending_include.as_ref().unwrap()[0].text, "Alpha");
     assert_eq!(view.filter_panel.pending_exclude.as_ref().unwrap()[0].text, "Beta");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn panel_state_round_trip_preserves_filter_toggles_and_pending_fields() {
+    use super::{load_panels, save_panels, GraphPanelField, GraphPanelState};
+
+    let (dir, index) = make_temp_vault(
+        "panel_round_trip",
+        &[("Alpha.md", "body"), ("Beta.md", "body")],
+    );
+    let initial = GraphPanelState {
+        search: vec![GraphPanelField {
+            text: "Alpha".into(),
+            exact: false,
+            enabled: true,
+        }],
+        filters: vec![GraphPanelField {
+            text: "Alpha".into(),
+            exact: false,
+            enabled: true,
+        }],
+        filtering_enabled: true,
+        filters_enabled: true,
+        filter_excludes: vec![GraphPanelField {
+            text: "Beta".into(),
+            exact: true,
+            enabled: true,
+        }],
+        filter_excludes_enabled: true,
+        handshake_from: GraphPanelField {
+            text: "Alpha".into(),
+            exact: false,
+            enabled: true,
+        },
+        handshake_excludes: vec![GraphPanelField {
+            text: "Beta".into(),
+            exact: true,
+            enabled: true,
+        }],
+        ..GraphPanelState::default()
+    };
+    save_panels(&dir, &initial);
+
+    let mut view = GraphViewState::new_with_panels(&index, &dir, &load_panels(Some(&dir)));
+    assert_eq!(view.snapshot.nodes.len(), 1);
+    view.filter_panel.config.enabled = false;
+    view.filter_panel.config.filters_enabled = false;
+    view.filter_panel.config.exclude_filters_enabled = false;
+    view.filter_panel.config.query_enabled[0] = false;
+    view.camera.zoom_at((400.0, 300.0), 0.25);
+    view.camera_3d.set_zoom_scale(1.8, view.snapshot.nodes.len());
+
+    // Simulate closing the tab (saving state before release_memory) and reopening.
+    save_panels(&dir, &view.to_panel_state());
+    view.release_memory();
+
+    let mut reopened = GraphViewState::new_with_panels(&index, &dir, &load_panels(Some(&dir)));
+    assert!(!reopened.filter_panel.config.enabled);
+    assert!(!reopened.filter_panel.config.filters_enabled);
+    assert!(!reopened.filter_panel.config.exclude_filters_enabled);
+    assert_eq!(reopened.filter_panel.config.query_enabled, vec![false]);
+    assert_eq!(reopened.snapshot.nodes.len(), 2);
+    assert!((reopened.camera.target_scale - 0.25).abs() < 1e-5);
+    assert!((reopened.camera.scale - 0.25).abs() < 1e-5);
+    reopened.set_3d_mode(true);
+    assert!((reopened.camera_3d.zoom_scale() - 1.8).abs() < 1e-4);
+    // Unmaterialized search/handshake fields must not be wiped on close.
+    assert_eq!(reopened.search.pending.as_ref().unwrap()[0].text, "Alpha");
+    assert_eq!(
+        reopened.handshake.pending_from.as_ref().unwrap().text,
+        "Alpha"
+    );
+    assert_eq!(
+        reopened.handshake.pending_excludes.as_ref().unwrap()[0].text,
+        "Beta"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

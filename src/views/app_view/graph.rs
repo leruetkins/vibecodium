@@ -20,8 +20,7 @@ use crate::theme::Theme;
 use crate::views::app_view::AppView;
 use crate::views::graph::render::graph_canvas;
 use crate::views::graph::{
-    GraphAction, GraphPanelField, GraphPanelState, GraphSearchField, GraphViewState, LinkNotice,
-    LinkUndo,
+    GraphAction, GraphPanelState, GraphViewState, LinkNotice, LinkUndo,
 };
 use crate::workspace::{LeafId, Tab, TabContent, TabId};
 
@@ -114,16 +113,29 @@ impl AppView {
             .map(|tab| tab.id)
             .collect();
         let mut map = self.graph_views.borrow_mut();
+        let mut saved_closing: Option<GraphPanelState> = None;
         let mut pruned_any = false;
         map.retain(|tab_id, state_rc| {
             let keep = alive.contains(tab_id);
             if !keep {
-                state_rc.borrow_mut().release_memory();
+                let mut st = state_rc.borrow_mut();
+                // Persist before releasing memory, otherwise toggling filters
+                // and closing the graph tab loses the updated state on reopen.
+                if saved_closing.is_none() {
+                    saved_closing = Some(st.to_panel_state());
+                }
+                st.release_memory();
                 pruned_any = true;
             }
             keep
         });
         if pruned_any {
+            if let (Some(root), Some(panels)) = (
+                self.state.workspace_path.as_deref(),
+                saved_closing.as_ref(),
+            ) {
+                crate::views::graph::save_panels(root, panels);
+            }
             map.shrink_to_fit();
             if map.is_empty() {
                 self.pending_memory_reclaim.set(2);
@@ -283,53 +295,8 @@ impl AppView {
             .map(|t| t.id)
             .and_then(|id| views.get(&id));
         let rc = active.or_else(|| views.values().next())?;
-        let st = rc.borrow();
-
-        let filter_fields = |queries: &[String], exact: &[bool], enabled: &[bool]| {
-            queries
-                .iter()
-                .enumerate()
-                .map(|(i, text)| GraphPanelField {
-                    text: text.clone(),
-                    exact: exact.get(i).copied().unwrap_or(false),
-                    enabled: enabled.get(i).copied().unwrap_or(true),
-                })
-                .collect::<Vec<_>>()
-        };
-
-        Some(GraphPanelState {
-            search: st
-                .search
-                .fields
-                .iter()
-                .map(GraphSearchField::to_panel_field)
-                .collect(),
-            search_enabled: st.search.enabled,
-            search_visible: st.search.visible,
-            search_collapsed: st.search.collapsed,
-            filters: filter_fields(
-                &st.filter_panel.config.queries,
-                &st.filter_panel.config.query_exact,
-                &st.filter_panel.config.query_enabled,
-            ),
-            filtering_enabled: st.filter_panel.config.enabled,
-            filters_enabled: st.filter_panel.config.filters_enabled,
-            filter_excludes: filter_fields(
-                &st.filter_panel.config.exclude_queries,
-                &st.filter_panel.config.exclude_exact,
-                &st.filter_panel.config.exclude_enabled,
-            ),
-            filter_excludes_enabled: st.filter_panel.config.exclude_filters_enabled,
-            handshake_enabled: st.handshake.enabled,
-            handshake_from: GraphSearchField::to_panel_field_opt(&st.handshake.from),
-            handshake_to: GraphSearchField::to_panel_field_opt(&st.handshake.to),
-            handshake_excludes: st
-                .handshake
-                .exclude_fields
-                .iter()
-                .map(GraphSearchField::to_panel_field)
-                .collect(),
-        })
+        let state = rc.borrow().to_panel_state();
+        Some(state)
     }
 
     /// Persists the current tab's filled graph panels into the current
@@ -353,13 +320,16 @@ impl AppView {
             .workspace_path
             .clone()
             .unwrap_or_else(|| PathBuf::from("."));
-        let mut view_state = GraphViewState::new(&self.state.wiki_index, &root);
-        view_state.camera = crate::graph::GraphCamera::with_scale(self.state.session.graph_scale);
-        view_state.set_3d_mode(self.config.ui.graph_3d_mode);
-        view_state.apply_display_params(self.config.ui.graph_params, false);
         let panels =
             crate::views::graph::load_panels(self.state.workspace_path.as_deref());
-        view_state.restore_panels(&self.state.wiki_index, &root, &panels);
+        let mut view_state =
+            GraphViewState::new_with_panels(&self.state.wiki_index, &root, &panels);
+        if panels.scale.is_none() {
+            view_state.camera =
+                crate::graph::GraphCamera::with_scale(self.state.session.graph_scale);
+        }
+        view_state.set_3d_mode(self.config.ui.graph_3d_mode);
+        view_state.apply_display_params(self.config.ui.graph_params, false);
         let state = Rc::new(RefCell::new(view_state));
         map.insert(tab_id, Rc::clone(&state));
         state

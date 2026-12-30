@@ -13,7 +13,11 @@ import java.util.Locale
  * This mirrors `aquilum-gpui/src/settings.rs::expand_daily_note_format`:
  * unknown placeholders and an unclosed `{{` are kept verbatim.
  */
-fun expandDailyNoteFormat(format: String, now: LocalDateTime): String {
+fun expandDailyNoteFormat(
+    format: String,
+    now: LocalDateTime,
+    locale: Locale = Locale.ENGLISH,
+): String {
     val out = StringBuilder(format.length)
     var rest = format
     while (true) {
@@ -30,7 +34,7 @@ fun expandDailyNoteFormat(format: String, now: LocalDateTime): String {
             break
         }
         val token = after.substring(0, end)
-        val value = dailyNoteTokenValue(token, now)
+        val value = dailyNoteTokenValue(token, now, locale)
         if (value == null) {
             out.append("{{").append(token).append("}}")
         } else {
@@ -41,7 +45,11 @@ fun expandDailyNoteFormat(format: String, now: LocalDateTime): String {
     return out.toString()
 }
 
-private fun dailyNoteTokenValue(token: String, now: LocalDateTime): String? {
+private fun dailyNoteTokenValue(
+    token: String,
+    now: LocalDateTime,
+    locale: Locale = Locale.ENGLISH,
+): String? {
     val hour12 = when (val h = now.hour % 12) {
         0 -> 12
         else -> h
@@ -53,8 +61,8 @@ private fun dailyNoteTokenValue(token: String, now: LocalDateTime): String? {
         "YY" -> String.format(Locale.ROOT, "%02d", Math.floorMod(now.year, 100))
         "MM" -> String.format(Locale.ROOT, "%02d", now.monthValue)
         "M" -> now.monthValue.toString()
-        "MMMM" -> now.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-        "MMM" -> now.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+        "MMMM" -> now.month.getDisplayName(TextStyle.FULL, locale)
+        "MMM" -> now.month.getDisplayName(TextStyle.SHORT, locale)
         "DD" -> String.format(Locale.ROOT, "%02d", now.dayOfMonth)
         "D" -> now.dayOfMonth.toString()
         "Do" -> {
@@ -71,17 +79,9 @@ private fun dailyNoteTokenValue(token: String, now: LocalDateTime): String? {
             }
             "$d$suffix"
         }
-        "dddd" -> now.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-        "ddd" -> now.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
-        "dd" -> when (now.dayOfWeek) {
-            DayOfWeek.SUNDAY -> "Su"
-            DayOfWeek.MONDAY -> "Mo"
-            DayOfWeek.TUESDAY -> "Tu"
-            DayOfWeek.WEDNESDAY -> "We"
-            DayOfWeek.THURSDAY -> "Th"
-            DayOfWeek.FRIDAY -> "Fr"
-            DayOfWeek.SATURDAY -> "Sa"
-        }
+        "dddd" -> now.dayOfWeek.getDisplayName(TextStyle.FULL, locale)
+        "ddd" -> now.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)
+        "dd" -> localizedWeekdayShort(now.dayOfWeek, locale)
         "d" -> weekdaySunday0.toString()
         "WW" -> String.format(Locale.ROOT, "%02d", isoWeek)
         "W" -> isoWeek.toString()
@@ -111,8 +111,12 @@ private val MOMENT_TOKENS = listOf(
  * placeholders like `{{date:DD.MM.YYYY}}` and `{{time:hh:mm A}}`), supporting
  * `[...]` bracket-escaped literals.
  */
-fun formatMomentDateTime(format: String, dt: LocalDateTime): String {
-    if ("{{" in format) return expandDailyNoteFormat(format, dt)
+fun formatMomentDateTime(
+    format: String,
+    dt: LocalDateTime,
+    locale: Locale = Locale.ENGLISH,
+): String {
+    if ("{{" in format) return expandDailyNoteFormat(format, dt, locale)
     val out = StringBuilder(format.length)
     var rest = format
     while (rest.isNotEmpty()) {
@@ -126,7 +130,7 @@ fun formatMomentDateTime(format: String, dt: LocalDateTime): String {
         }
         val tok = MOMENT_TOKENS.firstOrNull { rest.startsWith(it) }
         if (tok != null) {
-            val value = dailyNoteTokenValue(tok, dt)
+            val value = dailyNoteTokenValue(tok, dt, locale)
             if (value != null) {
                 out.append(value)
                 rest = rest.substring(tok.length)
@@ -140,14 +144,21 @@ fun formatMomentDateTime(format: String, dt: LocalDateTime): String {
 }
 
 /** Formats the current time using [timeFormat] (defaulting to `"HH:mm"` when blank). */
-fun formatDailyTimeText(timeFormat: String, now: LocalDateTime): String {
+fun formatDailyTimeText(
+    timeFormat: String,
+    now: LocalDateTime,
+    locale: Locale = Locale.ENGLISH,
+): String {
     val fmt = timeFormat.trim().ifEmpty { "HH:mm" }
-    return formatMomentDateTime(fmt, now)
+    return formatMomentDateTime(fmt, now, locale)
 }
 
 /** Formats a Markdown heading (`## <time>`) for an entry in today's daily note. */
-fun formatDailyTimeHeading(timeFormat: String, now: LocalDateTime): String =
-    "## ${formatDailyTimeText(timeFormat, now)}"
+fun formatDailyTimeHeading(
+    timeFormat: String,
+    now: LocalDateTime,
+    locale: Locale = Locale.ENGLISH,
+): String = "## ${formatDailyTimeText(timeFormat, now, locale)}"
 
 private fun shiftTemplateDateTime(dt: LocalDateTime, amount: Long, unit: Char): LocalDateTime? =
     when (unit) {
@@ -181,6 +192,7 @@ fun expandTemplateContent(
     now: LocalDateTime,
     dateFormat: String = "YYYY-MM-DD",
     timeFormat: String = "HH:mm",
+    locale: Locale = Locale.ENGLISH,
 ): String {
     val defaultDateFmt = dateFormat.trim().ifEmpty { "YYYY-MM-DD" }
     val defaultTimeFmt = timeFormat.trim().ifEmpty { "HH:mm" }
@@ -211,21 +223,21 @@ fun expandTemplateContent(
                 val fmtDate = customFmt ?: defaultDateFmt
                 val fmtTime = customFmt ?: defaultTimeFmt
                 when {
-                    key.equals("date", ignoreCase = true) -> formatMomentDateTime(fmtDate, now)
-                    key.equals("time", ignoreCase = true) -> formatMomentDateTime(fmtTime, now)
+                    key.equals("date", ignoreCase = true) -> formatMomentDateTime(fmtDate, now, locale)
+                    key.equals("time", ignoreCase = true) -> formatMomentDateTime(fmtTime, now, locale)
                     key.equals("yesterday", ignoreCase = true) ->
-                        shiftTemplateDateTime(now, -1, 'd')?.let { formatMomentDateTime(fmtDate, it) }
+                        shiftTemplateDateTime(now, -1, 'd')?.let { formatMomentDateTime(fmtDate, it, locale) }
                     key.equals("tomorrow", ignoreCase = true) ->
-                        shiftTemplateDateTime(now, 1, 'd')?.let { formatMomentDateTime(fmtDate, it) }
+                        shiftTemplateDateTime(now, 1, 'd')?.let { formatMomentDateTime(fmtDate, it, locale) }
                     else -> {
                         val dateRel = parseRelativeDateExpr(key, "date")
                         val timeRel = if (dateRel == null) parseRelativeDateExpr(key, "time") else null
                         when {
                             dateRel != null -> shiftTemplateDateTime(now, dateRel.first, dateRel.second)
-                                ?.let { formatMomentDateTime(fmtDate, it) }
+                                ?.let { formatMomentDateTime(fmtDate, it, locale) }
                             timeRel != null -> shiftTemplateDateTime(now, timeRel.first, timeRel.second)
-                                ?.let { formatMomentDateTime(fmtTime, it) }
-                            else -> dailyNoteTokenValue(rawToken, now)
+                                ?.let { formatMomentDateTime(fmtTime, it, locale) }
+                            else -> dailyNoteTokenValue(rawToken, now, locale)
                         }
                     }
                 }
@@ -317,8 +329,12 @@ fun computeDailyEntryEdit(text: String, heading: String): DailyEntryEdit {
  * characters that are not allowed in file names become `-`, a trailing `.md`
  * is dropped, and an empty result falls back to the ISO date.
  */
-fun dailyNoteFileStem(format: String, now: LocalDateTime): String {
-    val expanded = expandDailyNoteFormat(format, now)
+fun dailyNoteFileStem(
+    format: String,
+    now: LocalDateTime,
+    locale: Locale = Locale.ENGLISH,
+): String {
+    val expanded = expandDailyNoteFormat(format, now, locale)
     val sanitized = buildString(expanded.length) {
         for (character in expanded) {
             append(
@@ -361,8 +377,12 @@ fun normalizeDailyNoteFolder(folder: String): String =
         .joinToString("/")
 
 /** Vault-relative path of today's note, e.g. `Daily/2026-11-12.md`. */
-fun dailyNotePath(settings: DailyNoteSettings, now: LocalDateTime): String {
+fun dailyNotePath(
+    settings: DailyNoteSettings,
+    now: LocalDateTime,
+    locale: Locale = Locale.ENGLISH,
+): String {
     val folder = normalizeDailyNoteFolder(settings.folder)
-    val fileName = "${dailyNoteFileStem(settings.format, now)}.md"
+    val fileName = "${dailyNoteFileStem(settings.format, now, locale)}.md"
     return if (folder.isEmpty()) fileName else "$folder/$fileName"
 }

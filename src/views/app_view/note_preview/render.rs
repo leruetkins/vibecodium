@@ -377,6 +377,7 @@ impl AppView {
                     target.row_id_prefix(),
                     code_body_lines,
                     typography.base_font_size,
+                    None,
                 )
                 .into_any_element()
             };

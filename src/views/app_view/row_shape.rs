@@ -409,14 +409,50 @@ pub(crate) fn shape_row(
     cell_w: f32,
     scale_factor: f32,
 ) -> RowShapedLayout {
+    shape_row_with_spans(
+        text_system,
+        line,
+        classified,
+        v,
+        is_active_line,
+        reveal,
+        typography,
+        font_family,
+        cell_w,
+        scale_factor,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_row_with_spans(
+    text_system: &gpui::WindowTextSystem,
+    line: &str,
+    classified: &crate::markdown::LineKind<'_>,
+    v: &crate::markdown::VisualRow,
+    is_active_line: bool,
+    reveal: &crate::markdown::InlineReveal,
+    typography: &crate::settings::EditorTypography,
+    font_family: &SharedString,
+    cell_w: f32,
+    scale_factor: f32,
+    preparsed_spans: Option<(&[crate::markdown::SyntaxSpan], usize)>,
+) -> RowShapedLayout {
     // Counts every real shaping (cache miss or direct call) — not rows per
     // frame, which used to be counted in the render loop and masked whether
     // the row cache worked at all.
     crate::perf::PERF
         .shape_calls
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let painted =
-        crate::markdown::row_painted_text(line, classified, v, is_active_line, reveal, &typography.headings);
+    let painted = crate::markdown::row_painted_text_with_spans(
+        line,
+        classified,
+        v,
+        is_active_line,
+        reveal,
+        &typography.headings,
+        preparsed_spans,
+    );
     let code_ranges = painted.code_ranges();
     let tag_ranges = painted.tag_ranges();
     let grammar_ranges = painted.grammar_ranges();

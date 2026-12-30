@@ -57,12 +57,18 @@ import md.vibecodium.mobile.AppSettingsJson
 import md.vibecodium.mobile.CalendarUiState
 import md.vibecodium.mobile.CalendarViewMode
 import md.vibecodium.mobile.FirstDayOfWeek
+import md.vibecodium.mobile.LocalAppLocale
+import md.vibecodium.mobile.LocalAppStrings
+import md.vibecodium.mobile.LocalAppZoneId
 import md.vibecodium.mobile.NoteItem
 import md.vibecodium.mobile.UiState
 import md.vibecodium.mobile.VibecodiumController
 import md.vibecodium.mobile.buildDailyNotesIndex
 import md.vibecodium.mobile.daysInMonthGrid
 import md.vibecodium.mobile.formatDailyTimeText
+import md.vibecodium.mobile.localizedDateHeading
+import md.vibecodium.mobile.localizedMonthName
+import md.vibecodium.mobile.localizedWeekdayShort
 import md.vibecodium.mobile.weekdayHeaderOrder
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -127,10 +133,13 @@ private val ExternalLinkIcon: ImageVector = ImageVector.Builder(
 @Composable
 internal fun CalendarPanel(state: UiState, controller: VibecodiumController) {
     val palette = LocalVibecodiumPalette.current
+    val locale = LocalAppLocale.current
+    val zoneId = LocalAppZoneId.current
+    val strings = LocalAppStrings.current
     val cal = state.calendar
     val daily = state.settings.dailyNotes
     val firstDayOfWeek = state.settings.calendar.firstDayOfWeek
-    val today = LocalDate.now()
+    val today = LocalDate.now(zoneId)
 
     val notesByDate = remember(state.notes, daily.folder, daily.format) {
         buildDailyNotesIndex(state.notes, daily.folder, daily.format)
@@ -152,13 +161,13 @@ internal fun CalendarPanel(state: UiState, controller: VibecodiumController) {
     }
     val isSelectedToday = selectedDate == today
 
-    var clockLabel by remember(daily.timeFormat) {
-        mutableStateOf(formatDailyTimeText(daily.timeFormat, LocalDateTime.now()))
+    var clockLabel by remember(daily.timeFormat, locale, zoneId) {
+        mutableStateOf(formatDailyTimeText(daily.timeFormat, LocalDateTime.now(zoneId), locale))
     }
-    LaunchedEffect(isSelectedToday, daily.timeFormat) {
+    LaunchedEffect(isSelectedToday, daily.timeFormat, locale, zoneId) {
         if (!isSelectedToday) return@LaunchedEffect
         while (true) {
-            clockLabel = formatDailyTimeText(daily.timeFormat, LocalDateTime.now())
+            clockLabel = formatDailyTimeText(daily.timeFormat, LocalDateTime.now(zoneId), locale)
             delay(15_000L)
         }
     }
@@ -172,14 +181,14 @@ internal fun CalendarPanel(state: UiState, controller: VibecodiumController) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Calendar",
+                strings.calendarTitle,
                 modifier = Modifier.weight(1f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(onClick = { controller.calendarGoToToday() }) {
-                Text("Today", fontSize = 12.sp)
+                Text(strings.calendarToday, fontSize = 12.sp)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
@@ -291,7 +300,7 @@ private fun CalendarCard(
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "Previous",
+                    contentDescription = LocalAppStrings.current.calPrev,
                     modifier = Modifier.size(18.dp),
                     tint = palette.textMuted,
                 )
@@ -302,8 +311,7 @@ private fun CalendarCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val monthActive = view == CalendarViewMode.Month
-                val monthLabel = Month.of(cal.currentMonth.coerceIn(1, 12))
-                    .getDisplayName(TextStyle.FULL_STANDALONE, Locale.ENGLISH)
+                val monthLabel = localizedMonthName(cal.currentMonth, LocalAppLocale.current)
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -351,7 +359,7 @@ private fun CalendarCard(
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Next",
+                    contentDescription = LocalAppStrings.current.calNext,
                     modifier = Modifier.size(18.dp),
                     tint = palette.textMuted,
                 )
@@ -404,9 +412,10 @@ private fun CalendarDayGrid(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(Modifier.fillMaxWidth()) {
+            val locale = LocalAppLocale.current
             for (day in weekdays) {
                 Text(
-                    weekdayShortLabel(day),
+                    localizedWeekdayShort(day, locale),
                     modifier = Modifier
                         .weight(1f)
                         .padding(vertical = 3.dp),
@@ -435,9 +444,7 @@ private fun CalendarDayGrid(
                         .then(
                             when {
                                 isActive -> Modifier.background(palette.accent)
-                                isToday -> Modifier
-                                    .background(palette.accent.copy(alpha = 0.14f))
-                                    .border(1.dp, palette.accent, shape)
+                                isToday -> Modifier.border(1.dp, palette.accent, shape)
                                 else -> Modifier
                             },
                         )
@@ -483,6 +490,7 @@ private fun CalendarMonthGrid(
     onSelectMonth: (Int) -> Unit,
 ) {
     val palette = LocalVibecodiumPalette.current
+    val locale = LocalAppLocale.current
     val rows = remember { (1..12).toList().chunked(3) }
     Column(
         Modifier.fillMaxWidth(),
@@ -496,7 +504,7 @@ private fun CalendarMonthGrid(
                 for (month in row) {
                     val isActive = month == cal.currentMonth
                     val hasNote = (cal.currentYear to month) in monthsWithNotes
-                    val label = Month.of(month).getDisplayName(TextStyle.FULL_STANDALONE, Locale.ENGLISH)
+                    val label = localizedMonthName(month, locale)
                     Column(
                         Modifier
                             .weight(1f)
@@ -605,9 +613,10 @@ private fun CalendarEmptyDateCard(
     onCreateOrOpen: () -> Unit,
 ) {
     val palette = LocalVibecodiumPalette.current
-    val label = remember(date) {
-        val monthName = date.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-        "$monthName ${date.dayOfMonth}, ${date.year}"
+    val locale = LocalAppLocale.current
+    val strings = LocalAppStrings.current
+    val label = remember(date, locale) {
+        localizedDateHeading(date, locale)
     }
     Row(
         Modifier
@@ -628,7 +637,7 @@ private fun CalendarEmptyDateCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "No daily note yet",
+                strings.calendarNoDailyNote,
                 fontSize = 11.sp,
                 color = palette.textMuted,
             )
@@ -640,7 +649,7 @@ private fun CalendarEmptyDateCard(
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(4.dp))
-            Text("Create", fontSize = 12.sp)
+            Text(strings.calendarCreate, fontSize = 12.sp)
         }
     }
 }
@@ -717,7 +726,7 @@ private fun CalendarNotePreviewCard(
                 ) {
                     Icon(
                         Icons.Default.Add,
-                        contentDescription = "Add entry",
+                        contentDescription = LocalAppStrings.current.calendarAddEntry,
                         modifier = Modifier.size(12.dp),
                         tint = palette.accent,
                     )
@@ -740,7 +749,7 @@ private fun CalendarNotePreviewCard(
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Previous note",
+                        contentDescription = LocalAppStrings.current.calPrevNote,
                         modifier = Modifier.size(16.dp),
                         tint = palette.textMuted,
                     )
@@ -756,7 +765,7 @@ private fun CalendarNotePreviewCard(
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Next note",
+                        contentDescription = LocalAppStrings.current.calNextNote,
                         modifier = Modifier.size(16.dp),
                         tint = palette.textMuted,
                     )
@@ -769,7 +778,7 @@ private fun CalendarNotePreviewCard(
             ) {
                 Icon(
                     ExternalLinkIcon,
-                    contentDescription = "Open note",
+                    contentDescription = LocalAppStrings.current.calendarOpenNote,
                     modifier = Modifier.size(14.dp),
                     tint = palette.textMuted,
                 )
@@ -789,14 +798,4 @@ private fun CalendarNotePreviewCard(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         )
     }
-}
-
-private fun weekdayShortLabel(day: DayOfWeek): String = when (day) {
-    DayOfWeek.SUNDAY -> "Su"
-    DayOfWeek.MONDAY -> "Mo"
-    DayOfWeek.TUESDAY -> "Tu"
-    DayOfWeek.WEDNESDAY -> "We"
-    DayOfWeek.THURSDAY -> "Th"
-    DayOfWeek.FRIDAY -> "Fr"
-    DayOfWeek.SATURDAY -> "Sa"
 }

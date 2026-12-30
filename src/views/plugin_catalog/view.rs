@@ -822,6 +822,7 @@ impl PluginCatalogView {
     pub(super) fn render_titlebar(&self, window: &Window, cx: &Context<Self>) -> Div {
         let theme = &self.theme;
         let is_maximized = window.is_maximized();
+        let macos_inset = crate::views::app_view::macos_traffic_light_inset(window);
         let title = if self.is_ru {
             format!("Сторонние плагины — {} — Aquilum", self.vault_name)
         } else {
@@ -874,7 +875,8 @@ impl PluginCatalogView {
                             .flex()
                             .items_center()
                             .w(px(138.0))
-                            .px_3()
+                            .when(macos_inset == 0.0, |d| d.px_3())
+                            .when(macos_inset > 0.0, |d| d.pl(px(macos_inset)).pr_3())
                             .gap_2()
                             .h_full()
                             .child(icons::icon(icons::ICON_PLUG, 14.0, theme.accent))

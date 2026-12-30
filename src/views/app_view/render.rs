@@ -1,6 +1,5 @@
 use super::*;
 
-use gpui::AnimationExt;
 
 impl AppView {
     /// Tracks Ctrl and Ctrl+Shift for link affordances: the hover icon and
@@ -28,6 +27,8 @@ impl Render for AppView {
             self.config.ui.window_shadow,
         );
         log_fps_tick();
+        crate::perf::RedrawCounters::record(&crate::perf::REDRAW.app_view);
+        crate::perf::REDRAW.maybe_log_tick();
         let render_started = std::time::Instant::now();
         let reclaim_frames = self.pending_memory_reclaim.get();
         if reclaim_frames > 0 {
@@ -39,6 +40,7 @@ impl Render for AppView {
                 cx.defer(|_| crate::perf::trim_process_memory());
             }
         }
+        self.reload_btn_bounds.set(None);
         self.window_width_px = f32::from(window.viewport_size().width);
         if self.note_preview.is_some() {
             self.prepare_note_preview(window, cx);
@@ -186,18 +188,22 @@ impl Render for AppView {
         let is_find_field_focused = self.find_bar.is_open
             && (self.find_bar.query.is_focused(window)
                 || self.find_bar.replace.is_focused(window));
-        let is_editor_focused_now = self.focus_handle.is_focused(window)
-            || (!is_title_focused
-                && !is_search_focused
-                && !is_custom_hex_focused
-                && !is_find_field_focused
-                // The inline rename field owns the keyboard, so the editor drops
-                // into its unfocused visuals: dashed current-line frame and a
-                // static muted caret.
-                && !self.bookmark_rename_focus_handle.is_focused(window)
-                && !self.folder_modal_focus_handle.is_focused(window)
-                && !self.folder_context_menu.is_open
-                && self.folder_modal == crate::views::sidebar::FolderModal::None);
+        // While a property input is active the editor must not paint or blink
+        // a second caret alongside it.
+        let is_property_editing = self.properties_state.editing.is_some();
+        let is_editor_focused_now = !is_property_editing
+            && (self.focus_handle.is_focused(window)
+                || (!is_title_focused
+                    && !is_search_focused
+                    && !is_custom_hex_focused
+                    && !is_find_field_focused
+                    // The inline rename field owns the keyboard, so the editor drops
+                    // into its unfocused visuals: dashed current-line frame and a
+                    // static muted caret.
+                    && !self.bookmark_rename_focus_handle.is_focused(window)
+                    && !self.folder_modal_focus_handle.is_focused(window)
+                    && !self.folder_context_menu.is_open
+                    && self.folder_modal == crate::views::sidebar::FolderModal::None));
 
         if !self.editor_is_focused && is_editor_focused_now {
             self.editor_is_focused = true;
@@ -339,10 +345,13 @@ impl Render for AppView {
                 }
             }
         }
-                if self.pending_caption_reveal.is_some() {
+        if self.pending_caption_reveal.is_some() {
             self.pending_caption_reveal = None;
         }
-if let Some(new_scroll) = new_active_scroll {
+        if let Some(new_scroll) = new_active_scroll {
+            // crate::views::app_view::geometry::log_wheel_debug(&format!(
+            //     "RENDER_OVERRIDE new_scroll={new_scroll:.3} old_scroll={curr_scroll:.3}"
+            // ));
             self.set_editor_scroll_top_f64(new_scroll);
         }
         let active_leaf_id = self.state.workspace.active_leaf;
@@ -476,7 +485,7 @@ if let Some(new_scroll) = new_active_scroll {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(theme.bg_app)
+            // Background is painted once by `RootView` to avoid a duplicate full-window alpha-blended quad.
             .font_family(crate::fonts::ui_font_family())
             .text_color(theme.text_primary)
             // The root tracks the app focus handle so keyboard shortcuts still
@@ -1093,6 +1102,7 @@ if let Some(new_scroll) = new_active_scroll {
                     // Left area: Sidebar header column in titlebar (width matches sidebar)
                     .when(!self.sidebar_collapsed, |s| {
                         let (left_sb_w, _) = self.effective_sidebar_widths(f32::from(window.viewport_size().width));
+                        let macos_inset = sidebar_toggle::macos_traffic_light_inset(window);
                         s.child(
                             div()
                                 .relative()
@@ -1119,6 +1129,9 @@ if let Some(new_scroll) = new_active_scroll {
                                         .h(px(line_px))
                                         .bg(theme.border),
                                 )
+                                .when(macos_inset > 0.0, |h| {
+                                    h.child(self.render_macos_traffic_light_area(macos_inset))
+                                })
                                 // 1. Rail header cell (44px) matching the rail below
                                 .child(
                                     div()
@@ -1130,15 +1143,17 @@ if let Some(new_scroll) = new_active_scroll {
                                         .h_full()
                                         .flex_shrink_0()
                                         .pr(px(line_px))
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .top_0()
-                                                .bottom_0()
-                                                .right_0()
-                                                .w(px(line_px))
-                                                .bg(theme.border),
-                                        )
+                                        .when(macos_inset == 0.0, |c| {
+                                            c.child(
+                                                div()
+                                                    .absolute()
+                                                    .top_0()
+                                                    .bottom_0()
+                                                    .right_0()
+                                                    .w(px(line_px))
+                                                    .bg(theme.border),
+                                            )
+                                        })
                                         .child(
                                             self.render_sidebar_toggle_button(
                                                 theme.accent,
@@ -1394,13 +1409,15 @@ if let Some(new_scroll) = new_active_scroll {
                         )
                     })
                     .when(self.sidebar_collapsed, |s| {
+                        let macos_inset = sidebar_toggle::macos_traffic_light_inset(window);
                         s.child(
                             div()
                                 .relative()
                                 .flex()
+                                .flex_row()
                                 .items_center()
                                 .justify_center()
-                                .w(px(44.0))
+                                .w(px(44.0 + macos_inset))
                                 .h_full()
                                 .flex_shrink_0()
                                 .pr(px(line_px))
@@ -1435,12 +1452,23 @@ if let Some(new_scroll) = new_active_scroll {
                                             .bg(theme.accent),
                                     )
                                 })
+                                .when(macos_inset > 0.0, |d| {
+                                    d.child(self.render_macos_traffic_light_area(macos_inset))
+                                })
                                 .child(
-                                    self.render_sidebar_toggle_button(
-                                        theme.text_muted,
-                                        theme,
-                                        cx,
-                                    ),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .flex_1()
+                                        .h_full()
+                                        .child(
+                                            self.render_sidebar_toggle_button(
+                                                theme.text_muted,
+                                                theme,
+                                                cx,
+                                            ),
+                                        ),
                                 ),
                         )
                     })
@@ -1961,18 +1989,49 @@ if let Some(new_scroll) = new_active_scroll {
                                                     this.open_vault_dialog(cx);
                                                 })),
                                         )
-                                        .child(
+                                        .child({
+                                            let hide_static_icon = self.reload_in_flight > 0
+                                                || matches!(
+                                                    self.last_sync_status,
+                                                    Some(crate::sync::SyncStatus::Running(_))
+                                                );
+                                            let bounds_cell = self.reload_btn_bounds.clone();
                                             div()
                                                 .id("btn-reload-vault")
                                                 .p_1()
                                                 .rounded_md()
                                                 .cursor_pointer()
                                                 .hover(|h| h.bg(theme.bg_hover))
-                                                .child(icons::icon(icons::ICON_REFRESH, 13.0, theme.text_muted))
+                                                .child(
+                                                    div()
+                                                        .relative()
+                                                        .w(px(13.0))
+                                                        .h(px(13.0))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(
+                                                            gpui::canvas(
+                                                                move |bounds, _, _| {
+                                                                    bounds_cell.set(Some(bounds));
+                                                                },
+                                                                |_, _, _, _| {},
+                                                            )
+                                                            .absolute()
+                                                            .inset_0(),
+                                                        )
+                                                        .when(!hide_static_icon, |d| {
+                                                            d.child(icons::icon(
+                                                                icons::ICON_REFRESH,
+                                                                13.0,
+                                                                theme.text_muted,
+                                                            ))
+                                                        }),
+                                                )
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.reload_files(window, cx);
-                                                })),
-                                        );
+                                                }))
+                                        });
                                 } else {
                                     footer = footer.child(
                                         div()
@@ -2081,201 +2140,6 @@ if let Some(new_scroll) = new_active_scroll {
                         s.child(self.render_right_resizer(theme, window, cx))
                             .child(self.render_right_sidebar(theme, window, cx))
                     }),
-            )
-            // ================= FOOTER / STATUS BAR =================
-            .child(
-                div()
-                    .id("app-status-bar")
-                    .relative()
-                    .flex()
-                    .flex_shrink_0()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .h(px(28.0))
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .pt(px(line_px))
-                    .px_4()
-                    .bg(theme.bg_sidebar)
-                    .child(
-                        div()
-                            .id("status-bar-top-border")
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(line_px))
-                            .bg(theme.border),
-                    )
-                    .when_some(active_frame.filter(|m| m.touches_bottom), |d, m| {
-                        let has_left_edge = !m.touches_left
-                            || !self.sidebar_collapsed
-                            || self.state.session.ribbon_visible;
-                        let seg_left = if has_left_edge {
-                            (m.left_w + m.x0 - m.div_len).max(0.0)
-                        } else {
-                            0.0
-                        };
-                        let seg_right = if !m.touches_right || !self.right_sidebar_collapsed {
-                            (m.left_w + m.x1 + m.div_len).min(m.win_w)
-                        } else {
-                            m.win_w
-                        };
-                        d.child(
-                            div()
-                                .id("status-bar-active-border")
-                                .absolute()
-                                .top_0()
-                                .left(px(seg_left))
-                                .w(px((seg_right - seg_left).max(0.0)))
-                                .h(px(line_px))
-                                .bg(theme.accent),
-                        )
-                    })
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child({
-                        let dictation = self.dictation_status_text();
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(if dictation.is_some() { theme.accent } else { theme.text_muted })
-                            .child(dictation.unwrap_or_else(|| self.state.status_text.clone()))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .gap_4()
-                            .items_center()
-                            // Live sync pass sits before the index chip: the
-                            // user sees what the toolbar button started, and
-                            // the spinner disappears when the pass settles.
-                            .when_some(self.sync_status_bar(), |s, (icon, label, spinning)| {
-                                let icon = icons::icon(icon, 12.0, theme.text_muted);
-                                // Only a running pass spins. Static states (offline,
-                                // failed, unsynced, login) keep a still icon: a spinning
-                                // warning triangle reads as "still working" and forced a
-                                // full-window redraw for as long as the state lasted.
-                                let icon = if spinning {
-                                    icon.with_animation(
-                                        SharedString::from("sync-status-spinner"),
-                                        gpui::Animation::new(Duration::from_millis(900)).repeat(),
-                                        |icon, delta| {
-                                            icon.with_transformation(gpui::Transformation::rotate(
-                                                gpui::radians(delta * std::f32::consts::TAU),
-                                            ))
-                                        },
-                                    )
-                                    .into_any_element()
-                                } else {
-                                    icon.into_any_element()
-                                };
-                                s.child(
-                                    div()
-                                        .id("status-sync")
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .text_color(theme.text_muted)
-                                        .child(
-                                            div()
-                                                .w(px(14.0))
-                                                .h(px(14.0))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(icon),
-                                        )
-                                        .child(
-                                            div()
-                                                .max_w(px(320.0))
-                                                .truncate()
-                                                .child(label),
-                                        )
-                                )
-                            })
-                            // Index status chip, ALWAYS visible with a vault
-                            // open: "Indexing NN%" while the background build
-                            // runs, "Index ready" afterwards — so "is it
-                            // done counting?" has a standing answer, not one
-                            // that disappears with the build. Click copies
-                            // the persisted-index path and prints it in the
-                            // status text (a tooltip would need its own view;
-                            // this is the lightweight route).
-                            .when(self.state.workspace_path.is_some(), |s| {
-                                let chip_label =
-                                    match self.state.search_worker.build_progress() {
-                                        Some(pct) => format!(
-                                            "{} {}",
-                                            self.t("search.indexing"),
-                                            pct
-                                        ),
-                                        None => self.t("search.index_ready").to_string(),
-                                    };
-                                s.child(
-                                    div()
-                                        .id("status-index")
-                                        .cursor_pointer()
-                                        .hover(|h| h.text_color(theme.text_secondary))
-                                        .child(chip_label)
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            if let Some(path) =
-                                                this.state.search_worker.index_file_path()
-                                            {
-                                                let shown = path.display().to_string();
-                                                cx.write_to_clipboard(
-                                                    gpui::ClipboardItem::new_string(
-                                                        shown.clone(),
-                                                    ),
-                                                );
-                                                let msg = this.t_fmt(
-                                                    "search.index_copied",
-                                                    &[&shown],
-                                                );
-                                                this.push_notification(
-                                                    crate::views::notification::NotificationType::Info,
-                                                    None,
-                                                    msg,
-                                                    Some(3000),
-                                                    cx,
-                                                );
-                                                cx.notify();
-                                            }
-                                        })),
-                                )
-                            })
-                            .when_some(self.state.active_document(), |s, doc| {
-                                use crate::state::TextStats;
-                                let stats_label = match doc.text_stats() {
-                                    TextStats::Exact { words, chars } => format!("{}w • {}c", words, chars),
-                                    TextStats::Large { bytes } => {
-                                        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-                                    }
-                                };
-                                s.child(
-                                    div()
-                                        .id("status-text-stats")
-                                        .child(stats_label),
-                                )
-                            })
-                            .when_some(self.state.active_view_and_doc(), |s, (view, doc)| {
-                                let (line, col) = view.line_col(doc);
-                                s.child(format!("Ln {}, Col {}", line + 1, col + 1))
-                            })
-                            .children(self.state.status_bar.all().into_iter().map(|item| {
-                                div()
-                                    .id(gpui::SharedString::from(item.id.clone()))
-                                    .child(item.text)
-                            }))
-                            .child(self.render_note_width_slider(theme, cx))
-                            .child(format!("{} FPS", crate::perf::live_fps())),
-                    ),
             )
             // ================= TABS POPUP (Obsidian-style switcher) =================
             .when_some(self.tabs_popup.clone(), |d, popup| {
@@ -2679,12 +2543,6 @@ if let Some(new_scroll) = new_active_scroll {
                 .absolute()
                 .size_0()
             })
-            // The client area covers the whole window, so a restored window has
-            // no visible edge against the desktop. One hairline frame marks the
-            // boundary the resize bands already use.
-            .when(!is_maximized && self.config.ui.window_border, |d| {
-                d.child(crate::window_ops::window_border_overlay(theme.border, line_px))
-            })
             .when_some(active_frame, |mut d, m| {
                 let edges = [
                     (
@@ -2710,7 +2568,7 @@ if let Some(new_scroll) = new_active_scroll {
                     let mut stripe = div().id(id).absolute().w(px(line_px)).top(px(top_y)).bg(theme.accent);
                     stripe = if is_right { stripe.right_0() } else { stripe.left_0() };
                     stripe = if m.touches_bottom {
-                        stripe.bottom(px((28.0 - m.div_len).max(0.0)))
+                        stripe.bottom_0()
                     } else {
                         stripe.h(px((38.0 + m.body_y1 + m.div_len - top_y).max(0.0)))
                     };

@@ -398,3 +398,73 @@
         assert_eq!(final_state, Some(whole.state()));
         assert_eq!(expected.len(), lines.len());
     }
+
+    #[test]
+    fn hint_resolves_mid_document_and_respects_truncation() {
+        let mut text = String::new();
+        for i in 0..200 {
+            text.push_str(&format!("line {i}\n"));
+        }
+        text.push_str("```rust\n");
+        text.push_str("let x = 1;\n");
+        text.push_str("```\n");
+        text.push_str("after\n");
+        let rope = crop::Rope::from(text.as_str());
+
+        let mut checkpoints = CodeCheckpoints::new();
+        assert_eq!(checkpoints.scanned_lines(), 0);
+        assert!(checkpoints.state_at_rope(&rope, 201).is_none());
+
+        // Seed a hint at line 195 (outside any fence, block_id = 7).
+        checkpoints.set_hint(
+            195,
+            CodeScanState {
+                in_code_block: false,
+                block_id: 7,
+            },
+        );
+        // Before the hint: still unknown.
+        assert!(checkpoints.state_at_rope(&rope, 194).is_none());
+        // Exact hint line: immediate hit.
+        assert_eq!(
+            checkpoints.state_at_rope(&rope, 195),
+            Some(CodeScanState {
+                in_code_block: false,
+                block_id: 7,
+            })
+        );
+        // Roll forward past opening fence at line 200: inside block 7.
+        assert_eq!(
+            checkpoints.state_at_rope(&rope, 201),
+            Some(CodeScanState {
+                in_code_block: true,
+                block_id: 7,
+            })
+        );
+        // Roll forward past closing fence at line 202: outside, block_id = 8.
+        assert_eq!(
+            checkpoints.state_at_rope(&rope, 203),
+            Some(CodeScanState {
+                in_code_block: false,
+                block_id: 8,
+            })
+        );
+        assert_eq!(
+            checkpoints.best_checkpoint_at_or_before(203),
+            Some((
+                195,
+                CodeScanState {
+                    in_code_block: false,
+                    block_id: 7,
+                }
+            ))
+        );
+
+        // Edit after the hint keeps it intact.
+        checkpoints.truncate_to(201);
+        assert!(checkpoints.state_at_rope(&rope, 201).is_some());
+
+        // Edit before the hint drops it.
+        checkpoints.truncate_to(100);
+        assert!(checkpoints.state_at_rope(&rope, 201).is_none());
+    }

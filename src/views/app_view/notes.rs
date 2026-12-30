@@ -170,9 +170,8 @@ impl AppView {
         self.open_or_create_daily_note_at(now, true, window, cx);
     }
 
-    /// Opens or creates the daily note for a specific calendar `date`.
-    /// When `date` is today, behaves like [`open_daily_note`]; other dates
-    /// open without appending a timestamp entry.
+    /// Opens or creates the daily note for a specific calendar `date` without
+    /// inserting or appending a timestamp heading.
     pub(crate) fn open_or_create_daily_note_for_date(
         &mut self,
         date: time::Date,
@@ -181,8 +180,7 @@ impl AppView {
     ) {
         let now = time::OffsetDateTime::now_local()
             .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-        let is_today = date == now.date();
-        self.open_or_create_daily_note_at(now.replace_date(date), is_today, window, cx);
+        self.open_or_create_daily_note_at(now.replace_date(date), false, window, cx);
     }
 
     /// Opens an existing daily note for today and appends a new timestamp entry

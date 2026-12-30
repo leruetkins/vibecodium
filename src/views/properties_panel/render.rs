@@ -120,6 +120,7 @@ impl AppView {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        crate::perf::RedrawCounters::record(&crate::perf::REDRAW.properties_panel);
         if self.source_mode {
             self.properties_state.panel_heights.borrow_mut().remove(&lid_tag);
             self.properties_state.expanded_panel_heights.borrow_mut().remove(&lid_tag);
@@ -161,7 +162,7 @@ impl AppView {
                         .get(&lid_tag)
                         .copied()
                         .unwrap_or(0.0);
-                    if (measured - prev).abs() > 0.5 {
+                    if prev <= 0.5 || (measured - prev).abs() > 1.0 {
                         this.properties_state
                             .panel_heights
                             .borrow_mut()
@@ -176,18 +177,18 @@ impl AppView {
                             .get(&lid_tag)
                             .copied()
                             .unwrap_or(0.0);
-                        if (measured - prev_expanded).abs() > 0.5 {
+                        if prev_expanded <= 0.5 || (measured - prev_expanded).abs() > 1.0 {
                             this.properties_state
                                 .expanded_panel_heights
                                 .borrow_mut()
                                 .insert(lid_tag, measured);
+                            if measured > 0.5 {
+                                this.properties_state
+                                    .doc_expanded_panel_heights
+                                    .borrow_mut()
+                                    .insert(doc_id, measured);
+                            }
                             changed = true;
-                        }
-                        if measured > 0.5 {
-                            this.properties_state
-                                .doc_expanded_panel_heights
-                                .borrow_mut()
-                                .insert(doc_id, measured);
                         }
                     }
                     if changed {

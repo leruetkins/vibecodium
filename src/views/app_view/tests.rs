@@ -653,6 +653,7 @@
                                 "test-row",
                                 None,
                                 typography.base_font_size,
+                                None,
                             );
                             root = root.child(
                                 div()
@@ -3047,6 +3048,7 @@ fn table_header_and_body_seam_has_no_gap_or_clipping() {
                             "seam",
                             None,
                             typography.base_font_size,
+                            None,
                         );
                         let log_inner = self.log.clone();
                         row_inner = row_inner.child(
@@ -3274,6 +3276,7 @@ fn wide_table_reserves_scrollbar_below_add_row_strip() {
                     "wide",
                     None,
                     typography.base_font_size,
+                    None,
                 );
                 let log_cells = self.log.clone();
                 row_inner = row_inner.child(
@@ -3972,6 +3975,178 @@ fn switching_splits_keeps_the_inactive_big_note_at_its_line() {
                 "active line should be centered after tab click: row center {screen_center:.1} vs viewport center {:.1}",
                 f64::from(viewport_h) * 0.5
             );
+        });
+        cx.quit();
+    });
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+/// Measures which UI regions re-render during sync spinner animation frames
+/// and measures per-frame `window.draw()` CPU time.
+#[test]
+fn sync_spinner_redraw_audit() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "aquilum-redraw-audit-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    std::fs::create_dir_all(temp_root.join("FolderA")).expect("create FolderA");
+    std::fs::create_dir_all(temp_root.join("FolderB")).expect("create FolderB");
+    for i in 0..25usize {
+        let dir = if i % 2 == 0 { "FolderA" } else { "FolderB" };
+        std::fs::write(
+            temp_root.join(dir).join(format!("note_{i:02}.md")),
+            format!("# Note {i}\n\nBody paragraph {i}.\n"),
+        )
+        .expect("write filler note");
+    }
+    let mut main_note = String::from(
+        "---\ntitle: Audit Note\ntags: [perf, gpui, audit]\nstatus: active\nauthor: test\n---\n\n# Redraw Audit\n\n",
+    );
+    for i in 0..200usize {
+        main_note.push_str(&format!(
+            "Line {i}: paragraph with **bold**, *italic*, and `inline_code`.\n"
+        ));
+    }
+    let main_path = temp_root.join("audit.md");
+    std::fs::write(&main_path, main_note).expect("write audit note");
+
+    let vault_for_run = temp_root.clone();
+    let main_for_run = main_path.clone();
+    gpui::Application::new().run(move |cx: &mut gpui::App| {
+        crate::fonts::register_embedded_fonts(cx);
+        let opts = gpui::WindowOptions {
+            show: false,
+            focus: false,
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(1200.0), px(900.0)),
+            ))),
+            ..Default::default()
+        };
+        let handle = cx
+            .open_window(opts, |_window, cx| {
+                let app = cx.new(|cx| AppView::new(cx, Some(vault_for_run.clone())));
+                cx.new(|cx| RootView::new(app, cx))
+            })
+            .expect("open redraw audit window");
+
+        let _ = cx.update_window(handle.into(), |root, window, cx| {
+            let root_entity = root.downcast::<RootView>().expect("root view is RootView");
+            let (app_entity, sync_entity) = root_entity.read_with(cx, |r, _| {
+                (r.app.clone(), r.sync_indicator.clone())
+            });
+            app_entity.update(cx, |view, cx| {
+                view.sidebar_collapsed = false;
+                view.right_sidebar_collapsed = false;
+                view.outline.open = true;
+                view.outline.panel = crate::views::right_sidebar::RightSidebarPanel::Properties;
+                view.state.open_note(main_for_run.clone());
+                view.last_sync_status = Some(crate::sync::SyncStatus::Running(
+                    crate::sync::progress::Progress {
+                        done: 3,
+                        total: 100,
+                        ..Default::default()
+                    },
+                ));
+                let bar = view.sync_status_bar();
+                sync_entity.update(cx, |ind, cx| ind.set_status(bar, cx));
+                cx.notify();
+            });
+
+            // Warm-up frames so bounds, scroll metrics, and layout caches settle.
+            for _ in 0..4 {
+                let _ = window.draw(cx);
+            }
+
+            // A) Spinner animation frames: only SyncIndicatorView (and thin RootView/status bar) may render.
+            let _ = crate::perf::REDRAW.snapshot_and_reset();
+            let frames = 20usize;
+            let mut draw_us = Vec::with_capacity(frames);
+            for _ in 0..frames {
+                cx.notify(sync_entity.entity_id());
+                let t0 = std::time::Instant::now();
+                let _ = window.draw(cx);
+                draw_us.push(t0.elapsed().as_micros() as f64);
+            }
+            let snap = crate::perf::REDRAW.snapshot_and_reset();
+            draw_us.sort_by(f64::total_cmp);
+            let p50 = draw_us[draw_us.len() / 2];
+            let p95 = draw_us[(draw_us.len() * 95) / 100];
+            let mean = draw_us.iter().sum::<f64>() / draw_us.len() as f64;
+            eprintln!(
+                "[AFTER sync_spinner_redraw_audit] frames={frames} draw_us(mean={mean:.0} p50={p50:.0} p95={p95:.0}) counts={snap:?}"
+            );
+            assert_eq!(snap.sync_indicator, frames as u64, "spinner must render on every frame: {snap:?}");
+            assert_eq!(snap.app_view, 0, "spinner must NOT re-render AppView: {snap:?}");
+            assert_eq!(snap.sidebar_tree, 0, "spinner must NOT re-render sidebar tree: {snap:?}");
+            assert_eq!(snap.workspace_node, 0, "spinner must NOT re-render workspace node: {snap:?}");
+            assert_eq!(snap.central_editor, 0, "spinner must NOT re-render central editor: {snap:?}");
+            assert_eq!(snap.properties_panel, 0, "spinner must NOT re-render properties panel: {snap:?}");
+            assert_eq!(snap.right_sidebar, 0, "spinner must NOT re-render right sidebar: {snap:?}");
+            let reload_bounds = app_entity.read(cx).reload_btn_bounds.get();
+            assert!(
+                reload_bounds.is_some(),
+                "sidebar reload icon slot must record bounds for the RootView overlay"
+            );
+
+            // A2) Local reload-button spin alone also keeps AppView & sidebar cached.
+            let _ = crate::perf::REDRAW.snapshot_and_reset();
+            sync_entity.update(cx, |ind, cx| {
+                ind.set_status(None, cx);
+                ind.set_reloading(true, cx);
+            });
+            for _ in 0..5 {
+                cx.notify(sync_entity.entity_id());
+                let _ = window.draw(cx);
+            }
+            let snap_reload = crate::perf::REDRAW.snapshot_and_reset();
+            assert_eq!(snap_reload.app_view, 0, "reload overlay must NOT re-render AppView: {snap_reload:?}");
+            assert_eq!(snap_reload.sidebar_tree, 0, "reload overlay must NOT re-render sidebar tree: {snap_reload:?}");
+            assert!(sync_entity.read(cx).is_animating(), "reload flag must drive shared spinner clock");
+            sync_entity.update(cx, |ind, cx| ind.set_reloading(false, cx));
+            assert!(!sync_entity.read(cx).is_animating(), "clearing reload flag must stop animation");
+
+            // B) Progress label update (3/100 -> 4/100) through SyncIndicatorView stays isolated.
+            let _ = crate::perf::REDRAW.snapshot_and_reset();
+            app_entity.update(cx, |view, cx| {
+                view.last_sync_status = Some(crate::sync::SyncStatus::Running(
+                    crate::sync::progress::Progress {
+                        done: 4,
+                        total: 100,
+                        ..Default::default()
+                    },
+                ));
+                let bar = view.sync_status_bar();
+                sync_entity.update(cx, |ind, cx| ind.set_status(bar, cx));
+            });
+            let _ = window.draw(cx);
+            let snap_prog = crate::perf::REDRAW.snapshot_and_reset();
+            assert_eq!(snap_prog.sync_indicator, 1, "progress update renders indicator: {snap_prog:?}");
+            assert_eq!(snap_prog.app_view, 0, "progress update must NOT re-render AppView: {snap_prog:?}");
+            assert_eq!(snap_prog.sidebar_tree, 0, "progress update must NOT re-render tree: {snap_prog:?}");
+            assert_eq!(snap_prog.central_editor, 0, "progress update must NOT re-render editor: {snap_prog:?}");
+            assert_eq!(snap_prog.properties_panel, 0, "progress update must NOT re-render properties: {snap_prog:?}");
+
+            // C) Stopping the pass stops the spinner flag immediately.
+            app_entity.update(cx, |view, cx| {
+                view.last_sync_status = Some(crate::sync::SyncStatus::Offline);
+                let bar = view.sync_status_bar();
+                sync_entity.update(cx, |ind, cx| ind.set_status(bar, cx));
+            });
+            assert!(!sync_entity.read(cx).is_spinning(), "Offline status must not spin");
+            sync_entity.update(cx, |ind, cx| ind.set_status(None, cx));
+            assert!(!sync_entity.read(cx).is_spinning(), "Cleared status must not spin");
+
+            // D) Normal AppView notification still redraws AppView, editor, and status bar.
+            let _ = crate::perf::REDRAW.snapshot_and_reset();
+            cx.notify(app_entity.entity_id());
+            let _ = window.draw(cx);
+            let snap_app = crate::perf::REDRAW.snapshot_and_reset();
+            assert_eq!(snap_app.app_view, 1, "AppView notify must re-render AppView: {snap_app:?}");
+            assert_eq!(snap_app.central_editor, 1, "AppView notify must re-render editor: {snap_app:?}");
+            assert_eq!(snap_app.root_view, 1, "AppView notify must re-render RootView: {snap_app:?}");
+            assert_eq!(snap_app.status_bar, 1, "AppView notify must refresh status bar: {snap_app:?}");
         });
         cx.quit();
     });

@@ -60,21 +60,18 @@ pub fn candidates(
     }
 
     // Per query term: path → summed body counts over exact + prefix variants,
-    // the path's page postings for BM25, and paths matching the exact term.
-    let mut per_term: Vec<(BTreeMap<u32, usize>, Vec<PostingRef>, HashSet<u32>)> = Vec::new();
+    // path → page postings for BM25, and paths matching the exact term.
+    let mut per_term: Vec<(
+        BTreeMap<u32, usize>,
+        BTreeMap<u32, Vec<PostingRef>>,
+        HashSet<u32>,
+        usize,
+    )> = Vec::new();
     for term in &folded {
         let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
-        let mut page_postings: Vec<PostingRef> = Vec::new();
+        let mut page_postings: BTreeMap<u32, Vec<PostingRef>> = BTreeMap::new();
+        let mut df = 0usize;
         let mut exact: HashSet<u32> = HashSet::new();
-        let add = |p: &crate::search::index::Posting,
-                       counts: &mut BTreeMap<u32, usize>,
-                       page_postings: &mut Vec<PostingRef>| {
-            *counts.entry(doc_path_ix(p.doc)).or_insert(0) += p.counts[2] as usize;
-            page_postings.push(PostingRef {
-                doc: p.doc,
-                counts: p.counts,
-            });
-        };
         // The prefix pass already includes the exact term (`range(prefix..)`
         // starts at it), so counts come from the prefix pass alone and the
         // exact pass only marks which paths matched the term itself.
@@ -84,17 +81,23 @@ pub fn candidates(
             }
         }
         for p in index.postings_with_prefix(term, MAX_POSTINGS_PER_TERM) {
-            add(&p, &mut counts, &mut page_postings);
+            let path_ix = doc_path_ix(p.doc);
+            *counts.entry(path_ix).or_insert(0) += p.counts[2] as usize;
+            page_postings.entry(path_ix).or_default().push(PostingRef {
+                doc: p.doc,
+                counts: p.counts,
+            });
+            df += 1;
         }
         if counts.is_empty() {
             return Vec::new();
         }
-        per_term.push((counts, page_postings, exact));
+        per_term.push((counts, page_postings, exact, df));
     }
 
     // Intersect: only paths present in every term's candidate map survive.
     let mut paths: HashSet<u32> = per_term[0].0.keys().copied().collect();
-    for (map, _, _) in per_term.iter().skip(1) {
+    for (map, _, _, _) in per_term.iter().skip(1) {
         paths.retain(|p| map.contains_key(p));
     }
     if paths.is_empty() {
@@ -119,24 +122,26 @@ pub fn candidates(
         .map(|path_ix| {
             let mut score = 0.0f32;
             let mut count = 0usize;
-            for (map, page_postings, exact) in per_term.iter() {
+            for (map, page_postings, exact, df) in per_term.iter() {
                 count += map[&path_ix];
                 // A multi-page note is ranked by its densest page: score each
                 // contributing page and take the best (the reference groups
                 // per-document scores to a note the same way).
                 let mut best = 0.0f32;
-                for pr in page_postings.iter().filter(|p| doc_path_ix(p.doc) == path_ix) {
-                    let lens = index.page_lengths(pr.doc).unwrap_or([0; 3]);
-                    let s = bm25.score_term(
-                        pr.counts,
-                        lens,
-                        avg,
-                        pages_total,
-                        page_postings.len(),
-                        exact.contains(&path_ix),
-                    );
-                    if s > best {
-                        best = s;
+                if let Some(prs) = page_postings.get(&path_ix) {
+                    for pr in prs {
+                        let lens = index.page_lengths(pr.doc).unwrap_or([0; 3]);
+                        let s = bm25.score_term(
+                            pr.counts,
+                            lens,
+                            avg,
+                            pages_total,
+                            *df,
+                            exact.contains(&path_ix),
+                        );
+                        if s > best {
+                            best = s;
+                        }
                     }
                 }
                 score += best;

@@ -51,6 +51,7 @@ pub(crate) struct Callbacks {
     should_close: Option<Box<dyn FnMut() -> bool>>,
     close: Option<Box<dyn FnOnce()>>,
     appearance_changed: Option<Box<dyn FnMut()>>,
+    hit_test_window_control: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
 }
 
 struct RawWindow {
@@ -748,6 +749,37 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    pub(crate) fn is_fullscreen(&self) -> bool {
+        self.state.borrow().fullscreen
+    }
+
+    /// Runs the registered window-control hit test at the current cursor position.
+    pub(crate) fn window_control_at_cursor(&self) -> Option<WindowControlArea> {
+        let Some(mut callback) = self.callbacks.borrow_mut().hit_test_window_control.take() else {
+            return None;
+        };
+        let area = callback();
+        self.callbacks.borrow_mut().hit_test_window_control = Some(callback);
+        area
+    }
+
+    /// Toggles the maximized state via `xdg_toplevel`.
+    pub(crate) fn toggle_maximized(&self) {
+        let state = self.state.borrow();
+        if !state.maximized {
+            state.toplevel.set_maximized();
+        } else {
+            state.toplevel.unset_maximized();
+        }
+    }
+
+    /// Requests an interactive compositor-driven move using the last press serial.
+    pub(crate) fn start_window_move(&self) {
+        let state = self.state.borrow();
+        let serial = state.client.get_serial(SerialKind::MousePress);
+        state.toplevel._move(&state.globals.seat, serial);
+    }
+
     pub fn set_appearance(&mut self, appearance: WindowAppearance) {
         self.state.borrow_mut().appearance = appearance;
 
@@ -1010,7 +1042,8 @@ impl PlatformWindow for WaylandWindow {
         self.0.callbacks.borrow_mut().close = Some(callback);
     }
 
-    fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
+    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
+        self.0.callbacks.borrow_mut().hit_test_window_control = Some(callback);
     }
 
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {

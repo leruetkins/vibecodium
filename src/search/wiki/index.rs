@@ -167,6 +167,18 @@ impl WikiIndex {
         VaultTargets::from_rel_paths(stored)
     }
 
+    pub(crate) fn node_link_counts(&self, node_id: &str) -> (usize, usize) {
+        self.repository()
+            .and_then(|read| read.link_counts(node_id).ok())
+            .unwrap_or((0, 0))
+    }
+
+    pub(crate) fn pages_linking_to(&self, target_path: &str) -> Vec<String> {
+        self.repository()
+            .and_then(|read| read.pages_linking_to(target_path).ok())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn graph_data(&self) -> GraphData {
         let Some(read) = self.repository() else {
             return GraphData::default();

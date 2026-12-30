@@ -4,6 +4,24 @@ use super::*;
 /// a window drag instead of a click.
 const DRAG_THRESHOLD_PX: f64 = 3.0;
 
+/// Leading titlebar width reserved for macOS window controls (traffic lights)
+/// before the left sidebar toggle button.
+pub(super) const MACOS_TRAFFIC_LIGHT_AREA_WIDTH: f32 = 76.0;
+
+/// Returns the leading titlebar inset reserved for macOS traffic lights.
+pub(super) fn traffic_light_inset_for_platform(is_macos: bool, is_fullscreen: bool) -> f32 {
+    if is_macos && !is_fullscreen {
+        MACOS_TRAFFIC_LIGHT_AREA_WIDTH
+    } else {
+        0.0
+    }
+}
+
+/// Returns the leading titlebar inset for the current platform and window state.
+pub(crate) fn macos_traffic_light_inset(window: &Window) -> f32 {
+    traffic_light_inset_for_platform(cfg!(target_os = "macos"), window.is_fullscreen())
+}
+
 /// True when a press that began at `origin` has moved far enough to count as
 /// a window drag rather than a click.
 fn is_window_drag(origin: gpui::Point<Pixels>, current: gpui::Point<Pixels>) -> bool {
@@ -11,6 +29,20 @@ fn is_window_drag(origin: gpui::Point<Pixels>, current: gpui::Point<Pixels>) -> 
 }
 
 impl AppView {
+    /// Empty draggable titlebar area reserved for native macOS traffic-light
+    /// buttons (close, minimize, zoom) before the left sidebar toggle button.
+    pub(super) fn render_macos_traffic_light_area(&self, width: f32) -> impl IntoElement {
+        div()
+            .id("macos-traffic-light-area")
+            .w(px(width))
+            .h_full()
+            .flex_shrink_0()
+            .window_control_area(WindowControlArea::Drag)
+            // `occlude()` keeps the tracked root out of the hit test here so
+            // empty space around the traffic lights still drags the window.
+            .occlude()
+    }
+
     /// Rail button in the titlebar: left click toggles the sidebar, right
     /// click pins the window, dragging moves the window.
     pub(super) fn render_sidebar_toggle_button(

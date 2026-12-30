@@ -35,6 +35,8 @@ pub use inline::*;
 pub use list::*;
 pub use quote::*;
 pub use syntax_spans::*;
+// Re-exported for the shared `search/tokenize.rs` include.
+pub use crate::properties::{parse as parse_frontmatter, PropertyType};
 
 // The shared grammar/quote sources refer to `gpui::Rgba` and to the desktop
 // color helper. Both exist as crate-local shims here; the mobile core never

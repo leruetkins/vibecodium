@@ -3,9 +3,13 @@ package md.vibecodium.mobile.ui
 import android.graphics.Typeface
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -27,6 +31,19 @@ val LocalVibecodiumPalette = staticCompositionLocalOf { defaultDark() }
 private val DefaultDarkScheme: ColorScheme by lazy { ThemePalette.defaultDark().colorScheme() }
 private val DefaultLightScheme: ColorScheme by lazy { ThemePalette.defaultLight().colorScheme() }
 
+// Disable the hover state layer globally so a hovering stylus never highlights
+// buttons or dropdown items before touching the screen.
+@OptIn(ExperimentalMaterial3Api::class)
+private val NoHoverRippleConfiguration = RippleConfiguration(
+    rippleAlpha = RippleAlpha(
+        draggedAlpha = 0.16f,
+        focusedAlpha = 0.10f,
+        hoveredAlpha = 0f,
+        pressedAlpha = 0.10f,
+    ),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VibecodiumTheme(palette: ThemePalette, content: @Composable () -> Unit) {
     val isDefaultDark = palette === ThemePalette.defaultDark()
@@ -60,6 +77,7 @@ fun VibecodiumTheme(palette: ThemePalette, content: @Composable () -> Unit) {
         LocalVibecodiumPalette provides palette,
         LocalCodeColors provides palette.codeColors,
         LocalContentColor provides palette.text,
+        LocalRippleConfiguration provides NoHoverRippleConfiguration,
         LocalTextSelectionColors provides TextSelectionColors(
             handleColor = palette.accent,
             backgroundColor = palette.selection,

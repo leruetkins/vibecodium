@@ -105,7 +105,11 @@ fn main() {
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("Vibecodium".into()),
                         appears_transparent: true,
-                        traffic_light_position: None,
+                        traffic_light_position: if cfg!(target_os = "macos") {
+                            Some(gpui::point(gpui::px(12.0), gpui::px(12.0)))
+                        } else {
+                            None
+                        },
                     }),
                     window_decorations: Some(WindowDecorations::Client),
                     window_min_size: Some(gpui::size(gpui::px(420.0), gpui::px(320.0))),
@@ -206,7 +210,7 @@ fn main() {
                         }
                         true
                     });
-                    view
+                    cx.new(|cx| views::app_view::RootView::new(view.clone(), cx))
                 },
             )
             .unwrap();

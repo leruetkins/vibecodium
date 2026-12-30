@@ -335,3 +335,65 @@ fn find_term_ranges(text: &str, terms: &[String]) -> Vec<(usize, usize)> {
         let lines: Vec<usize> = hits[0].matches.iter().map(|m| m.line).collect();
         assert_eq!(lines, vec![1, 3]);
     }
+
+    #[test]
+    fn tag_op_matches_frontmatter_and_ignores_other_keys() {
+        let dir = tmp_dir("tag_fm");
+        let tagged_list = write_tmp(
+            &dir,
+            "list.md",
+            "---\ntags:\n  - rust\n  - notes\n---\nplain body without hash\n",
+        );
+        let tagged_inline = write_tmp(
+            &dir,
+            "inline.md",
+            "---\ntags: [\"#Rust\", dev]\n---\nplain body\n",
+        );
+        let not_tagged = write_tmp(
+            &dir,
+            "other.md",
+            "---\ntitle: rust\naliases: [rust]\n---\njust plain rust\n",
+        );
+        let files = vec![tagged_list.clone(), tagged_inline.clone(), not_tagged];
+        let hits = search_opts(&files, "tag:#rust", false, None);
+        let paths: Vec<PathBuf> = hits.iter().map(|h| h.path.clone()).collect();
+        assert!(paths.contains(&tagged_list), "list frontmatter tag must match");
+        assert!(paths.contains(&tagged_inline), "inline frontmatter tag must match");
+        assert_eq!(hits.len(), 2, "non-tag frontmatter keys and plain words must not match");
+
+        let list_hit = hits.iter().find(|h| h.path == tagged_list).unwrap();
+        assert_eq!(list_hit.matches.len(), 1);
+        assert_eq!(list_hit.matches[0].line, 3);
+        let list_body = std::fs::read_to_string(&tagged_list).unwrap();
+        let m = &list_hit.matches[0];
+        assert_eq!(&list_body[m.offset..m.offset + m.length], "rust");
+
+        // Multi-tag query across separate YAML list lines must still match and list both rows.
+        let multi = search_opts(&[tagged_list.clone()], "tag: rust notes", false, None);
+        assert_eq!(multi.len(), 1);
+        let lines: Vec<usize> = multi[0].matches.iter().map(|m| m.line).collect();
+        assert_eq!(lines, vec![3, 4]);
+    }
+
+    #[test]
+    fn tag_op_anchors_match_on_hash_tag_not_plain_word() {
+        let dir = tmp_dir("tag_anchor");
+        let content = "using rust daily with #rust in prod\n";
+        let f = write_tmp(&dir, "a.md", content);
+        let hits = search_opts(&[f.clone()], "tag:rust", false, None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].match_count, 1, "plain word must not inflate count");
+        let m = &hits[0].matches[0];
+        assert_eq!(&content[m.offset..m.offset + m.length], "#rust");
+    }
+
+    #[test]
+    fn tag_op_case_sensitive_checks_frontmatter_and_body() {
+        let dir = tmp_dir("tag_cs");
+        let upper = write_tmp(&dir, "upper.md", "---\ntags: [Rust]\n---\n");
+        let lower = write_tmp(&dir, "lower.md", "---\ntags: [rust]\n---\n");
+        let files = vec![upper, lower.clone()];
+        let strict = search_opts(&files, "tag:rust", true, None);
+        assert_eq!(strict.len(), 1);
+        assert_eq!(strict[0].path, lower);
+    }

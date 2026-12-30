@@ -75,6 +75,11 @@ pub struct SidebarSearchState {
     pub results: Vec<crate::views::goto_search::GotoResult>,
     /// The query the current `results` answer (highlights follow it while a
     /// newer query is in flight — see `SearchDialogState::results_query`).
+    /// The full raw query last sent to the search worker (including operator
+    /// prefixes like `tag:`). Paired with `panel_search_seq`: when the matching
+    /// reply lands, `results_query` adopts this instead of the worker's
+    /// prefix-stripped `reply.query`.
+    pub pending_query: String,
     pub results_query: String,
     /// Keyboard/mouse cursor over the results. `None` until the user moves
     /// with arrows or hovers — unlike the Go to file dialog, a fresh result
@@ -99,6 +104,7 @@ impl Default for SidebarSearchState {
             scroll_x: Rc::new(Cell::new(0.0)),
             blink: BlinkManager::new(),
             results: Vec::new(),
+            pending_query: String::new(),
             results_query: String::new(),
             selected_ix: None,
             collapsed: HashSet::new(),
@@ -182,12 +188,15 @@ impl AppView {
         if raw.is_empty() {
             self.panel_search_seq += 1;
             self.sidebar_search.results.clear();
+            self.sidebar_search.pending_query.clear();
+            self.sidebar_search.results_query.clear();
             self.sidebar_search.selected_ix = None;
             self.set_panel_scroll_top(0.0);
             return;
         }
         let (op, rest) = parse_search_op(&raw);
         self.panel_search_seq += 1;
+        self.sidebar_search.pending_query = raw.clone();
         self.state.search_worker.ask(SearchRequest {
             consumer: SearchConsumer::Panel,
             seq: self.panel_search_seq,
@@ -660,6 +669,44 @@ fn panel_word_range_at(text: &str, pos: usize) -> (usize, usize) {
     (start, end)
 }
 
+fn tag_highlight_terms_cased(query: &str, case_sensitive: bool) -> (Vec<String>, Vec<String>) {
+    let mut hash_terms = Vec::new();
+    let mut bare_terms = Vec::new();
+    for part in query.split_whitespace() {
+        let bare = part.trim_start_matches('#');
+        if bare.is_empty() {
+            continue;
+        }
+        let norm = if case_sensitive {
+            bare.to_string()
+        } else {
+            bare.to_lowercase()
+        };
+        let hash = format!("#{norm}");
+        if !hash_terms.contains(&hash) {
+            hash_terms.push(hash);
+            bare_terms.push(norm);
+        }
+    }
+    (hash_terms, bare_terms)
+}
+
+fn snippet_highlight_terms<'a>(
+    snippet: &str,
+    terms: &'a [String],
+    fallback_terms: &'a [String],
+    case_sensitive: bool,
+) -> &'a [String] {
+    if !fallback_terms.is_empty()
+        && crate::views::goto_search::find_term_ranges_cased(snippet, terms, case_sensitive)
+            .is_empty()
+    {
+        fallback_terms
+    } else {
+        terms
+    }
+}
+
 impl AppView {
     /// Renders the sidebar search panel (input, hints/history, grouped results).
     pub fn render_search_panel(
@@ -678,8 +725,12 @@ impl AppView {
                 lowered == *prefix || lowered == prefix.trim_end_matches(':')
             });
         // Highlights follow the RESULTS' query (see the Go to file dialog).
-        let (_, results_rest) = parse_search_op(&self.sidebar_search.results_query);
-        let terms = highlight_query_terms_cased(&results_rest, cs);
+        let (results_op, results_rest) = parse_search_op(&self.sidebar_search.results_query);
+        let (terms, fallback_terms) = if results_op == SearchOp::Tag {
+            tag_highlight_terms_cased(&results_rest, cs)
+        } else {
+            (highlight_query_terms_cased(&results_rest, cs), Vec::new())
+        };
         // A newer query is in flight: the displayed list answers the OLD one.
         // Hide it behind the searching state (with the LIVE index-build
         // percent, not a reply-frozen one) so it can't read as new results.
@@ -1371,14 +1422,19 @@ impl AppView {
                                                                 .text_xs()
                                                                 .line_height(px(18.0))
                                                                 .child(
-                                                                    highlight_terms_cased(
-                                                                        &hit_snippet,
-                                                                        &terms,
-                                                                        theme.text_secondary,
-                                                                        is_selected,
-                                                                        cs,
-                                                                        theme,
-                                                                    ),
+                                                                        highlight_terms_cased(
+                                                                            &hit_snippet,
+                                                                            snippet_highlight_terms(
+                                                                                &hit_snippet,
+                                                                                &terms,
+                                                                                &fallback_terms,
+                                                                                cs,
+                                                                            ),
+                                                                            theme.text_secondary,
+                                                                            is_selected,
+                                                                            cs,
+                                                                            theme,
+                                                                        ),
                                                                 ),
                                                         )
                                                     },
@@ -1457,7 +1513,12 @@ impl AppView {
                                                                             .line_height(px(18.0))
                                                                             .child(highlight_terms_cased(
                                                                                 &match_snippet,
-                                                                                &terms,
+                                                                                snippet_highlight_terms(
+                                                                                    &match_snippet,
+                                                                                    &terms,
+                                                                                    &fallback_terms,
+                                                                                    cs,
+                                                                                ),
                                                                                 theme.text_secondary,
                                                                                 is_selected,
                                                                                 cs,
@@ -1504,5 +1565,35 @@ impl AppView {
                     })
                     })
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_highlight_terms_prefer_hash_and_fall_back_for_frontmatter() {
+        let (terms, fallback) = tag_highlight_terms_cased("rust #Notes", false);
+        assert_eq!(terms, vec!["#rust", "#notes"]);
+        assert_eq!(fallback, vec!["rust", "notes"]);
+
+        // Body line carrying `#rust`: only the hash tag term set is used.
+        assert_eq!(
+            snippet_highlight_terms("using rust with #rust", &terms, &fallback, false),
+            terms.as_slice()
+        );
+        // Frontmatter line without `#`: falls back to bare tag names.
+        assert_eq!(
+            snippet_highlight_terms("  - rust", &terms, &fallback, false),
+            fallback.as_slice()
+        );
+    }
+
+    #[test]
+    fn tag_highlight_terms_respect_case_sensitivity() {
+        let (terms, fallback) = tag_highlight_terms_cased("Rust", true);
+        assert_eq!(terms, vec!["#Rust"]);
+        assert_eq!(fallback, vec!["Rust"]);
     }
 }

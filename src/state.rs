@@ -128,6 +128,23 @@ pub fn is_empty_tab_path(path: &Path) -> bool {
     path.to_string_lossy().starts_with(EMPTY_TAB_PREFIX)
 }
 
+/// Persisted fence-scanner state before `line`, valid only while the file's
+/// `(len, mtime)` stamp matches `file_len` and `mtime_ms`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedCodeCheckpoint {
+    pub line: usize,
+    pub in_code_block: bool,
+    pub block_id: usize,
+    pub file_len: u64,
+    pub mtime_ms: u64,
+}
+
+pub(crate) fn disk_stamp_pair(stamp: Option<(u64, std::time::SystemTime)>) -> Option<(u64, u64)> {
+    let (len, mtime) = stamp?;
+    let mtime_ms = u64::try_from(mtime.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()?;
+    Some((len, mtime_ms))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NoteSettings {
     pub cursor_offset: usize,
@@ -141,6 +158,8 @@ pub struct NoteSettings {
     pub word_wrap: bool,
     #[serde(default)]
     pub source_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_checkpoint: Option<SavedCodeCheckpoint>,
 }
 
 
@@ -228,6 +247,10 @@ pub struct SessionState {
     /// Action icons placed into the explorer preview header.
     #[serde(default)]
     pub(crate) explorer_preview_header_actions: crate::views::app_view::note_preview::HeaderActions,
+    /// Whether the explorer preview pane (the eye button) was open when the
+    /// app closed. Only meaningful while `config.ui.explorer_preview` is on.
+    #[serde(default = "default_true")]
+    pub explorer_preview_open: bool,
 }
 
 

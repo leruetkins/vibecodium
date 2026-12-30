@@ -45,6 +45,7 @@ class TabListView(context: Context) : FrameLayout(context) {
     private val adapter = Adapter()
     private var entries: List<TabListEntry> = emptyList()
     private var colors: TabListColors? = null
+    private var closeContentDescription: String = "Close tab"
     private var onSelect: ((Int) -> Unit)? = null
     private var onClose: ((Int) -> Unit)? = null
 
@@ -64,11 +65,13 @@ class TabListView(context: Context) : FrameLayout(context) {
         colors: TabListColors,
         onSelect: (Int) -> Unit,
         onClose: (Int) -> Unit,
+        closeContentDescription: String = "Close tab",
     ) {
         this.onSelect = onSelect
         this.onClose = onClose
-        val colorsChanged = colors != this.colors
+        val colorsChanged = colors != this.colors || closeContentDescription != this.closeContentDescription
         this.colors = colors
+        this.closeContentDescription = closeContentDescription
         scrollbar.setBarColor((colors.muted and 0x00ffffff) or (0x59 shl 24))
         if (entries == this.entries && !colorsChanged) return
         val first = (recycler.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
@@ -95,7 +98,7 @@ class TabListView(context: Context) : FrameLayout(context) {
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val entry = entries[position]
             val rowColors = colors ?: return
-            holder.bind(entry, rowColors, onSelect, onClose)
+            holder.bind(entry, rowColors, closeContentDescription, onSelect, onClose)
         }
     }
 
@@ -163,6 +166,7 @@ class TabListView(context: Context) : FrameLayout(context) {
         fun bind(
             entry: TabListEntry,
             colors: TabListColors,
+            closeContentDescription: String,
             onSelect: ((Int) -> Unit)?,
             onClose: ((Int) -> Unit)?,
         ) {
@@ -184,6 +188,7 @@ class TabListView(context: Context) : FrameLayout(context) {
             path.setTextColor(colors.muted)
             star.visibility = if (entry.bookmarked) View.VISIBLE else View.GONE
             star.setTextColor(colors.accent)
+            close.contentDescription = closeContentDescription
             close.setTextColor(colors.muted)
             close.setOnClickListener { onClose?.invoke(entry.index) }
         }

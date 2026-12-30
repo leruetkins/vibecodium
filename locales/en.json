@@ -1517,6 +1517,8 @@
     "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
     "configure_folder": "Open Templates",
     "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "no_daily_note": "No calendar note for this day",
+    "create_note": "Create note",
     "week": {
       "sun": "Su",
       "mon": "Mo",

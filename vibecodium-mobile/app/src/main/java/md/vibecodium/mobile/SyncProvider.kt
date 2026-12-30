@@ -16,6 +16,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.Base64
 import java.util.Locale
 
@@ -24,12 +25,16 @@ data class RemoteEntry(
     val rev: String,
     val contentHash: String,
     val size: Long,
+    val serverModified: Long = 0L,
+    val clientModified: Long = 0L,
 )
 
 data class RemoteDownload(
     val bytes: ByteArray,
     val rev: String,
     val contentHash: String,
+    val serverModified: Long = 0L,
+    val clientModified: Long = 0L,
 )
 
 class DropboxException(val status: Int, val summary: String, val endpoint: String = "") :
@@ -62,6 +67,8 @@ interface SyncProvider {
     /** Current metadata for [path]; used to repair an upload response without rev. */
     suspend fun metadata(path: String): RemoteEntry?
     suspend fun download(path: String): RemoteDownload
+    /** Downloads a specific historical revision for three-way conflict merge, or null if unavailable. */
+    suspend fun downloadRev(path: String, rev: String): RemoteDownload? = null
     suspend fun upload(path: String, bytes: ByteArray, rev: String?): RemoteEntry
     suspend fun delete(path: String)
 }
@@ -387,13 +394,21 @@ class DropboxProvider(private val tokens: DropboxTokenStore) : SyncProvider {
                 when (entry.optString(".tag")) {
                     "file" -> {
                         val relative = relativePath(entry.optString("path_display"), normalizedRoot)
-                        if (relative != null) changed[relative] = remoteEntry(relative, entry)
+                        if (relative != null) {
+                            // A file recreated after a deletion in the same delta
+                            // must stay in `changed`, not be suppressed by `removed`.
+                            removed.remove(relative)
+                            changed[relative] = remoteEntry(relative, entry)
+                        }
                     }
 
                     "deleted" -> {
                         val display = entry.optString("path_display")
                         val relative = relativePath(display, normalizedRoot)
                         if (relative != null) {
+                            changed.remove(relative)
+                            val prefix = "$relative/"
+                            changed.keys.removeAll { it.startsWith(prefix) }
                             removed.add(relative)
                         } else if (display.trimEnd('/').equals(normalizedRoot, ignoreCase = true)) {
                             // The remote folder itself disappeared. Force a
@@ -415,6 +430,8 @@ class DropboxProvider(private val tokens: DropboxTokenStore) : SyncProvider {
         rev = entry.optString("rev"),
         contentHash = entry.optString("content_hash"),
         size = entry.optLong("size"),
+        serverModified = parseDropboxTimestamp(entry.optString("server_modified")),
+        clientModified = parseDropboxTimestamp(entry.optString("client_modified")),
     )
 
     private fun relativePath(display: String, root: String): String? {
@@ -438,8 +455,28 @@ class DropboxProvider(private val tokens: DropboxTokenStore) : SyncProvider {
             bytes = response.bytes,
             rev = result?.optString("rev").orEmpty(),
             contentHash = result?.optString("content_hash").orEmpty(),
+            serverModified = parseDropboxTimestamp(result?.optString("server_modified")),
+            clientModified = parseDropboxTimestamp(result?.optString("client_modified")),
         )
     }
+
+    override suspend fun downloadRev(path: String, rev: String): RemoteDownload? =
+        withContext(Dispatchers.IO) {
+            if (rev.isBlank()) return@withContext null
+            try {
+                val response = content("files/download", JSONObject().put("path", "rev:$rev"), null)
+                val result = response.result
+                RemoteDownload(
+                    bytes = response.bytes,
+                    rev = result?.optString("rev").orEmpty().ifBlank { rev },
+                    contentHash = result?.optString("content_hash").orEmpty(),
+                    serverModified = parseDropboxTimestamp(result?.optString("server_modified")),
+                    clientModified = parseDropboxTimestamp(result?.optString("client_modified")),
+                )
+            } catch (error: DropboxException) {
+                if (error.isMissing()) null else throw error
+            }
+        }
 
     override suspend fun metadata(path: String): RemoteEntry? = withContext(Dispatchers.IO) {
         val value = try {
@@ -453,6 +490,8 @@ class DropboxProvider(private val tokens: DropboxTokenStore) : SyncProvider {
             rev = value.optString("rev"),
             contentHash = value.optString("content_hash"),
             size = value.optLong("size"),
+            serverModified = parseDropboxTimestamp(value.optString("server_modified")),
+            clientModified = parseDropboxTimestamp(value.optString("client_modified")),
         )
     }
 
@@ -477,6 +516,8 @@ class DropboxProvider(private val tokens: DropboxTokenStore) : SyncProvider {
                 rev = result?.optString("rev").orEmpty(),
                 contentHash = result?.optString("content_hash").orEmpty(),
                 size = result?.optLong("size") ?: bytes.size.toLong(),
+                serverModified = parseDropboxTimestamp(result?.optString("server_modified")),
+                clientModified = parseDropboxTimestamp(result?.optString("client_modified")),
             )
         }
 
@@ -612,6 +653,11 @@ class DropboxProvider(private val tokens: DropboxTokenStore) : SyncProvider {
 }
 
 internal fun summarizeDropboxError(text: String): String = summarize(text)
+
+internal fun parseDropboxTimestamp(raw: String?): Long {
+    if (raw.isNullOrBlank()) return 0L
+    return runCatching { Instant.parse(raw).toEpochMilli() }.getOrDefault(0L)
+}
 
 private fun summarize(text: String): String {
     if (text.isBlank()) return "empty response"

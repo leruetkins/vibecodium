@@ -60,7 +60,7 @@ impl CalendarSidebarState {
         let year_page = find_year_page(&years, today.year());
         Self {
             view: CalendarViewMode::Day,
-            selected_date: None,
+            selected_date: Some(today),
             current_year: today.year(),
             current_month: u8::from(today.month()),
             years,
@@ -374,7 +374,8 @@ impl AppView {
         }
     }
 
-    /// Handles double-click on a calendar day: opens an existing matching daily note or creates one.
+    /// Handles double-click on a calendar day: opens an existing matching daily note.
+    /// Does not create new notes; creation is triggered explicitly via the empty-date button.
     fn activate_calendar_date(&mut self, date: Date, window: &mut Window, cx: &mut Context<Self>) {
         self.calendar.selected_date = Some(date);
         self.calendar.current_year = date.year();
@@ -389,17 +390,27 @@ impl AppView {
             .cloned()
         {
             self.select_note(existing, true, window, cx);
-            return;
+        } else {
+            self.calendar.preview_note_idx = 0;
+            self.sync_calendar_preview();
+            cx.notify();
         }
+    }
 
+    /// Creates or opens the calendar note for `date` from the empty-date card button,
+    /// without inserting a timestamp entry.
+    fn create_calendar_note(&mut self, date: Date, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.daily_notes.folder.trim().is_empty() {
             self.state.status_text = self.t("calendar.no_folder_status");
             cx.notify();
             return;
         }
-
+        self.calendar.selected_date = Some(date);
+        self.calendar.current_year = date.year();
+        self.calendar.current_month = u8::from(date.month());
         self.open_or_create_daily_note_for_date(date, window, cx);
         self.sync_calendar_notes_index();
+        self.sync_calendar_preview();
         cx.notify();
     }
 
@@ -562,10 +573,13 @@ impl AppView {
 
         let folder_configured = !self.config.daily_notes.folder.trim().is_empty();
         let is_selected_today = cal.selected_date == Some(today);
-        let selected_paths = (view == CalendarViewMode::Day)
+        let selected_day = (view == CalendarViewMode::Day)
             .then_some(cal.selected_date)
-            .flatten()
-            .and_then(|date| cal.notes_by_date.get(&date));
+            .flatten();
+        let selected_paths = selected_day.and_then(|date| cal.notes_by_date.get(&date));
+        let empty_date = (folder_configured && selected_paths.is_none())
+            .then_some(selected_day)
+            .flatten();
 
         div()
             .id("sidebar-calendar-panel")
@@ -583,6 +597,72 @@ impl AppView {
                     window,
                     cx,
                 ))
+            })
+            .when_some(empty_date, |d, date| {
+                let now = OffsetDateTime::now_local()
+                    .unwrap_or_else(|_| OffsetDateTime::now_utc());
+                let date_label = crate::settings::daily_note_file_stem(
+                    &self.config.daily_notes.format,
+                    now.replace_date(date),
+                );
+                d.child(
+                    div()
+                        .id("calendar-empty-date-card")
+                        .w_full()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.bg_card)
+                        .px_2p5()
+                        .py_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary)
+                                        .truncate()
+                                        .child(date_label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(self.t("calendar.no_daily_note")),
+                                ),
+                        )
+                        .child(
+                            div().flex().flex_row().child(
+                                div()
+                                    .id("btn-calendar-create-note")
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(theme.bg_hover)
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme.accent)
+                                    .hover(|h| h.bg(theme.bg_selected))
+                                    .child(icons::icon(icons::ICON_PLUS, 12.0, theme.accent))
+                                    .child(self.t("calendar.create_note"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.create_calendar_note(date, window, cx);
+                                    })),
+                            ),
+                        ),
+                )
             })
             .when(!folder_configured, |d| {
                 d.child(
@@ -681,8 +761,7 @@ impl AppView {
                             d.bg(theme.accent).text_color(theme.text_on_accent)
                         })
                         .when(is_today && !is_active, |d| {
-                            d.bg(theme.bg_selected)
-                                .border_1()
+                            d.border_1()
                                 .border_color(theme.accent)
                                 .text_color(theme.accent)
                         })

@@ -236,6 +236,21 @@ impl WorkerState {
                     (SearchOp::File, _) | (SearchOp::Path, _) => {
                         self.scan(&req, &params)
                     }
+                    // Case-sensitive `Tag` can still use the folded `#tag`
+                    // index as an exact superset filter (verification runs with
+                    // `Fold::Exact`). Other case-sensitive queries use the scan.
+                    (SearchOp::Tag, Some(index)) => search_with_index(
+                        &self.files,
+                        &req.query,
+                        req.op,
+                        &params,
+                        req.limit,
+                        &mut self.cache,
+                        index,
+                        config.search.candidate_pool_size,
+                        config.search.max_query_terms,
+                        Bm25::from_settings(&config.analysis.bm25f_params),
+                    ),
                     // Case-sensitive queries cannot come from a folded
                     // index — exact stage-A behavior through the scan.
                     (_, Some(_)) if req.case_sensitive => self.scan(&req, &params),

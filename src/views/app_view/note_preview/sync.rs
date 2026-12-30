@@ -85,6 +85,8 @@ impl AppView {
     /// the first click.
     pub(crate) fn enable_explorer_preview(&mut self, cx: &mut Context<Self>) {
         self.explorer_preview_enabled = true;
+        self.state.session.explorer_preview_open = true;
+        self.state.queue_session_state_save(false);
         self.explorer_preview_active_path =
             self.state.active_document().map(|doc| doc.path.clone());
         self.show_active_note_in_explorer_preview();
@@ -94,6 +96,8 @@ impl AppView {
     /// Turns the pane off and drops its state.
     pub(crate) fn disable_explorer_preview(&mut self, cx: &mut Context<Self>) {
         self.explorer_preview_enabled = false;
+        self.state.session.explorer_preview_open = false;
+        self.state.queue_session_state_save(false);
         self.explorer_preview_header_menu.is_open = false;
         self.explorer_preview_header_menu.hovered_item = None;
         self.clear_explorer_preview(cx);

@@ -443,7 +443,34 @@ pub fn inline_reveal(
     }
 
     let (spans, base) = line_inline_spans(line, classified);
-    let elements = inline_element_ranges(&spans);
+    inline_reveal_with_spans(line, classified, &spans, base, cursor_char, selection, reveal_all)
+}
+
+/// Computes the reveal decision using spans already parsed by [`line_inline_spans`].
+pub fn inline_reveal_with_spans(
+    line: &str,
+    classified: &LineKind<'_>,
+    spans: &[SyntaxSpan],
+    base: usize,
+    cursor_char: Option<usize>,
+    selection: Option<(usize, usize)>,
+    reveal_all: bool,
+) -> InlineReveal {
+    if reveal_all {
+        return InlineReveal::All;
+    }
+    let has_selection = selection.map_or(false, |(s, e)| s < e);
+    if cursor_char.is_none() && !has_selection {
+        return InlineReveal::None;
+    }
+    if matches!(
+        classified,
+        LineKind::CodeLine(_) | LineKind::CodeFence { .. } | LineKind::HorizontalRule
+    ) {
+        return InlineReveal::None;
+    }
+
+    let elements = inline_element_ranges(spans);
     // A task checkbox and a bullet marker are block markers as well: they give
     // way to the raw source while the caret or the selection touches them,
     // exactly like an inline marker. A bullet row paints its dot everywhere

@@ -109,6 +109,11 @@ impl SearchContentCache {
         self.entries.is_empty()
     }
 
+    #[cfg(test)]
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        self.entries.contains_key(path)
+    }
+
     pub(crate) fn get_or_load(&mut self, path: &Path) -> Option<Arc<String>> {
         let stamp = std::fs::metadata(path).ok().and_then(|meta| {
             meta.modified().ok().map(|modified| (meta.len(), modified))

@@ -95,14 +95,16 @@ impl GraphFilterConfig {
     pub(crate) fn needs_tags(&self) -> bool {
         self.enabled
             && (self.show_tags
-                || compile_filter_queries(&self.queries, &self.query_exact, &self.query_enabled)
-                    .is_some_and(|expr| expr.uses_tags())
-                || compile_exclude_queries(
-                    &self.exclude_queries,
-                    &self.exclude_exact,
-                    &self.exclude_enabled,
-                )
-                    .is_some_and(|expr| expr.uses_tags()))
+                || (self.filters_enabled
+                    && compile_filter_queries(&self.queries, &self.query_exact, &self.query_enabled)
+                        .is_some_and(|expr| expr.uses_tags()))
+                || (self.exclude_filters_enabled
+                    && compile_exclude_queries(
+                        &self.exclude_queries,
+                        &self.exclude_exact,
+                        &self.exclude_enabled,
+                    )
+                    .is_some_and(|expr| expr.uses_tags())))
     }
 }
 

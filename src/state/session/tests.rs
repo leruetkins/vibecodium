@@ -46,6 +46,24 @@ fn explorer_preview_header_actions_round_trip_through_session_file() {
 }
 
 #[test]
+fn explorer_preview_open_round_trips_through_session_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("session-state.json"),
+        r#"{"sidebar_width":260.0}"#,
+    )
+    .unwrap();
+    assert!(SessionState::load(dir.path()).explorer_preview_open);
+
+    let state = SessionState {
+        explorer_preview_open: false,
+        ..SessionState::default()
+    };
+    state.save(dir.path());
+    assert!(!SessionState::load(dir.path()).explorer_preview_open);
+}
+
+#[test]
 fn always_on_top_round_trips_through_session_file() {
     let dir = tempfile::tempdir().unwrap();
     let state = SessionState {

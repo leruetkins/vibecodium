@@ -104,6 +104,12 @@ public final class CoreBridge {
     public static native String nativeEditorTapAction(int id, float x, float y);
 
     /**
+     * Marks a code block as just copied so its header icon switches to a check
+     * mark for a short feedback window.
+     */
+    public static native void nativeEditorMarkCodeCopied(int id, int key);
+
+    /**
      * Lock-free absolute scroll request: stores the value for the next paint
      * without taking the surface lock, so input and fling ticks never wait on
      * a frame in progress.
@@ -167,6 +173,9 @@ public final class CoreBridge {
     public static native void nativeEditorSetTopInset(int id, float inset);
 
     public static native void nativeEditorSetCaretVisible(int id, boolean visible);
+
+    /** Reads the last painted caret rect (x, docY, w, h) and ARGB color from lock-free atomics. */
+    public static native boolean nativeEditorCaretRect(int id, float[] outRect, int[] outColor);
 
     public static native void nativeEditorSetInsertionHandleVisible(int id, boolean visible);
 
@@ -254,6 +263,7 @@ public final class CoreBridge {
     public static native float nativeEditorScroll(int id);
 
     public static native void nativeEditorSetBand(int id, float origin);
+    public static native void nativeEditorSetFastFirstFrame(int id, boolean enabled);
 
     public static native void nativeSurfaceSetViewportHeight(int id, int height);
 
@@ -269,6 +279,13 @@ public final class CoreBridge {
 
     /** Pans the table under `y`; the offset is stored per table. */
     public static native void nativeEditorSetTableScroll(int id, float y, float x);
+
+    /**
+     * Renders the visible rows of the wide table under {@code y} into an ARGB strip
+     * for GPU-translated horizontal panning. Returns {@code null} if unavailable or
+     * too large for a cached bitmap.
+     */
+    public static native Object[] nativeEditorRenderTableStrip(int id, float y);
 
     /** Toggles the table under the caret between grid and raw source. */
     public static native boolean nativeEditorToggleTableSource(int id);

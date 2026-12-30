@@ -239,7 +239,7 @@ data class CalendarUiState(
     val view: CalendarViewMode = CalendarViewMode.Day,
     val currentYear: Int = java.time.LocalDate.now().year,
     val currentMonth: Int = java.time.LocalDate.now().monthValue,
-    val selectedDate: java.time.LocalDate? = null,
+    val selectedDate: java.time.LocalDate? = java.time.LocalDate.now(),
     val previewNoteIndex: Int = 0,
     val yearPages: List<List<Int>> = buildYearPages(java.time.LocalDate.now().year),
     val yearPage: Int = findYearPage(
@@ -370,6 +370,7 @@ data class UiState(
     val vaultKind: String? = null,
     val knownVaults: List<KnownVault> = emptyList(),
     val vaultChooserOpen: Boolean = false,
+    val templatePickerOpen: Boolean = false,
     val notes: List<NoteItem> = emptyList(),
     val entries: List<ExplorerEntry> = emptyList(),
     /** Prebuilt tree, so opening the Files drawer never rebuilds it. */

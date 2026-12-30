@@ -330,6 +330,14 @@ pub fn merge_external_change(base: &str, external: &str, current: &str) -> Merge
                 });
                 continue;
             } else if local_lines != external_lines {
+                if to - from == 1 && external_lines.len() == 1 && local_lines.len() == 1 {
+                    if let Some(merged_line) =
+                        try_merge_inline(base_lines[from], &external_lines[0], &local_lines[0])
+                    {
+                        resolved.push(LineHunk { from, to, lines: vec![merged_line] });
+                        continue;
+                    }
+                }
                 displaced.extend(local_lines);
             }
         }
@@ -351,6 +359,82 @@ pub fn merge_external_change(base: &str, external: &str, current: &str) -> Merge
         displaced: displaced.into_iter().filter(|line| !line.trim().is_empty()).collect(),
         coarse: external_diff.coarse || local_diff.coarse,
     }
+}
+
+/// Losslessly splits a line into word, whitespace, and punctuation tokens.
+fn tokenize_inline(line: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut chars = line.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        let kind = if ch.is_alphanumeric() || ch == '_' {
+            1u8
+        } else if ch.is_whitespace() {
+            2u8
+        } else {
+            0u8
+        };
+        let mut end = start + ch.len_utf8();
+        if kind != 0 {
+            while let Some(&(next_idx, next_ch)) = chars.peek() {
+                let next_kind = if next_ch.is_alphanumeric() || next_ch == '_' {
+                    1u8
+                } else if next_ch.is_whitespace() {
+                    2u8
+                } else {
+                    0u8
+                };
+                if next_kind != kind {
+                    break;
+                }
+                end = next_idx + next_ch.len_utf8();
+                chars.next();
+            }
+        }
+        tokens.push(&line[start..end]);
+    }
+    tokens
+}
+
+/// Merges two edits to the same single line when they touch strictly disjoint
+/// token positions. Returns `None` if any edit overlaps or inserts at the same
+/// position, letting the line-level merge keep the whole displaced line intact.
+fn try_merge_inline(base: &str, external: &str, current: &str) -> Option<String> {
+    let base_tokens = tokenize_inline(base);
+    let external_tokens = tokenize_inline(external);
+    let current_tokens = tokenize_inline(current);
+
+    let external_diff = line_diff(&base_tokens, &external_tokens);
+    let local_diff = line_diff(&base_tokens, &current_tokens);
+    if external_diff.coarse || local_diff.coarse {
+        return None;
+    }
+
+    let sided = external_diff
+        .hunks
+        .into_iter()
+        .map(|hunk| SidedHunk { hunk, external: true })
+        .chain(local_diff.hunks.into_iter().map(|hunk| SidedHunk { hunk, external: false }))
+        .collect();
+
+    let mut kept = Vec::new();
+    for region in regions(sided) {
+        let ext = side(&region, true);
+        let loc = side(&region, false);
+        if !ext.is_empty() && !loc.is_empty() {
+            let from = region.iter().map(|s| s.hunk.from).min().unwrap_or(0);
+            let to = region.iter().map(|s| s.hunk.to).max().unwrap_or(0);
+            let ext_tokens = apply_hunks(&base_tokens, &ext, from, to);
+            let loc_tokens = apply_hunks(&base_tokens, &loc, from, to);
+            if ext_tokens != loc_tokens {
+                return None;
+            }
+            kept.push(LineHunk { from, to, lines: ext_tokens });
+        } else {
+            kept.extend(region.into_iter().map(|s| s.hunk));
+        }
+    }
+    kept.sort_by(by_position);
+    Some(apply_hunks(&base_tokens, &kept, 0, base_tokens.len()).concat())
 }
 
 #[cfg(test)]
@@ -435,5 +519,28 @@ mod tests {
         let (_, displaced, coarse) = merge(&base, &external, &current);
         assert!(coarse);
         assert!(displaced.contains(&"моя правка".to_owned()));
+    }
+
+    #[test]
+    fn merges_disjoint_word_edits_on_the_same_line() {
+        let (text, displaced, coarse) = merge(
+            "Привет, мир и все вокруг",
+            "Привет, добрый мир и все вокруг",
+            "Привет, мир и все вокруг!",
+        );
+        assert_eq!(text, "Привет, добрый мир и все вокруг!");
+        assert!(displaced.is_empty());
+        assert!(!coarse);
+    }
+
+    #[test]
+    fn overlapping_word_edit_falls_back_to_whole_displaced_line() {
+        let (text, displaced, _) = merge(
+            "Старт проверка финиш",
+            "Старт отчёт финиш",
+            "Старт заметка финиш",
+        );
+        assert_eq!(text, "Старт отчёт финиш");
+        assert_eq!(displaced, vec!["Старт заметка финиш".to_owned()]);
     }
 }

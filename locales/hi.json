@@ -1542,6 +1542,8 @@
     },
     "no_folder_hint": "Set a daily notes folder in Templates settings to show note dots on dates.",
     "no_folder_status": "Configure the daily notes folder in Templates settings first",
+    "no_daily_note": "इस दिन के लिए कोई कैलेंडर नोट नहीं है",
+    "create_note": "नोट बनाएँ",
     "title": "Calendar",
     "today": "Today",
     "week": {

@@ -1217,3 +1217,39 @@ fn two_devices_sync_through_dropbox() {
     phone.sync(&remote, false).unwrap();
     assert_eq!(phone.files(), Vec::<String>::new());
 }
+
+#[test]
+fn empty_local_file_does_not_overwrite_non_empty_remote_without_base() {
+    let remote = Fake::default();
+    remote.put("Спор.md", "важный текст");
+    let device = Device::new();
+    device.write("Спор.md", "");
+
+    let outcome = device.sync(&remote, false).unwrap();
+
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(device.read("Спор.md").as_deref(), Some("важный текст"));
+    assert_eq!(remote.text("Спор.md").as_deref(), Some("важный текст"));
+    assert_eq!(device.copies().len(), 1);
+    let copy = device.copies().into_iter().next().unwrap();
+    assert_eq!(device.read(&copy).as_deref(), Some(""));
+}
+
+#[test]
+fn disjoint_word_edits_on_same_line_merge_without_conflict_copy() {
+    let remote = Fake::default();
+    let (laptop, phone) = (Device::new(), Device::new());
+    laptop.write("Заметка.md", "Привет, мир и все вокруг\n");
+    laptop.sync(&remote, false).unwrap();
+    phone.sync(&remote, false).unwrap();
+
+    laptop.write("Заметка.md", "Привет, добрый мир и все вокруг\n");
+    laptop.sync(&remote, false).unwrap();
+    phone.write("Заметка.md", "Привет, мир и все вокруг!\n");
+    let outcome = phone.sync(&remote, false).unwrap();
+
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert!(phone.copies().is_empty());
+    assert_eq!(phone.read("Заметка.md").as_deref(), Some("Привет, добрый мир и все вокруг!\n"));
+    assert_eq!(remote.text("Заметка.md").as_deref(), Some("Привет, добрый мир и все вокруг!\n"));
+}

@@ -1,12 +1,14 @@
 package md.vibecodium.mobile
 
-import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -124,6 +126,8 @@ class SyncEngine(
     private val records: SyncRecords,
     private val provider: SyncProvider,
     private val filter: SyncFilter = SyncFilter(),
+    private val log: SyncLog = SyncLog.Logcat,
+    private val deviceLabel: String = "",
     private val progress: suspend (SyncProgress) -> Unit = {},
 ) {
     private val hashCache = ConcurrentHashMap<String, String>()
@@ -131,6 +135,23 @@ class SyncEngine(
     private val recordsLock = Mutex()
 
     suspend fun sync(remoteRoot: String, localSnapshot: List<VaultFile>? = null): SyncOutcome {
+        val startedAt = System.currentTimeMillis()
+        try {
+            return syncInternal(remoteRoot, localSnapshot, startedAt)
+        } catch (error: CancellationException) {
+            log.info("pass_cancelled elapsed_ms=${System.currentTimeMillis() - startedAt}")
+            throw error
+        } catch (error: Throwable) {
+            log.error("pass_error elapsed_ms=${System.currentTimeMillis() - startedAt}", error)
+            throw error
+        }
+    }
+
+    private suspend fun syncInternal(
+        remoteRoot: String,
+        localSnapshot: List<VaultFile>?,
+        startedAt: Long,
+    ): SyncOutcome {
         // A pass must see the current disk; a previous pass may have cached
         // hashes before an external edit.
         hashCache.clear()
@@ -165,8 +186,11 @@ class SyncEngine(
         val nextCursor: String
         if (delta != null) {
             val removed = delta.removed.toSet()
+            // SyncProvider.delta preserves event order so a file recreated under
+            // a previously removed folder remains in `changed`; RemoteView.Delta
+            // checks `changed` before `removed`.
             val changed = delta.changed
-                .filter { filter.accepts(it.path) && !removedUnder(it.path, removed) }
+                .filter { filter.accepts(it.path) }
                 .associateBy { it.path }
             view = RemoteView.Delta(changed, removed)
             nextCursor = delta.cursor
@@ -190,10 +214,12 @@ class SyncEngine(
         }
 
         val remoteFiles = view.count(existing)
-        Log.i(
-            TAG,
+        val safeDevice = sanitizeDeviceLabel(deviceLabel)
+        log.info(
             "pass_start root=\"$remoteRoot\" mode=${if (delta != null) "delta" else "full"} " +
-                "local=${localFiles.size} records=${existing.size} remote=$remoteFiles",
+                "device=\"$safeDevice\" local=${localFiles.size} records=${existing.size} remote=$remoteFiles " +
+                "state_last_sync=${previous?.lastSync ?: 0L} " +
+                "has_cursor=${!previous?.cursor.isNullOrBlank()} needs_repair=$needsRepair",
         )
         progress(
             SyncProgress(
@@ -336,25 +362,39 @@ class SyncEngine(
                         uploaded.incrementAndGet()
                     } catch (error: DropboxException) {
                         if (error.status == 409 && error.summary.contains("conflict")) {
-                            Log.i(
-                                TAG,
+                            val baseline = existing[local.path]
+                            log.info(
                                 "upload_conflict path=\"${local.path}\" update_rev=${decision.rev ?: "none"} " +
                                     "local=(size=${local.size} modified=${local.lastModified}) " +
-                                    "record=${recordSummary(existing[local.path])} error=${error.summary}",
+                                    "record=${recordSummary(baseline)} error=${error.summary}",
                             )
                             val remote = provider.download(remotePath(remoteRoot, local.path))
-                            conflictLock.withLock {
-                                resolveConflict(
-                                    remoteRoot = remoteRoot,
-                                    path = local.path,
-                                    local = local,
-                                    localBytes = bytes,
-                                    localHash = hash,
-                                    remote = remote,
-                                    usedPaths = usedPaths,
+                            if (sha256(remote.bytes) == hash) {
+                                log.info(
+                                    "conflict_same_bytes path=\"${local.path}\" rev=${remote.rev} " +
+                                        "size=${remote.bytes.size}",
                                 )
+                                recordsLock.withLock {
+                                    records.put(
+                                        vaultKey,
+                                        record(local, hash, remote.rev, remote.contentHash),
+                                    )
+                                }
+                            } else {
+                                val createdCopy = conflictLock.withLock {
+                                    resolveConflict(
+                                        remoteRoot = remoteRoot,
+                                        path = local.path,
+                                        local = local,
+                                        localBytes = bytes,
+                                        localHash = hash,
+                                        remote = remote,
+                                        baseline = baseline,
+                                        usedPaths = usedPaths,
+                                    )
+                                }
+                                if (createdCopy) conflicts.incrementAndGet() else uploaded.incrementAndGet()
                             }
-                            conflicts.incrementAndGet()
                         } else {
                             throw error
                         }
@@ -369,6 +409,7 @@ class SyncEngine(
                     }
                     val download = provider.download(remotePath(remoteRoot, remote.path))
                     repository.writeBytes(remote.path, download.bytes)
+                    val modified = writtenModified(remote.path)
                     recordsLock.withLock {
                         records.put(
                             vaultKey,
@@ -376,7 +417,7 @@ class SyncEngine(
                                 path = remote.path,
                                 localHash = sha256(download.bytes),
                                 localSize = download.bytes.size.toLong(),
-                                localModified = System.currentTimeMillis(),
+                                localModified = modified,
                                 remoteRev = download.rev,
                                 remoteHash = download.contentHash,
                                 updatedAt = System.currentTimeMillis(),
@@ -399,18 +440,32 @@ class SyncEngine(
                     }
                     val hash = sha256(bytes)
                     val remote = provider.download(remotePath(remoteRoot, decision.remote.path))
-                    conflictLock.withLock {
-                        resolveConflict(
-                            remoteRoot = remoteRoot,
-                            path = local.path,
-                            local = local,
-                            localBytes = bytes,
-                            localHash = hash,
-                            remote = remote,
-                            usedPaths = usedPaths,
+                    if (sha256(remote.bytes) == hash) {
+                        log.info(
+                            "conflict_same_bytes path=\"${local.path}\" rev=${remote.rev} " +
+                                "size=${remote.bytes.size}",
                         )
+                        recordsLock.withLock {
+                            records.put(
+                                vaultKey,
+                                record(local, hash, remote.rev, remote.contentHash),
+                            )
+                        }
+                    } else {
+                        val createdCopy = conflictLock.withLock {
+                            resolveConflict(
+                                remoteRoot = remoteRoot,
+                                path = local.path,
+                                local = local,
+                                localBytes = bytes,
+                                localHash = hash,
+                                remote = remote,
+                                baseline = existing[local.path],
+                                usedPaths = usedPaths,
+                            )
+                        }
+                        if (createdCopy) conflicts.incrementAndGet() else uploaded.incrementAndGet()
                     }
-                    conflicts.incrementAndGet()
                 }
             }
         }
@@ -426,11 +481,11 @@ class SyncEngine(
         }
 
         val now = System.currentTimeMillis()
-        Log.i(
-            TAG,
+        log.info(
             "pass_done uploaded=${uploaded.get()} downloaded=${downloaded.get()} " +
                 "deletedLocal=${deletedLocal.get()} deletedRemote=${deletedRemote.get()} " +
-                "conflicts=${conflicts.get()} skipped=${skipped.get()}",
+                "conflicts=${conflicts.get()} skipped=${skipped.get()} " +
+                "elapsed_ms=${now - startedAt}",
         )
         records.saveState(
             vaultKey,
@@ -462,15 +517,22 @@ class SyncEngine(
             local == null && remote == null -> Decision.Forget(path)
 
             local == null && remote != null -> {
-                when {
+                val decision = when {
                     record == null -> Decision.Download(path, remote)
                     remoteChanged(remote, record) -> Decision.Download(path, remote)
                     else -> Decision.DeleteRemote(path)
                 }
+                log.info(
+                    "decision path=\"$path\" local=none record=${recordSummary(record)} " +
+                        "remote=(rev=${remote.rev} hash=${remote.contentHash} size=${remote.size} " +
+                        "clientMod=${remote.clientModified} serverMod=${remote.serverModified}) " +
+                        "decision=$decision",
+                )
+                decision
             }
 
             local != null && remote == null -> {
-                when {
+                val decision = when {
                     record == null -> Decision.Upload(path, null)
                     // An incomplete upload record is not a deletion baseline;
                     // re-upload instead of deleting the local file.
@@ -478,6 +540,11 @@ class SyncEngine(
                     localChanged(local, record) -> Decision.Upload(path, null)
                     else -> Decision.DeleteLocal(path)
                 }
+                log.info(
+                    "decision path=\"$path\" local=(size=${local.size} modified=${local.lastModified}) " +
+                        "record=${recordSummary(record)} remote=none decision=$decision",
+                )
+                decision
             }
 
             local != null && remote != null -> {
@@ -501,12 +568,12 @@ class SyncEngine(
                     else -> Decision.Conflict(path, remote)
                 }
                 if (decision !is Decision.Noop) {
-                    Log.i(
-                        TAG,
+                    log.info(
                         "decision path=\"$path\" localDiffers=$localDiffers remoteDiffers=$remoteDiffers " +
                             "local=(size=${local.size} modified=${local.lastModified}) " +
                             "record=${recordSummary(record)} " +
-                            "remote=(rev=${remote.rev} hash=${remote.contentHash} size=${remote.size}) " +
+                            "remote=(rev=${remote.rev} hash=${remote.contentHash} size=${remote.size} " +
+                            "clientMod=${remote.clientModified} serverMod=${remote.serverModified}) " +
                             "decision=$decision",
                     )
                 }
@@ -521,15 +588,13 @@ class SyncEngine(
         if (local.size != record.localSize) return true
         if (sameStamp(local, record)) return false
         val hash = hash(local.path) ?: run {
-            Log.i(
-                TAG,
+            log.info(
                 "local_unreadable path=\"${local.path}\" size=${local.size} modified=${local.lastModified}",
             )
             return true
         }
         if (hash == record.localHash) {
-            Log.d(
-                TAG,
+            log.debug(
                 "local_stamp_drift path=\"${local.path}\" localModified=${local.lastModified} " +
                     "recordModified=${record.localModified}",
             )
@@ -546,8 +611,11 @@ class SyncEngine(
             record.localModified != 0L &&
             local.lastModified == record.localModified
 
-    private fun remoteChanged(remote: RemoteEntry, record: SyncRecord): Boolean =
-        remote.rev != record.remoteRev
+    private fun remoteChanged(remote: RemoteEntry, record: SyncRecord): Boolean {
+        if (remote.rev == record.remoteRev) return false
+        if (remote.contentHash.isNotBlank() && remote.contentHash == record.remoteHash) return false
+        return true
+    }
 
     private suspend fun sameContent(local: VaultFile, remote: RemoteEntry): Boolean {
         if (remote.contentHash.isBlank()) return false
@@ -555,6 +623,7 @@ class SyncEngine(
         return dropboxContentHash(bytes) == remote.contentHash
     }
 
+    /** Returns true if a conflict copy file was created, false if merged cleanly. */
     private suspend fun resolveConflict(
         remoteRoot: String,
         path: String,
@@ -562,49 +631,230 @@ class SyncEngine(
         localBytes: ByteArray,
         localHash: String,
         remote: RemoteDownload,
+        baseline: SyncRecord?,
         usedPaths: MutableSet<String>,
-    ) {
+    ): Boolean {
+        val merged = tryMergeConflict(remoteRoot, path, localBytes, remote, baseline, usedPaths)
+        if (merged != null) return merged
+
+        val hasBaseline = baseline != null
         val conflictPath = uniqueConflictPath(path, usedPaths)
         usedPaths.add(conflictPath)
-        Log.i(
-            TAG,
+        val remoteHash = sha256(remote.bytes)
+        val remoteTime = remote.clientModified.takeIf { it > 0L } ?: remote.serverModified
+        val choice = chooseConflictWinner(localBytes.size, local.lastModified, remote.bytes.size, remoteTime)
+        log.info(
             "resolve_conflict path=\"$path\" conflict_path=\"$conflictPath\" " +
-                "local=(size=${local.size} modified=${local.lastModified} hash=$localHash) " +
-                "remote=(rev=${remote.rev} hash=${remote.contentHash} size=${remote.bytes.size}) " +
-                "same_bytes=${sha256(remote.bytes) == localHash}",
+                "device=\"${sanitizeDeviceLabel(deviceLabel)}\" " +
+                "winner=${choice.winner} reason=${choice.reason} has_baseline=$hasBaseline " +
+                "local=(size=${localBytes.size} modified=${local.lastModified} hash=$localHash) " +
+                "remote=(rev=${remote.rev} hash=${remote.contentHash} sha256=$remoteHash " +
+                "size=${remote.bytes.size} clientMod=${remote.clientModified} serverMod=${remote.serverModified})",
         )
-        repository.writeBytes(conflictPath, remote.bytes)
         val conflictRemotePath = remotePath(remoteRoot, conflictPath)
-        val conflictEntry = uploadWithMetadata(conflictRemotePath, remote.bytes, null)
+        if (choice.winner == ConflictWinner.Remote) {
+            // Keep the newer (or non-empty) remote version at the original path;
+            // save the local version as the conflict copy locally and on Dropbox.
+            repository.writeBytes(conflictPath, localBytes)
+            val copyModified = writtenModified(conflictPath)
+            val copyEntry = uploadWithMetadata(conflictRemotePath, localBytes, null)
+            recordsLock.withLock {
+                records.put(
+                    vaultKey,
+                    SyncRecord(
+                        path = conflictPath,
+                        localHash = localHash,
+                        localSize = localBytes.size.toLong(),
+                        localModified = copyModified,
+                        remoteRev = copyEntry.rev,
+                        remoteHash = copyEntry.contentHash,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+
+            repository.writeBytes(path, remote.bytes)
+            val originalModified = writtenModified(path)
+            recordsLock.withLock {
+                records.put(
+                    vaultKey,
+                    SyncRecord(
+                        path = path,
+                        localHash = remoteHash,
+                        localSize = remote.bytes.size.toLong(),
+                        localModified = originalModified,
+                        remoteRev = remote.rev,
+                        remoteHash = remote.contentHash,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            log.info(
+                "conflict_resolved path=\"$path\" copy_path=\"$conflictPath\" winner=remote " +
+                    "copy_rev=${copyEntry.rev} original_rev=${remote.rev}",
+            )
+        } else {
+            repository.writeBytes(conflictPath, remote.bytes)
+            val copyModified = writtenModified(conflictPath)
+            val conflictEntry = uploadWithMetadata(conflictRemotePath, remote.bytes, null)
+            recordsLock.withLock {
+                records.put(
+                    vaultKey,
+                    SyncRecord(
+                        path = conflictPath,
+                        localHash = remoteHash,
+                        localSize = remote.bytes.size.toLong(),
+                        localModified = copyModified,
+                        remoteRev = conflictEntry.rev,
+                        remoteHash = conflictEntry.contentHash,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+
+            val updated = uploadWithMetadata(
+                remotePath(remoteRoot, path),
+                localBytes,
+                remote.rev,
+            )
+            recordsLock.withLock {
+                records.put(vaultKey, record(local, localHash, updated.rev, updated.contentHash))
+            }
+            log.info(
+                "conflict_resolved path=\"$path\" copy_path=\"$conflictPath\" winner=local " +
+                    "copy_rev=${conflictEntry.rev} original_rev=${updated.rev}",
+            )
+        }
+        return true
+    }
+
+    /**
+     * Attempts a desktop-compatible line-based three-way merge using the last
+     * synced remote revision as the common base. Returns null when merge is not
+     * applicable (no base revision, binary/oversized file, or unavailable rev);
+     * otherwise returns true iff a conflict copy was written for displaced lines.
+     */
+    private suspend fun tryMergeConflict(
+        remoteRoot: String,
+        path: String,
+        localBytes: ByteArray,
+        remote: RemoteDownload,
+        baseline: SyncRecord?,
+        usedPaths: MutableSet<String>,
+    ): Boolean? {
+        if (baseline == null || baseline.remoteRev.isBlank()) {
+            log.info("conflict_merge_skip path=\"$path\" reason=missing_base")
+            return null
+        }
+        val small = localBytes.size <= SyncMerge.MERGE_LIMIT_BYTES &&
+            remote.bytes.size <= SyncMerge.MERGE_LIMIT_BYTES &&
+            baseline.localSize <= SyncMerge.MERGE_LIMIT_BYTES
+        if (!small || !SyncMerge.isMergeableNote(path)) {
+            log.info(
+                "conflict_merge_skip path=\"$path\" reason=precondition small=$small " +
+                    "is_note=${SyncMerge.isMergeableNote(path)} local_size=${localBytes.size} " +
+                    "remote_size=${remote.bytes.size} base_size=${baseline.localSize}",
+            )
+            return null
+        }
+        val baseDownload = provider.downloadRev(remotePath(remoteRoot, path), baseline.remoteRev)
+        if (baseDownload == null) {
+            log.info(
+                "conflict_merge_skip path=\"$path\" reason=base_missing base_rev=${baseline.remoteRev}",
+            )
+            return null
+        }
+        val baseText = decodeUtf8Strict(baseDownload.bytes)
+        val theirsText = decodeUtf8Strict(remote.bytes)
+        val oursText = decodeUtf8Strict(localBytes)
+        if (baseText == null || theirsText == null || oursText == null) {
+            log.info(
+                "conflict_merge_skip path=\"$path\" reason=non_utf8 " +
+                    "base_utf8=${baseText != null} theirs_utf8=${theirsText != null} ours_utf8=${oursText != null}",
+            )
+            return null
+        }
+
+        val merged = SyncMerge.mergeExternalChange(baseText, theirsText, oursText)
+        val mergedBytes = merged.text.toByteArray(Charsets.UTF_8)
+        val mergedHash = sha256(mergedBytes)
+        log.info(
+            "conflict_merge_result path=\"$path\" base_lines=${SyncMerge.splitLines(baseText).size} " +
+                "theirs_lines=${SyncMerge.splitLines(theirsText).size} " +
+                "ours_lines=${SyncMerge.splitLines(oursText).size} " +
+                "displaced=${merged.displaced.size} coarse=${merged.coarse} changed=${merged.changed}",
+        )
+
+        val remoteTarget = remotePath(remoteRoot, path)
+        var createdCopy = false
+        if (merged.displaced.isNotEmpty()) {
+            val conflictPath = uniqueConflictPath(path, usedPaths)
+            usedPaths.add(conflictPath)
+            val copyBytes = (merged.displaced.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8)
+            val copyHash = sha256(copyBytes)
+            repository.writeBytes(conflictPath, copyBytes)
+            val copyModified = writtenModified(conflictPath)
+            val copyEntry = uploadWithMetadata(remotePath(remoteRoot, conflictPath), copyBytes, null)
+            recordsLock.withLock {
+                records.put(
+                    vaultKey,
+                    SyncRecord(
+                        path = conflictPath,
+                        localHash = copyHash,
+                        localSize = copyBytes.size.toLong(),
+                        localModified = copyModified,
+                        remoteRev = copyEntry.rev,
+                        remoteHash = copyEntry.contentHash,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            createdCopy = true
+            log.info(
+                "conflict_merge_displaced_copy path=\"$path\" copy_path=\"$conflictPath\" " +
+                    "device=\"${sanitizeDeviceLabel(deviceLabel)}\" " +
+                    "lines=${merged.displaced.size} copy_rev=${copyEntry.rev}",
+            )
+        }
+
+        repository.writeBytes(path, mergedBytes)
+        val mergedModified = writtenModified(path)
+        val updated = if (merged.text == theirsText) {
+            RemoteEntry(path, remote.rev, remote.contentHash, remote.bytes.size.toLong(), remote.serverModified, remote.clientModified)
+        } else {
+            uploadWithMetadata(remoteTarget, mergedBytes, remote.rev)
+        }
         recordsLock.withLock {
             records.put(
                 vaultKey,
                 SyncRecord(
-                    path = conflictPath,
-                    localHash = sha256(remote.bytes),
-                    localSize = remote.bytes.size.toLong(),
-                    localModified = System.currentTimeMillis(),
-                    remoteRev = conflictEntry.rev,
-                    remoteHash = conflictEntry.contentHash,
+                    path = path,
+                    localHash = mergedHash,
+                    localSize = mergedBytes.size.toLong(),
+                    localModified = mergedModified,
+                    remoteRev = updated.rev,
+                    remoteHash = updated.contentHash,
                     updatedAt = System.currentTimeMillis(),
                 ),
             )
         }
-
-        val updated = uploadWithMetadata(
-            remotePath(remoteRoot, path),
-            localBytes,
-            remote.rev,
+        log.info(
+            "conflict_merge_uploaded path=\"$path\" hash=$mergedHash rev=${updated.rev} " +
+                "created_copy=$createdCopy",
         )
-        recordsLock.withLock {
-            records.put(vaultKey, record(local, localHash, updated.rev, updated.contentHash))
-        }
-        Log.i(
-            TAG,
-            "conflict_resolved path=\"$path\" copy_path=\"$conflictPath\" " +
-                "copy_rev=${conflictEntry.rev} original_rev=${updated.rev}",
-        )
+        return createdCopy
     }
+
+    private fun decodeUtf8Strict(bytes: ByteArray): String? = runCatching {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    }.getOrNull()
+
+    private suspend fun writtenModified(path: String): Long =
+        repository.lastModified(path).takeIf { it > 0L } ?: System.currentTimeMillis()
 
     /**
      * Some upload responses arrive without the metadata header. Asking
@@ -664,8 +914,10 @@ class SyncEngine(
         val dot = name.lastIndexOf('.')
         val stem = if (dot > 0) name.substring(0, dot) else name
         val extension = if (dot > 0) name.substring(dot) else ""
+        val device = sanitizeDeviceLabel(deviceLabel)
+        val devicePart = if (device.isEmpty()) "" else " $device"
         val suffix = if (counter == 0) "" else " ${counter + 1}"
-        return "$directory$stem (conflict $stamp$suffix)$extension"
+        return "$directory$stem (conflict $stamp$devicePart$suffix)$extension"
     }
 
     private sealed interface Decision {
@@ -713,10 +965,34 @@ class SyncEngine(
     }
 
     private companion object {
-        const val TAG = "VibecodiumSync"
         const val MAX_SYNC_FILE = 10L * 1024 * 1024
         const val HASH_CONCURRENCY = 4
         const val TRANSFER_CONCURRENCY = 4
+
+        enum class ConflictWinner { Local, Remote }
+        data class ConflictChoice(val winner: ConflictWinner, val reason: String)
+
+        fun chooseConflictWinner(
+            localSize: Int,
+            localModified: Long,
+            remoteSize: Int,
+            remoteModified: Long,
+        ): ConflictChoice = when {
+            localSize == 0 && remoteSize > 0 -> ConflictChoice(ConflictWinner.Remote, "empty_guard")
+            remoteSize == 0 && localSize > 0 -> ConflictChoice(ConflictWinner.Local, "empty_guard")
+            localModified > 0L && remoteModified > 0L && remoteModified > localModified ->
+                ConflictChoice(ConflictWinner.Remote, "remote_newer")
+            localModified > 0L && remoteModified > 0L && localModified > remoteModified ->
+                ConflictChoice(ConflictWinner.Local, "local_newer")
+            else -> ConflictChoice(ConflictWinner.Local, "default_local")
+        }
+
+        fun sanitizeDeviceLabel(raw: String): String =
+            raw.trim()
+                .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(32)
 
         fun recordSummary(record: SyncRecord?): String =
             if (record == null) "none"

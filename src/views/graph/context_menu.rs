@@ -193,13 +193,7 @@ impl AppView {
         anchor_radius: f32,
         cx: &mut Context<Self>,
     ) {
-        let data = self.state.wiki_index.graph_data();
-        let outgoing = data.links.iter().filter(|link| link.page == node_id).count();
-        let incoming = data
-            .links
-            .iter()
-            .filter(|link| link.target_path == node_id && link.page != node_id)
-            .count();
+        let (outgoing, incoming) = self.state.wiki_index.node_link_counts(&node_id);
 
         self.open_graph_menu(
             tab_id,
@@ -565,13 +559,8 @@ impl AppView {
         let mut snapshots: Vec<LinkSnapshot> = Vec::new();
 
         let removed = if incoming {
-            let data = self.state.wiki_index.graph_data();
-            let mut pages: Vec<String> = data
-                .links
-                .into_iter()
-                .filter(|link| link.target_path == node_id && link.page != node_id)
-                .map(|link| link.page)
-                .collect();
+            let mut pages = self.state.wiki_index.pages_linking_to(node_id);
+            pages.retain(|page| page != node_id);
             pages.sort();
             pages.dedup();
             let mut total = 0usize;

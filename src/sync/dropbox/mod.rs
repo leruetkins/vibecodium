@@ -185,6 +185,7 @@ impl Remote for Dropbox {
             match entry {
                 Entry::File(metadata) => {
                     if let Some(file) = self.file(metadata) {
+                        removed.retain(|known: &String| known != &file.path);
                         changed.insert(file.path.clone(), file);
                     }
                 }

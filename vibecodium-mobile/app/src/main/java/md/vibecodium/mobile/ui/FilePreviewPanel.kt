@@ -50,6 +50,7 @@ import md.vibecodium.mobile.AppSettings
 import md.vibecodium.mobile.AppSettingsJson
 import md.vibecodium.mobile.FilePreviewUiState
 import md.vibecodium.mobile.HeadingsSettings
+import md.vibecodium.mobile.LocalAppStrings
 import md.vibecodium.mobile.NativeEditorView
 import md.vibecodium.mobile.SelectionToolbarState
 import md.vibecodium.mobile.VibecodiumController
@@ -104,12 +105,13 @@ internal fun FilePreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalVibecodiumPalette.current
+    val strings = LocalAppStrings.current
     val path = preview.path
     val isImage = preview.image
     val title = path?.let { file ->
         val name = file.substringAfterLast('/')
         if (isImage) name else name.substringBeforeLast('.').ifBlank { name }
-    } ?: "No note selected"
+    } ?: strings.previewNoNoteSelected
     val open: (String) -> Unit = { file ->
         if (isImage) controller.openAttachment(file) else controller.openNote(file)
     }
@@ -173,7 +175,7 @@ internal fun FilePreviewCard(
                 ) {
                     Icon(
                         PreviewOpenIcon,
-                        contentDescription = "Open note",
+                        contentDescription = strings.previewOpenNote,
                         modifier = Modifier.size(14.dp),
                         tint = palette.textMuted,
                     )
@@ -217,6 +219,7 @@ private fun ImagePreviewBody(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalVibecodiumPalette.current
+    val strings = LocalAppStrings.current
     var loaded by remember(path) { mutableStateOf(false) }
     val bytes by produceState<ByteArray?>(initialValue = null, key1 = path) {
         value = controller.loadFile(path)
@@ -227,7 +230,7 @@ private fun ImagePreviewBody(
         when {
             !loaded -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             data == null -> Text(
-                "Cannot load ${path.substringAfterLast('/')}",
+                "${strings.previewCannotLoadPrefix} ${path.substringAfterLast('/')}",
                 fontSize = 12.sp,
                 color = palette.textMuted,
             )
@@ -237,7 +240,7 @@ private fun ImagePreviewBody(
                 }
                 if (bitmap == null) {
                     Text(
-                        "Unsupported image: ${path.substringAfterLast('/')}",
+                        "${strings.previewUnsupportedImagePrefix} ${path.substringAfterLast('/')}",
                         fontSize = 12.sp,
                         color = palette.textMuted,
                     )
@@ -304,7 +307,7 @@ internal fun NotePreviewBody(
             ) {
                 if (!loading) {
                     Text(
-                        "Empty note",
+                        LocalAppStrings.current.previewEmptyNote,
                         fontSize = 12.sp,
                         color = palette.textMuted,
                     )

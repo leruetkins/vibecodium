@@ -92,6 +92,13 @@ pub(crate) fn whitespace_dot_ranges_with_mode(line: &str, show_all: bool) -> Vec
 /// `top_offset` is the distance from the row's top to the box the text is
 /// painted in: a grid table keeps `TABLE_EDGE_MARGIN` above its header row, so
 /// its cells start that much lower than a plain text row.
+#[inline]
+fn ranges_contain(ranges: &[std::ops::Range<usize>], lc: usize) -> bool {
+    let idx = ranges.partition_point(|r| r.end <= lc);
+    ranges.get(idx).is_some_and(|r| r.start <= lc)
+}
+
+#[cfg(test)]
 pub(crate) fn whitespace_dot_quads(
     line: &str,
     row_layout: &RowShapedLayout,
@@ -103,6 +110,26 @@ pub(crate) fn whitespace_dot_quads(
     top_offset: f32,
 ) -> Vec<(f32, f32, f32, f32, f32)> {
     let ranges = whitespace_dot_ranges_with_mode(line, show_all);
+    whitespace_dot_quads_with_ranges(
+        &ranges,
+        row_layout,
+        row_h,
+        scale,
+        guide_columns,
+        preview_selection,
+        top_offset,
+    )
+}
+
+pub(crate) fn whitespace_dot_quads_with_ranges(
+    ranges: &[std::ops::Range<usize>],
+    row_layout: &RowShapedLayout,
+    row_h: f32,
+    scale: f32,
+    guide_columns: &[f32],
+    preview_selection: Option<(f32, f32)>,
+    top_offset: f32,
+) -> Vec<(f32, f32, f32, f32, f32)> {
     if ranges.is_empty() {
         return Vec::new();
     }
@@ -156,7 +183,7 @@ pub(crate) fn whitespace_dot_quads(
                     if is_synthetic {
                         continue;
                     }
-                    if !ranges.iter().any(|r| r.contains(&lc)) {
+                    if !ranges_contain(ranges, lc) {
                         continue;
                     }
                     let x0 = sub.glyph_x(col);
@@ -196,7 +223,7 @@ pub(crate) fn whitespace_dot_quads(
             continue;
         }
 
-        if !ranges.iter().any(|r| r.contains(&lc)) {
+        if !ranges_contain(ranges, lc) {
             continue;
         }
 

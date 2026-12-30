@@ -341,6 +341,7 @@ impl AppView {
                     .flex_row()
                     .items_center()
                     .h_full()
+                    .cursor_pointer()
                     .when(!is_tabs_overflowing, |d| {
                         d.w(px(tab_w)).flex_shrink_0()
                     })
@@ -379,6 +380,19 @@ impl AppView {
                             cx.notify();
                         }
                     }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(Self::arm_tab_drag_listener(
+                            leaf_id,
+                            tab.id,
+                            tab_idx,
+                            drag_title.clone(),
+                            tab_icon,
+                        )),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_leaf_tab_centered(leaf_id, tab_idx, window, cx);
+                    }))
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.close_leaf_tab(leaf_id, tab_idx, window, cx);
@@ -395,6 +409,7 @@ impl AppView {
 
                 let ext_r = (effective_tab_gap / 2.0).ceil();
                 let ext_l = (effective_tab_gap - ext_r).max(0.0);
+                let tab_id = tab.id;
 
                 tab_item = tab_item.when(!is_active, |tab| {
                     // No own bg/bottom border: the strip's bottom border (titlebar-editor-
@@ -454,17 +469,24 @@ impl AppView {
                                     cx.notify();
                                 }
                             }))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(Self::arm_tab_drag_listener(
-                                    leaf_id,
-                                    tab.id,
-                                    tab_idx,
-                                    drag_title.clone(),
-                                    tab_icon,
-                                )),
-                            )
+                            .on_mouse_down(MouseButton::Left, cx.listener({
+                                let title = drag_title.clone();
+                                move |this, event: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.arm_tab_drag(
+                                        leaf_id,
+                                        tab_id,
+                                        tab_idx,
+                                        title.clone(),
+                                        tab_icon,
+                                        f32::from(event.position.x),
+                                        f32::from(event.position.y),
+                                        cx,
+                                    );
+                                }
+                            }))
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.select_leaf_tab_centered(leaf_id, tab_idx, window, cx);
                             })),
                     )
@@ -486,17 +508,24 @@ impl AppView {
                                     cx.notify();
                                 }
                             }))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(Self::arm_tab_drag_listener(
-                                    leaf_id,
-                                    tab.id,
-                                    tab_idx,
-                                    drag_title.clone(),
-                                    tab_icon,
-                                )),
-                            )
+                            .on_mouse_down(MouseButton::Left, cx.listener({
+                                let title = drag_title.clone();
+                                move |this, event: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.arm_tab_drag(
+                                        leaf_id,
+                                        tab_id,
+                                        tab_idx,
+                                        title.clone(),
+                                        tab_icon,
+                                        f32::from(event.position.x),
+                                        f32::from(event.position.y),
+                                        cx,
+                                    );
+                                }
+                            }))
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.select_leaf_tab_centered(leaf_id, tab_idx, window, cx);
                             })),
                     );
@@ -583,24 +612,7 @@ impl AppView {
                                             .text_color(theme.accent)
                                             .child("●"),
                                     )
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(Self::arm_tab_drag_listener(
-                                        leaf_id,
-                                        tab.id,
-                                        tab_idx,
-                                        drag_title,
-                                        tab_icon,
-                                    )),
-                                )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select_leaf_tab_centered(leaf_id, tab_idx, window, cx);
-                                }))
-                                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.close_leaf_tab(leaf_id, tab_idx, window, cx);
-                                })),
+                                }),
                         )
                         // Tab close button (isolated sibling)
                         .when(is_active || tab_w >= 56.0, |tab| {
@@ -844,7 +856,12 @@ impl AppView {
         let win_w: f32 = window.viewport_size().width.into();
         let win_h: f32 = window.viewport_size().height.into();
         let (left_sb, right_sb) = self.effective_sidebar_widths(win_w);
-        let sidebar_area_w = if self.sidebar_collapsed { 44.0 } else { left_sb + div_len };
+        let macos_inset = super::sidebar_toggle::macos_traffic_light_inset(window);
+        let sidebar_area_w = if self.sidebar_collapsed {
+            44.0 + macos_inset
+        } else {
+            left_sb + div_len
+        };
         let right_sidebar_area_w = if self.right_sidebar_collapsed { 0.0 } else { right_sb + div_len };
         let header_w = (win_w - sidebar_area_w - right_sidebar_area_w).max(100.0);
         let avail_h = (win_h - 66.0).max(100.0);
@@ -1135,6 +1152,7 @@ impl AppView {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
+        crate::perf::RedrawCounters::record(&crate::perf::REDRAW.workspace_node);
         let active_frame = self.active_leaf_frame_metrics(window);
         self.render_workspace_node_at(
             node,

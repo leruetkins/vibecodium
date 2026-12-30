@@ -3625,6 +3625,7 @@ fn note_settings_scroll_top_keeps_f64_precision_and_survives_reopen() {
         edit_mode: false,
         word_wrap: false,
         source_mode: true,
+        code_checkpoint: None,
     };
     let json = serde_json::to_string(&ns).unwrap();
     let decoded: NoteSettings = serde_json::from_str(&json).unwrap();
@@ -3672,6 +3673,93 @@ fn note_settings_scroll_top_keeps_f64_precision_and_survives_reopen() {
     assert_eq!(state.active_view().unwrap().cursor_offset, 14);
     assert!((state.active_view().unwrap().scroll_top - deep_scroll).abs() < 1e-6);
     assert!((state.note_states[&note_a].scroll_top - deep_scroll).abs() < 1e-6);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn saved_code_checkpoint_validates_disk_stamp_and_roundtrips_json() {
+    let base = std::env::temp_dir().join(format!(
+        "aquilum-saved-cp-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let note_path = base.join("big.md");
+    let mut body = String::new();
+    for i in 0..200 {
+        body.push_str(&format!("line {i}\n"));
+    }
+    body.push_str("```rust\nlet a = 1;\n```\n");
+    std::fs::write(&note_path, &body).unwrap();
+
+    let (file_len, mtime_ms) =
+        disk_stamp_pair(crate::save_manager::file_stamp(&note_path)).expect("file stamp");
+    let cp = SavedCodeCheckpoint {
+        line: 190,
+        in_code_block: true,
+        block_id: 42,
+        file_len,
+        mtime_ms,
+    };
+    let ns = NoteSettings {
+        cursor_offset: 0,
+        selection_anchor: None,
+        scroll_top: 0.0,
+        edit_mode: true,
+        word_wrap: true,
+        source_mode: false,
+        code_checkpoint: Some(cp),
+    };
+    let decoded: NoteSettings = serde_json::from_str(&serde_json::to_string(&ns).unwrap()).unwrap();
+    assert_eq!(decoded.code_checkpoint, Some(cp));
+
+    // Legacy JSON without code_checkpoint still deserializes cleanly.
+    let legacy: NoteSettings = serde_json::from_str(r#"{"cursor_offset":5}"#).unwrap();
+    assert_eq!(legacy.code_checkpoint, None);
+
+    let mut state = AppState::new_empty();
+    state.vault_from_cli = true;
+    state.note_states.insert(note_path.clone(), decoded);
+
+    // Matching stamp seeds the hint immediately.
+    let mut buf = crate::document_buffer::DocumentBuffer::from_file(
+        DocumentId::new(),
+        note_path.clone(),
+        "big".into(),
+        1,
+    )
+    .unwrap();
+    state.apply_saved_code_checkpoint(&mut buf);
+    assert_eq!(
+        buf.checkpoint_state_at(190),
+        Some(crate::markdown::CodeScanState {
+            in_code_block: true,
+            block_id: 42,
+        })
+    );
+
+    // Stale file_len or mtime_ms is ignored.
+    let mut stale_buf = crate::document_buffer::DocumentBuffer::from_file(
+        DocumentId::new(),
+        note_path.clone(),
+        "big".into(),
+        1,
+    )
+    .unwrap();
+    state.note_states.get_mut(&note_path).unwrap().code_checkpoint = Some(SavedCodeCheckpoint {
+        file_len: file_len + 1,
+        ..cp
+    });
+    state.apply_saved_code_checkpoint(&mut stale_buf);
+    assert!(stale_buf.checkpoint_state_at(190).is_none());
+
+    state.note_states.get_mut(&note_path).unwrap().code_checkpoint = Some(SavedCodeCheckpoint {
+        mtime_ms: mtime_ms.wrapping_add(1),
+        ..cp
+    });
+    state.apply_saved_code_checkpoint(&mut stale_buf);
+    assert!(stale_buf.checkpoint_state_at(190).is_none());
 
     let _ = std::fs::remove_dir_all(&base);
 }

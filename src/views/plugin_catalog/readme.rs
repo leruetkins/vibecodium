@@ -651,6 +651,7 @@ impl PluginCatalogView {
                     "catalog-readme",
                     code_body_lines,
                     typography.base_font_size,
+                    None,
                 )
                 .into_any_element();
 

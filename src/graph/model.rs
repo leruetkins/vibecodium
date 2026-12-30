@@ -113,6 +113,7 @@ fn unresolved_title(target_raw: &str, target_key: &str) -> String {
 impl GraphSnapshot {
     /// Builds a deterministic snapshot from indexed documents and links using
     /// default filter settings.
+    #[cfg(test)]
     pub(crate) fn build(root: &Path, data: GraphData) -> Self {
         Self::build_filtered(root, data, &GraphFilterConfig::default(), &HashMap::new())
     }

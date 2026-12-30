@@ -301,6 +301,7 @@ impl AppView {
         if is_folder || !is_open {
             let flash_target = new_path.to_path_buf();
             self.sidebar_move_flash = Some(flash_target.clone());
+            self.sidebar_move_flash_fading = false;
             self.sidebar_move_flash_seq = self.sidebar_move_flash_seq.wrapping_add(1);
             self.schedule_sidebar_move_flash_clear(flash_target, cx);
         }

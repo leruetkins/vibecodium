@@ -11,12 +11,12 @@
             android:targetClass="md.vibecodium.mobile.MainActivity" />
     </shortcut>
     <shortcut
-        android:shortcutId="dictate"
-        android:icon="@drawable/shortcut_dictate"
-        android:shortcutShortLabel="@string/shortcut_dictate_short"
-        android:shortcutLongLabel="@string/shortcut_dictate_long">
+        android:shortcutId="daily"
+        android:icon="@drawable/shortcut_daily"
+        android:shortcutShortLabel="@string/shortcut_daily_short"
+        android:shortcutLongLabel="@string/shortcut_daily_long">
         <intent
-            android:action="md.vibecodium.mobile.DICTATE"
+            android:action="md.vibecodium.mobile.DAILY"
             android:targetPackage="md.vibecodium.mobile"
             android:targetClass="md.vibecodium.mobile.MainActivity" />
     </shortcut>

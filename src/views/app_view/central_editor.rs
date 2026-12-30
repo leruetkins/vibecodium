@@ -11,6 +11,7 @@ impl AppView {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
+        crate::perf::RedrawCounters::record(&crate::perf::REDRAW.central_editor);
         let central_started = std::time::Instant::now();
         let mut header_elapsed = std::time::Duration::ZERO;
         let mut rows_elapsed = std::time::Duration::ZERO;
@@ -349,12 +350,43 @@ impl AppView {
                     };
                     let cursor_y = to_track(cursor_doc_y);
                     let sel_span = view.selection_range(doc.len()).map(|sel| {
-                        let start_line = doc.line_of_byte(sel.start);
-                        let end_line = doc.line_of_byte(sel.end);
-                        let a = view.doc_y_of_line(lines_total, start_line);
-                        let b = view.doc_y_of_line(lines_total, end_line);
+                        let offset_doc_y = |offset: usize, end_edge: bool| -> f64 {
+                            let offset = doc.clamp_offset(offset);
+                            let line = doc.line_of_byte(offset);
+                            if view.window.covers_line(line) {
+                                if let Some(text) = lines_arc.get(line) {
+                                    let line_start = doc.line_start_byte(line);
+                                    let mut rel = offset.saturating_sub(line_start).min(text.len());
+                                    while rel > 0 && !text.is_char_boundary(rel) {
+                                        rel -= 1;
+                                    }
+                                    let col = text[..rel].chars().count();
+                                    if let Some((v_idx, _)) =
+                                        crate::markdown::find_visual_row_for_cursor(
+                                            &visual_rows_arc,
+                                            line,
+                                            col,
+                                        )
+                                    {
+                                        let top = view.doc_y_of_local_v_idx(v_idx);
+                                        let at_line_start =
+                                            sel.end > sel.start && offset == line_start;
+                                        return if end_edge && !at_line_start {
+                                            top + f64::from(height_index_arc.height_of(v_idx))
+                                        } else {
+                                            top
+                                        };
+                                    }
+                                }
+                            }
+                            view.doc_y_of_line(lines_total, line)
+                        };
+                        let a = offset_doc_y(sel.start, false);
+                        let b = offset_doc_y(sel.end, true);
                         let top = to_track(a.min(b));
-                        let bottom = to_track(a.max(b)) + 2.0;
+                        let bottom = ((a.max(b) / total_content_h) * f64::from(viewport_h))
+                            .clamp(0.0, f64::from(viewport_h))
+                            as f32;
                         (top, (bottom - top).max(3.0))
                     });
                     (cursor_y, sel_span)
@@ -664,6 +696,10 @@ impl AppView {
                     .cursor(gpui::CursorStyle::IBeam)
                     .when(!show_scrollbar, |d| {
                         d.on_scroll_wheel(|_, _, cx| {
+                            // crate::views::app_view::geometry::log_wheel_debug(&format!(
+                            //     "HIT editor_container(!show_scrollbar) pos=({:.1},{:.1}) delta={:?}",
+                            //     f32::from(event.position.x), f32::from(event.position.y), event.delta
+                            // ));
                             cx.stop_propagation();
                         })
                     })
@@ -1000,7 +1036,7 @@ impl AppView {
                         &typography,
                     );
                     let cursor_col = if is_act_line && line_idx == cursor_line { Some(active_col_in_row) } else { None };
-                    shape_table_row(window.text_system(), line, tbl, line_idx, cursor_col, &table_layout, &typography.headings, &table_font, table_char_w)
+                    Self::get_or_shape_table_row(&self.row_shape_cache, window.text_system(), line, tbl, line_idx, cursor_col, &table_layout, &typography.headings, &table_font, table_char_w)
                 } else {
                     let raw_row = tables
                         .at(line_idx)
@@ -1010,7 +1046,7 @@ impl AppView {
                     } else {
                         &editor_font
                     };
-                    shape_row(&text_system, line, &classified, v, is_act_line || raw_row, &reveal, &typography, row_font, row_char_w, pixel_scale)
+                    Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &classified, v, is_act_line || raw_row, &reveal, &typography, row_font, row_char_w, pixel_scale)
                 };
 
                 if line.is_empty() {
@@ -1149,7 +1185,11 @@ impl AppView {
             let raw_scroll_x = self.scroll_x_for_leaf(leaf_id);
             let base_text_start_x = text_start_x + raw_scroll_x;
             let avail_text_w = self.avail_table_w_for_leaf(leaf_id, window_w, show_scrollbar);
-
+            // Cache inline syntax spans and reveal state per logical line across
+            // consecutive wrapped sub-rows within this frame so a long wrapped
+            // paragraph is parsed once instead of once per visible row.
+            let mut cached_line_inline: Option<(usize, Vec<crate::markdown::SyntaxSpan>, usize, crate::markdown::InlineReveal)> = None;
+            let mut cached_line_ws_ranges: Option<(usize, Vec<std::ops::Range<usize>>)> = None;
             for v_idx in visible_range {
                 let row_started = std::time::Instant::now();
                 let v = &visual_rows_arc[v_idx];
@@ -1221,19 +1261,48 @@ impl AppView {
                 } else {
                     classified.clone()
                 };
-                let reveal = if self.source_mode {
-                    crate::markdown::InlineReveal::All
-                } else if is_editing {
-                    crate::markdown::inline_reveal(
-                        line,
-                        &classified,
-                        (cursor_line == v.line_idx).then_some(cursor_col),
-                        selection_chars_in_line(line, line_start, selection_range.as_ref()),
-                        view.reveal_all_line == Some(v.line_idx) && cursor_line == v.line_idx,
-                    )
-                } else {
-                    crate::markdown::InlineReveal::None
-                };
+                let is_code_or_rule = matches!(
+                    effective_classified,
+                    crate::markdown::LineKind::CodeLine(_)
+                        | crate::markdown::LineKind::CodeFence { .. }
+                        | crate::markdown::LineKind::HorizontalRule
+                );
+                let (preparsed_pair, reveal): (Option<(&[crate::markdown::SyntaxSpan], usize)>, crate::markdown::InlineReveal) =
+                    if is_code_or_rule {
+                        let r = if self.source_mode {
+                            crate::markdown::InlineReveal::All
+                        } else {
+                            crate::markdown::InlineReveal::None
+                        };
+                        (None, r)
+                    } else {
+                        if cached_line_inline
+                            .as_ref()
+                            .is_none_or(|(idx, _, _, _)| *idx != v.line_idx)
+                        {
+                            let (spans, base) =
+                                crate::markdown::line_inline_spans(line, &effective_classified);
+                            let r = if self.source_mode {
+                                crate::markdown::InlineReveal::All
+                            } else if is_editing {
+                                crate::markdown::inline_reveal_with_spans(
+                                    line,
+                                    &effective_classified,
+                                    &spans,
+                                    base,
+                                    (cursor_line == v.line_idx).then_some(cursor_col),
+                                    selection_chars_in_line(line, line_start, selection_range.as_ref()),
+                                    view.reveal_all_line == Some(v.line_idx) && cursor_line == v.line_idx,
+                                )
+                            } else {
+                                crate::markdown::InlineReveal::None
+                            };
+                            cached_line_inline = Some((v.line_idx, spans, base, r));
+                        }
+                        let (_, spans, base, r) = cached_line_inline.as_ref().unwrap();
+                        (Some((spans.as_slice(), *base)), r.clone())
+                    };
+                let preparsed_spans = preparsed_pair.map(|(s, _)| s);
                 let is_opening_fence = matches!(classified, crate::markdown::LineKind::CodeFence { is_opening: true, .. });
                 let is_closing_fence = matches!(classified, crate::markdown::LineKind::CodeFence { is_opening: false, .. });
                 let is_code_line = matches!(classified, crate::markdown::LineKind::CodeLine(_));
@@ -1374,7 +1443,7 @@ impl AppView {
                     let cursor_col = if is_active_line && v.line_idx == cursor_line { Some(active_col_in_row) } else { None };
                     Self::get_or_shape_table_row(&self.row_shape_cache, window.text_system(), line, tbl, v.line_idx, cursor_col, table_layout.as_ref().unwrap(), &typography.headings, &table_font, table_char_w)
                 } else {
-                    Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &effective_classified, v, is_active_line, &reveal, &typography, row_font, row_char_w, pixel_scale)
+                    Self::get_or_shape_row_with_spans(&self.row_shape_cache, &text_system, line, &effective_classified, v, is_active_line, &reveal, &typography, row_font, row_char_w, pixel_scale, preparsed_pair)
                 };
                 // Underline the ephemeral dictation draft. The text itself is
                 // already part of this row's shaping (spliced into the window
@@ -1428,7 +1497,7 @@ impl AppView {
                     } else {
                         // The preview variant (markers hidden) is hashed as a fully
                         // hidden reveal — a separate cache entry.
-                        Self::get_or_shape_row(&self.row_shape_cache, &text_system, line, &classified, v, false, &crate::markdown::InlineReveal::None, &typography, row_font, row_char_w, pixel_scale)
+                        Self::get_or_shape_row_with_spans(&self.row_shape_cache, &text_system, line, &classified, v, false, &crate::markdown::InlineReveal::None, &typography, row_font, row_char_w, pixel_scale, preparsed_pair)
                     }
                 } else {
                     row_layout.clone()
@@ -1755,14 +1824,21 @@ impl AppView {
                     } else {
                         0.0
                     };
-                    let ws_quads = whitespace_dot_quads(
-                        line,
+                    if cached_line_ws_ranges
+                        .as_ref()
+                        .is_none_or(|(idx, _)| *idx != v.line_idx)
+                    {
+                        let ranges = whitespace_dot_ranges_with_mode(line, self.show_invisibles);
+                        cached_line_ws_ranges = Some((v.line_idx, ranges));
+                    }
+                    let ws_ranges = &cached_line_ws_ranges.as_ref().unwrap().1;
+                    let ws_quads = whitespace_dot_quads_with_ranges(
+                        ws_ranges,
                         &row_layout,
                         row_h,
                         pixel_scale,
                         guide_columns,
                         preview_sel,
-                        self.show_invisibles,
                         ws_top_offset,
                     );
                     if !ws_quads.is_empty() {
@@ -2222,6 +2298,9 @@ impl AppView {
                             // Leaving the caption line commits what was typed.
                             if this.caption_editor.is_some() {
                                 this.save_caption_editor(cx);
+                            }
+                            if this.properties_state.editing.is_some() {
+                                this.commit_active_property_edit(cx);
                             }
                             // Clicking text leaves the picture mode entirely:
                             // the frame, its handles and the floating toolbar
@@ -3060,6 +3139,7 @@ impl AppView {
                                         "row",
                                         None,
                                         typography.base_font_size,
+                                        if grid_tbl.is_none() { preparsed_spans } else { None },
                                     )
                                     .into_any_element(),
                                     }),
@@ -3278,7 +3358,12 @@ impl AppView {
                         this.handle_editor_mouse_down(click_x, click_y, event.modifiers.shift, event.modifiers.alt, event.click_count, window, cx);
                     }))
                     .on_scroll_wheel(cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
-                        if this.is_resizing_any() {
+                        let resizing = this.is_resizing_any();
+                        // crate::views::app_view::geometry::log_wheel_debug(&format!(
+                        //     "HIT editor_list pos=({:.1},{:.1}) delta={:?} resizing={resizing} max={max_scroll_content:.2} scroll={:.2}",
+                        //     f32::from(event.position.x), f32::from(event.position.y), event.delta, this.current_scroll_top_f64()
+                        // ));
+                        if resizing {
                             return;
                         }
                         this.handle_editor_wheel(event, max_scroll_content, cx);
@@ -3400,18 +3485,22 @@ impl AppView {
                 && (props_prefix_h <= 0.0 || scroll_y_current < props_prefix_h + 0.5)
             {
                 // Snap the properties block to the same device-pixel grid as the
-                // body rows (`slice_shift` is snapped too): otherwise its text
-                // moves on sub-pixel positions during smooth scrolling and
-                // looks jittery/blurry next to the crisp document text.
-                let props_h = props_prefix_h as f32;
-                let props_top =
-                    crate::snap::snap_x(props_h - scroll_y_current as f32, pixel_scale) - props_h;
+                // body rows (`slice_shift` is snapped too) without depending on
+                // `props_h`: folding `props_h` into `props_top` feeds 1-px layout
+                // rounding shifts back into `origin.y` and causes vertical oscillation.
+                let props_top = -crate::snap::snap_x(scroll_y_current as f32, pixel_scale);
                 let props_overlay = div()
                     .id(gpui::ElementId::from(("note-properties-scroll-overlay", lid_tag)))
                     .absolute()
                     .top(px(props_top))
                     .left_0()
                     .right_0()
+                    // .on_scroll_wheel(cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, _| {
+                    //     crate::views::app_view::geometry::log_wheel_debug(&format!(
+                    //         "HIT props_overlay pos=({:.1},{:.1}) delta={:?} props_top={props_top:.2} prefix={props_prefix_h:.2} scroll={:.2} max={max_scroll_content:.2} show_sb={show_scrollbar} pinned={}",
+                    //         f32::from(event.position.x), f32::from(event.position.y), event.delta, this.current_scroll_top_f64(), this.properties_state.properties_pinned
+                    //     ));
+                    // }))
                     .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
                         cx.stop_propagation();
                     }))

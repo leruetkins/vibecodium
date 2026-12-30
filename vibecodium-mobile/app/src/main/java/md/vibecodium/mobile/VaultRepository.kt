@@ -84,6 +84,8 @@ interface VaultRepository {
     suspend fun readBytes(path: String): ByteArray?
     suspend fun writeBytes(path: String, bytes: ByteArray)
     suspend fun deleteFile(path: String)
+    /** Real provider/filesystem modification time for [path], or 0 if unavailable. */
+    suspend fun lastModified(path: String): Long = 0L
 
     /** Drops any cached directory index before a live-state operation. */
     fun invalidate() = Unit
@@ -437,6 +439,11 @@ private class FileVaultRepository(
         Unit
     }
 
+    override suspend fun lastModified(path: String): Long = withContext(Dispatchers.IO) {
+        val file = File(root, path)
+        if (file.isFile) file.lastModified() else 0L
+    }
+
     override fun close() {
         searchIndexOrNull?.close()
         runCatching { CoreBridge.nativeCloseVault() }
@@ -767,24 +774,57 @@ private class SafVaultRepository(
 
     override suspend fun writeBytes(path: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
         val existing = fileFor(path, refreshIfMissing = false)
-        val uri = existing?.uri?.let(Uri::parse) ?: run {
+        val created = if (existing?.uri != null) {
+            null
+        } else {
             val parent = path.substringBeforeLast('/', "")
             val name = path.substringAfterLast('/')
             val parentUri = folderUri(parent, create = true) ?: error("Cannot create folder: $parent")
             DocumentsContract.createDocument(resolver, parentUri, mimeFor(name), name)
                 ?: error("Cannot create: $path")
         }
-        val stream = resolver.openOutputStream(uri, "wt")
-            ?: resolver.openOutputStream(uri, "w")
-            ?: error("Cannot write: $path")
-        stream.use { it.write(bytes) }
-        val file = VaultFile(path, bytes.size.toLong(), System.currentTimeMillis(), uri.toString())
+        val uri = existing?.uri?.let(Uri::parse) ?: created!!
+        try {
+            val stream = resolver.openOutputStream(uri, "wt")
+                ?: resolver.openOutputStream(uri, "w")
+                ?: error("Cannot write: $path")
+            stream.use {
+                it.write(bytes)
+                it.flush()
+            }
+        } catch (error: Throwable) {
+            if (created != null) {
+                runCatching { DocumentsContract.deleteDocument(resolver, created) }
+            }
+            throw error
+        }
+        val modified = queryLastModified(uri).takeIf { it > 0L } ?: System.currentTimeMillis()
+        val file = VaultFile(path, bytes.size.toLong(), modified, uri.toString())
         synchronized(indexLock) {
             index?.files?.put(path, file)
             index?.snapshotCache = null
         }
         Unit
     }
+
+    override suspend fun lastModified(path: String): Long = withContext(Dispatchers.IO) {
+        val uri = fileFor(path, refreshIfMissing = false)?.uri?.let(Uri::parse)
+            ?: directDocumentUri(path)
+            ?: return@withContext 0L
+        queryLastModified(uri)
+    }
+
+    private fun queryLastModified(uri: Uri): Long = runCatching {
+        resolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else 0L
+        } ?: 0L
+    }.getOrDefault(0L)
 
     override suspend fun deleteFile(path: String) = withContext(Dispatchers.IO) {
         val file = fileFor(path, refreshIfMissing = false) ?: return@withContext

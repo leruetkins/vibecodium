@@ -9,6 +9,7 @@ impl Default for NoteSettings {
             edit_mode: true,
             word_wrap: true,
             source_mode: false,
+            code_checkpoint: None,
         }
     }
 }
@@ -43,6 +44,7 @@ impl Default for SessionState {
             recent_files_edited_only: false,
             graph_scale: default_graph_scale(),
             explorer_preview_header_actions: Default::default(),
+            explorer_preview_open: true,
         }
     }
 }
@@ -72,6 +74,7 @@ impl SessionState {
                 edit_mode: true,
                 word_wrap: true,
                 source_mode: false,
+                code_checkpoint: None,
             });
         }
 

@@ -31,7 +31,7 @@ impl GraphViewState {
         self.drag = None;
         self.link_draft = None;
         self.labels.clear();
-        if enabled {
+        if enabled && !self.camera_3d.is_initialized() {
             self.camera_3d.snap_to_reset(self.snapshot.nodes.len());
         }
     }

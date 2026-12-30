@@ -86,6 +86,27 @@ impl AppView {
             .remove(&lid_tag);
     }
 
+    /// Single-line height estimate for an expanded inline properties block
+    /// before `height_measurer` runs during prepaint, so the first frame of a
+    /// newly opened note never renders its leading body lines underneath the
+    /// properties overlay.
+    fn estimate_inline_properties_height(
+        &self,
+        leaf_id: Option<crate::workspace::LeafId>,
+    ) -> f32 {
+        let count = self
+            .properties_leaf_doc_id(leaf_id)
+            .and_then(|id| self.state.documents.get(&id))
+            .and_then(|doc| self.cached_frontmatter(doc))
+            .map_or(0, |block| block.properties.len());
+        if count == 0 {
+            return 0.0;
+        }
+        // Matches `render_properties_panel`: header (26) + gap (3) +
+        // N rows (26 min_h + 2 border) + N row gaps (2) + add button (26) + pb (10).
+        65.0 + count as f32 * 30.0
+    }
+
     /// True while an expanded inline properties block with properties is part of
     /// the scroll content for `leaf_id` and its height has not yet been measured.
     pub(crate) fn properties_inline_prefix_pending(
@@ -135,7 +156,11 @@ impl AppView {
                         .copied()
                 })
             })
-            .unwrap_or_else(|| self.properties_panel_measured_height(leaf_id))
+            .or_else(|| {
+                let measured = self.properties_panel_measured_height(leaf_id);
+                (measured > 0.0).then_some(measured)
+            })
+            .unwrap_or_else(|| self.estimate_inline_properties_height(leaf_id))
     }
 
     /// Height of the properties block rendered outside the editor scroll:

@@ -339,6 +339,15 @@ fn logical(rgb: u32) -> u32 {
 }
 
 #[inline(always)]
+fn rgba_to_argb(px: u32) -> i32 {
+    let r = px & 0xff;
+    let g = (px >> 8) & 0xff;
+    let b = (px >> 16) & 0xff;
+    let a = (px >> 24) & 0xff;
+    ((a << 24) | (r << 16) | (g << 8) | b) as i32
+}
+
+#[inline(always)]
 fn blend(dst: u32, rgb: u32, alpha: u8) -> u32 {
     if alpha == 0 {
         return dst;
@@ -411,36 +420,29 @@ fn rect(pixels: &mut [u32], width: usize, height: usize, x: f32, y: f32, w: f32,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn line(
+fn rect_alpha(
     pixels: &mut [u32],
     width: usize,
     height: usize,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    thickness: f32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
     rgb: u32,
+    alpha: u8,
 ) {
-    let steps = ((x1 - x0).abs().max((y1 - y0).abs())).ceil() as i32;
-    if steps <= 0 {
+    let x0 = x.floor().max(0.0) as usize;
+    let y0 = y.floor().max(0.0) as usize;
+    let x1 = (x + w).ceil().min(width as f32).max(0.0) as usize;
+    let y1 = (y + h).ceil().min(height as f32).max(0.0) as usize;
+    if x0 >= x1 || y0 >= y1 || alpha == 0 {
         return;
     }
-    for step in 0..=steps {
-        let t = step as f32 / steps as f32;
-        let x = x0 + (x1 - x0) * t;
-        let y = y0 + (y1 - y0) * t;
-        rect(
-            pixels,
-            width,
-            height,
-            x - thickness / 2.0,
-            y - thickness / 2.0,
-            thickness,
-            thickness,
-            rgb,
-        );
+    for row in y0..y1 {
+        for column in x0..x1 {
+            let idx = row * width + column;
+            pixels[idx] = blend(pixels[idx], rgb, alpha);
+        }
     }
 }
 
@@ -502,7 +504,7 @@ const ITALIC_LEAN: f32 = 0.20;
 
 const CHEVRON_RIGHT_SVG: &str = "M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z";
 const CHEVRON_DOWN_SVG: &str = "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
-const FOLDER_SVG: &str = "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z M2 10h20";
+const FOLDER_SVG: &str = "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z";
 const FOLDER_OPEN_SVG: &str = "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2";
 const FILE_TEXT_SVG: &str = "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z M14 2v5a1 1 0 0 0 1 1h5 M10 9H8 M16 13H8 M16 17H8";
 
@@ -514,13 +516,25 @@ const TYPE_CHECK_SVG: &str = "M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-
 const TYPE_DATE_SVG: &str = "M8 2v4 M16 2v4 M3 10h18 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z";
 const TYPE_WARNING_SVG: &str = "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01";
 
-// Callout glyphs, mirrored from the desktop `icons.rs` set (24x24 stroke).
-const CALLOUT_NOTE_SVG: &str = "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7 M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z";
-const CALLOUT_INFO_SVG: &str = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 16v-4 M12 8h0.1";
-const CALLOUT_TIP_SVG: &str = "M13 2L3 14L12 14L11 22L21 10L12 10L13 2Z";
-const CALLOUT_WARNING_SVG: &str = "M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3 M12 9v4 M12 17h0.1";
-const CALLOUT_DANGER_SVG: &str = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 8v4 M12 16h0.1";
+// Callout glyphs: the 13 Lucide outlines mirrored from Aquilum (`aquilum-app/native/src/ui/icons/`)
+// matching `crate::markdown::CalloutIcon` (24x24 viewBox, stroked with round caps/joins).
+const CALLOUT_PENCIL_SVG: &str = "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z M15 5l4 4";
+const CALLOUT_CLIPBOARD_LIST_SVG: &str = "M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2 M12 11h4 M12 16h4 M8 11h.01 M8 16h.01";
+const CALLOUT_INFO_SVG: &str = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 16v-4 M12 8h.01";
+const CALLOUT_CIRCLE_CHECK_SVG: &str = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M16 9l-5.5 5.5L8 12";
+const CALLOUT_FLAME_SVG: &str = "M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4";
+const CALLOUT_CHECK_SVG: &str = "M20 6 9 17l-5-5";
+const CALLOUT_CIRCLE_HELP_SVG: &str = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3 M12 17h.01";
+const CALLOUT_TRIANGLE_ALERT_SVG: &str = "M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3 M12 9v4 M12 17h.01";
+const CALLOUT_X_SVG: &str = "M18 6 6 18 M6 6l12 12";
+const CALLOUT_ZAP_SVG: &str = "M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z";
+const CALLOUT_BUG_SVG: &str = "M12 20v-9 M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z M14.12 3.88 16 2 M21 21a4 4 0 0 0-3.81-4 M21 5a4 4 0 0 1-3.55 3.97 M22 13h-4 M3 21a4 4 0 0 1 3.81-4 M3 5a4 4 0 0 0 3.55 3.97 M6 13H2 M8 2l1.88 1.88 M9 7.13V6a3 3 0 1 1 6 0v1.13";
+const CALLOUT_LIST_SVG: &str = "M3 5h.01 M3 12h.01 M3 19h.01 M8 5h13 M8 12h13 M8 19h13";
 const CALLOUT_QUOTE_SVG: &str = "M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z";
+const COPY_SVG: &str = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2";
+const CODE_CHEVRON_DOWN_SVG: &str = "M6 9l6 6 6-6";
+const CODE_CHEVRON_RIGHT_SVG: &str = "M9 18l6-6-6-6";
+const CODE_COPY_FEEDBACK_MS: u64 = 1500;
 
 type IconPoints = Vec<Vec<(f32, f32)>>;
 
@@ -565,7 +579,7 @@ fn cubic_points(
     to: (f32, f32),
     out: &mut Vec<(f32, f32)>,
 ) {
-    const STEPS: usize = 12;
+    const STEPS: usize = 20;
     for step in 1..=STEPS {
         let t = step as f32 / STEPS as f32;
         let u = 1.0 - t;
@@ -576,7 +590,7 @@ fn cubic_points(
 }
 
 fn quad_points(from: (f32, f32), control: (f32, f32), to: (f32, f32), out: &mut Vec<(f32, f32)>) {
-    const STEPS: usize = 8;
+    const STEPS: usize = 12;
     for step in 1..=STEPS {
         let t = step as f32 / STEPS as f32;
         let u = 1.0 - t;
@@ -637,7 +651,7 @@ fn arc_points(
     } else if !sweep && delta > 0.0 {
         delta -= std::f32::consts::TAU;
     }
-    let steps = ((delta.abs() / (std::f32::consts::PI / 12.0)).ceil() as usize).max(2);
+    let steps = ((delta.abs() / (std::f32::consts::PI / 24.0)).ceil() as usize).max(2);
     let mut points = Vec::with_capacity(steps);
     for step in 1..=steps {
         let angle = start_angle + delta * step as f32 / steps as f32;
@@ -892,36 +906,99 @@ fn property_type_icon_paths(type_id: &str) -> &'static [Vec<(f32, f32)>] {
     }
 }
 
-/// The glyph a callout header shows for its family, matching the desktop set.
-fn callout_icon_paths(
-    kind: crate::markdown::CalloutKind,
-) -> &'static [Vec<(f32, f32)>] {
-    use crate::markdown::CalloutKind;
-    static NOTE: OnceLock<IconPoints> = OnceLock::new();
+/// The glyph a callout header shows for its type, matching the Aquilum app set.
+fn callout_icon_paths(icon: crate::markdown::CalloutIcon) -> &'static [Vec<(f32, f32)>] {
+    use crate::markdown::CalloutIcon;
+    static PENCIL: OnceLock<IconPoints> = OnceLock::new();
+    static CLIPBOARD_LIST: OnceLock<IconPoints> = OnceLock::new();
     static INFO: OnceLock<IconPoints> = OnceLock::new();
-    static TIP: OnceLock<IconPoints> = OnceLock::new();
-    static WARNING: OnceLock<IconPoints> = OnceLock::new();
-    static DANGER: OnceLock<IconPoints> = OnceLock::new();
+    static CIRCLE_CHECK: OnceLock<IconPoints> = OnceLock::new();
+    static FLAME: OnceLock<IconPoints> = OnceLock::new();
+    static CHECK: OnceLock<IconPoints> = OnceLock::new();
+    static CIRCLE_HELP: OnceLock<IconPoints> = OnceLock::new();
+    static TRIANGLE_ALERT: OnceLock<IconPoints> = OnceLock::new();
+    static X: OnceLock<IconPoints> = OnceLock::new();
+    static ZAP: OnceLock<IconPoints> = OnceLock::new();
+    static BUG: OnceLock<IconPoints> = OnceLock::new();
+    static LIST: OnceLock<IconPoints> = OnceLock::new();
     static QUOTE: OnceLock<IconPoints> = OnceLock::new();
-    match kind {
-        CalloutKind::Note => NOTE.get_or_init(|| flatten_path(CALLOUT_NOTE_SVG)).as_slice(),
-        CalloutKind::Info => INFO.get_or_init(|| flatten_path(CALLOUT_INFO_SVG)).as_slice(),
-        CalloutKind::Tip => TIP.get_or_init(|| flatten_path(CALLOUT_TIP_SVG)).as_slice(),
-        CalloutKind::Warning => WARNING
-            .get_or_init(|| flatten_path(CALLOUT_WARNING_SVG))
+    match icon {
+        CalloutIcon::Pencil => PENCIL
+            .get_or_init(|| flatten_path(CALLOUT_PENCIL_SVG))
             .as_slice(),
-        CalloutKind::Danger => DANGER
-            .get_or_init(|| flatten_path(CALLOUT_DANGER_SVG))
+        CalloutIcon::ClipboardList => CLIPBOARD_LIST
+            .get_or_init(|| flatten_path(CALLOUT_CLIPBOARD_LIST_SVG))
             .as_slice(),
-        CalloutKind::Quote => QUOTE
+        CalloutIcon::Info => INFO
+            .get_or_init(|| flatten_path(CALLOUT_INFO_SVG))
+            .as_slice(),
+        CalloutIcon::CircleCheck => CIRCLE_CHECK
+            .get_or_init(|| flatten_path(CALLOUT_CIRCLE_CHECK_SVG))
+            .as_slice(),
+        CalloutIcon::Flame => FLAME
+            .get_or_init(|| flatten_path(CALLOUT_FLAME_SVG))
+            .as_slice(),
+        CalloutIcon::Check => CHECK
+            .get_or_init(|| flatten_path(CALLOUT_CHECK_SVG))
+            .as_slice(),
+        CalloutIcon::CircleHelp => CIRCLE_HELP
+            .get_or_init(|| flatten_path(CALLOUT_CIRCLE_HELP_SVG))
+            .as_slice(),
+        CalloutIcon::TriangleAlert => TRIANGLE_ALERT
+            .get_or_init(|| flatten_path(CALLOUT_TRIANGLE_ALERT_SVG))
+            .as_slice(),
+        CalloutIcon::X => X.get_or_init(|| flatten_path(CALLOUT_X_SVG)).as_slice(),
+        CalloutIcon::Zap => ZAP
+            .get_or_init(|| flatten_path(CALLOUT_ZAP_SVG))
+            .as_slice(),
+        CalloutIcon::Bug => BUG
+            .get_or_init(|| flatten_path(CALLOUT_BUG_SVG))
+            .as_slice(),
+        CalloutIcon::List => LIST
+            .get_or_init(|| flatten_path(CALLOUT_LIST_SVG))
+            .as_slice(),
+        CalloutIcon::Quote => QUOTE
             .get_or_init(|| flatten_path(CALLOUT_QUOTE_SVG))
             .as_slice(),
     }
 }
 
+fn code_copy_icon_paths(copied: bool) -> &'static [Vec<(f32, f32)>] {
+    static COPY: OnceLock<IconPoints> = OnceLock::new();
+    if copied {
+        callout_icon_paths(crate::markdown::CalloutIcon::Check)
+    } else {
+        COPY.get_or_init(|| flatten_path(COPY_SVG)).as_slice()
+    }
+}
+
+fn code_chevron_icon_paths(folded: bool) -> &'static [Vec<(f32, f32)>] {
+    static DOWN: OnceLock<IconPoints> = OnceLock::new();
+    static RIGHT: OnceLock<IconPoints> = OnceLock::new();
+    if folded {
+        RIGHT
+            .get_or_init(|| flatten_path(CODE_CHEVRON_RIGHT_SVG))
+            .as_slice()
+    } else {
+        DOWN.get_or_init(|| flatten_path(CODE_CHEVRON_DOWN_SVG))
+            .as_slice()
+    }
+}
+
+fn code_lines_label(line_count: usize) -> String {
+    if line_count == 1 {
+        "1 line".to_string()
+    } else {
+        format!("{line_count} lines")
+    }
+}
+
+/// Rasterizes a stroked 24x24 icon into an anti-aliased alpha coverage mask
+/// with round caps and round joins. Combining segments via `max` coverage
+/// produces a clean union with no double-darkening at corners or intersections.
 #[allow(clippy::too_many_arguments)]
-fn draw_icon(
-    pixels: &mut [u32],
+fn rasterize_stroke_icon(
+    alpha_mask: &mut [u8],
     width: usize,
     height: usize,
     x: f32,
@@ -929,21 +1006,58 @@ fn draw_icon(
     size: f32,
     thickness: f32,
     paths: &[Vec<(f32, f32)>],
-    rgb: u32,
 ) {
     let scale = size / 24.0;
+    let radius = (thickness * 0.5).max(0.5);
+    let alpha_scale = if thickness < 1.0 { thickness.max(0.0) } else { 1.0 };
+    let mut stamp_segment = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let length_sq = dx * dx + dy * dy;
+        let min_x = (x0.min(x1) - radius - 1.0).floor().max(0.0) as usize;
+        let max_x = (x0.max(x1) + radius + 1.0).ceil().min(width as f32).max(0.0) as usize;
+        let min_y = (y0.min(y1) - radius - 1.0).floor().max(0.0) as usize;
+        let max_y = (y0.max(y1) + radius + 1.0).ceil().min(height as f32).max(0.0) as usize;
+        if min_x >= max_x || min_y >= max_y {
+            return;
+        }
+        for py in min_y..max_y {
+            let cy = py as f32 + 0.5;
+            let row = py * width;
+            for px in min_x..max_x {
+                let cx = px as f32 + 0.5;
+                let t = if length_sq > 0.0 {
+                    (((cx - x0) * dx + (cy - y0) * dy) / length_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let ex = cx - (x0 + dx * t);
+                let ey = cy - (y0 + dy * t);
+                let distance = (ex * ex + ey * ey).sqrt();
+                let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0) * alpha_scale;
+                if coverage > 0.001 {
+                    let a = (coverage * 255.0).round() as u8;
+                    let slot = &mut alpha_mask[row + px];
+                    if a > *slot {
+                        *slot = a;
+                    }
+                }
+            }
+        }
+    };
     for path in paths {
+        if path.len() == 1 {
+            let px = x + path[0].0 * scale;
+            let py = y + path[0].1 * scale;
+            stamp_segment(px, py, px, py);
+            continue;
+        }
         for pair in path.windows(2) {
-            line(
-                pixels,
-                width,
-                height,
+            stamp_segment(
                 x + pair[0].0 * scale,
                 y + pair[0].1 * scale,
                 x + pair[1].0 * scale,
                 y + pair[1].1 * scale,
-                thickness,
-                rgb,
             );
         }
     }
@@ -1020,7 +1134,7 @@ fn fill_icon(
 #[derive(Default)]
 struct IconRaster {
     extent: usize,
-    pixels: Vec<u32>,
+    alpha: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -1544,12 +1658,12 @@ impl Painter {
                 paths,
                 0xffffff,
             );
-            self.icons.insert(key, IconRaster { extent, pixels: mask });
+            let alpha = mask.into_iter().map(|pixel| if pixel != 0 { 255u8 } else { 0u8 }).collect();
+            self.icons.insert(key, IconRaster { extent, alpha });
         }
         let Some(raster) = self.icons.get(&key) else {
             return;
         };
-        let color = logical(rgb);
         let origin_x = x.round() as i32 - pad as i32;
         let origin_y = y.round() as i32 - pad as i32;
         for row in 0..raster.extent {
@@ -1562,8 +1676,10 @@ impl Painter {
                 if target_x < 0 || target_x >= target_width as i32 {
                     continue;
                 }
-                if raster.pixels[row * raster.extent + column] != 0 {
-                    target[target_y as usize * target_width + target_x as usize] = color;
+                let alpha = raster.alpha[row * raster.extent + column];
+                if alpha > 0 {
+                    let idx = target_y as usize * target_width + target_x as usize;
+                    target[idx] = blend(target[idx], rgb, alpha);
                 }
             }
         }
@@ -1585,9 +1701,9 @@ impl Painter {
         let extent = size.ceil() as usize + pad * 2 + 2;
         let key = (paths.as_ptr() as usize, size.to_bits(), thickness.to_bits());
         if !self.icons.contains_key(&key) {
-            let mut mask = vec![0u32; extent * extent];
-            draw_icon(
-                &mut mask,
+            let mut alpha = vec![0u8; extent * extent];
+            rasterize_stroke_icon(
+                &mut alpha,
                 extent,
                 extent,
                 pad as f32,
@@ -1595,14 +1711,12 @@ impl Painter {
                 size,
                 thickness,
                 paths,
-                0xffffff,
             );
-            self.icons.insert(key, IconRaster { extent, pixels: mask });
+            self.icons.insert(key, IconRaster { extent, alpha });
         }
         let Some(raster) = self.icons.get(&key) else {
             return;
         };
-        let color = logical(rgb);
         let origin_x = x.round() as i32 - pad as i32;
         let origin_y = y.round() as i32 - pad as i32;
         for row in 0..raster.extent {
@@ -1615,8 +1729,10 @@ impl Painter {
                 if target_x < 0 || target_x >= target_width as i32 {
                     continue;
                 }
-                if raster.pixels[row * raster.extent + column] != 0 {
-                    target[target_y as usize * target_width + target_x as usize] = color;
+                let alpha = raster.alpha[row * raster.extent + column];
+                if alpha > 0 {
+                    let idx = target_y as usize * target_width + target_x as usize;
+                    target[idx] = blend(target[idx], rgb, alpha);
                 }
             }
         }
@@ -2326,6 +2442,11 @@ struct EditorState {
     bottom_inset: f32,
     top_inset: f32,
     caret_visible: bool,
+    /// Exact last painted caret bar (x, doc_y, w, h, rgb) for the GPU blink overlay.
+    caret_rect: Option<(f32, f32, f32, f32, u32)>,
+    /// When true, the next render paints only the visible 1x viewport slice
+    /// inside the 3x band buffer so tab switches show their first frame fast.
+    fast_first_frame: bool,
     insertion_handle_visible: bool,
     preview: bool,
     starts: Vec<usize>,
@@ -2342,6 +2463,9 @@ struct EditorState {
     /// Code blocks the reader folded in reading mode, keyed by the fence
     /// block id. Long blocks start folded; a tap on their header unfolds them.
     code_collapsed: HashSet<usize>,
+    /// Code block just copied (block id or opening fence line) and when its
+    /// checkmark reverts to the copy icon.
+    copied_code_block: Option<(usize, std::time::Instant)>,
     /// Parsed YAML frontmatter properties. The collapsible panel replaces the
     /// raw `---` block in both editor modes; a caret inside it reveals the
     /// YAML again.
@@ -2474,6 +2598,12 @@ struct InputState {
     max_x_bits: AtomicU32,
     /// 0 = undecided, 1 = vertical, 2 = horizontal.
     axis: AtomicU8,
+    caret_present: AtomicBool,
+    caret_x_bits: AtomicU32,
+    caret_doc_y_bits: AtomicU32,
+    caret_w_bits: AtomicU32,
+    caret_h_bits: AtomicU32,
+    caret_color: AtomicU32,
 }
 
 impl InputState {
@@ -2496,6 +2626,12 @@ impl InputState {
             max_y_bits: AtomicU32::new(0),
             max_x_bits: AtomicU32::new(0),
             axis: AtomicU8::new(0),
+            caret_present: AtomicBool::new(false),
+            caret_x_bits: AtomicU32::new(0),
+            caret_doc_y_bits: AtomicU32::new(0),
+            caret_w_bits: AtomicU32::new(0),
+            caret_h_bits: AtomicU32::new(0),
+            caret_color: AtomicU32::new(0),
         }
     }
 }
@@ -3021,6 +3157,52 @@ fn build_table_layout(
     }
 }
 
+/// Draws an anti-aliased quarter-circle arc for one rounded table corner.
+/// The outer edge sits at radius `r` from `(cx, cy)` and the stroke extends
+/// inward by `hair`, matching the straight row/column borders.
+#[allow(clippy::too_many_arguments)]
+fn stroke_corner_arc(
+    pixels: &mut [u32],
+    surface_width: usize,
+    surface_height: usize,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    hair: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    rgb: u32,
+) {
+    let min_x = x0.floor().max(0.0) as usize;
+    let max_x = x1.ceil().min(surface_width as f32).max(0.0) as usize;
+    let min_y = y0.floor().max(0.0) as usize;
+    let max_y = y1.ceil().min(surface_height as f32).max(0.0) as usize;
+    if min_x >= max_x || min_y >= max_y {
+        return;
+    }
+    let half = hair * 0.5;
+    let r_mid = (r - half).max(0.0);
+    for row in min_y..max_y {
+        let py = row as f32 + 0.5;
+        let row_offset = row * surface_width;
+        for col in min_x..max_x {
+            let px = col as f32 + 0.5;
+            let dx = px - cx;
+            let dy = py - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let signed = half - (dist - r_mid).abs();
+            let coverage = (signed + 0.5).clamp(0.0, 1.0);
+            if coverage > 0.001 {
+                let alpha = (coverage * 255.0).round() as u8;
+                let idx = row_offset + col;
+                pixels[idx] = blend(pixels[idx], rgb, alpha);
+            }
+        }
+    }
+}
+
 /// Paints one source line of a table: the header row, the rule that closes it
 /// and a body row. The separator source line itself paints nothing — its rule
 /// is the header's bottom border.
@@ -3042,6 +3224,7 @@ fn paint_table_row(
     face: Face,
     density: f32,
     palette: &SurfacePalette,
+    is_last: bool,
 ) {
     if layout.cols == 0 || layout.total <= 0.0 {
         return;
@@ -3051,12 +3234,22 @@ fn paint_table_row(
         return;
     }
     let header = kind == "table";
-    let text_x = text_x + layout.indent - x_shift;
+    let text_x = text_x + layout.indent - x_shift.round();
     let hair = (1.0 * density).max(1.0);
     let pad = (12.0 * density).round();
+    let radius = (8.0 * density)
+        .round()
+        .min(layout.total * 0.5)
+        .min(row_h * 0.5)
+        .max(0.0);
     let text_y = centered_text_y(painter, y, row_h, font, face);
     if header {
-        rect(
+        let radii = if is_last {
+            [radius, radius, radius, radius]
+        } else {
+            [radius, radius, 0.0, 0.0]
+        };
+        rounded_box_radii(
             pixels,
             surface_width,
             surface_height,
@@ -3064,12 +3257,17 @@ fn paint_table_row(
             y,
             layout.total,
             row_h,
+            radii,
             palette.surface_alt,
         );
     }
     let mut cell_x = text_x;
     for col in 0..layout.cols {
         let width = layout.widths.get(col).copied().unwrap_or(0.0);
+        if cell_x + width <= 0.0 || cell_x >= surface_width as f32 {
+            cell_x += width;
+            continue;
+        }
         let cell = model[line]
             .cells
             .get(col)
@@ -3130,49 +3328,144 @@ fn paint_table_row(
         }
         cell_x += width;
     }
-    // Grid: column separators plus the rule under every row.
+    // Grid: inner column separators, horizontal dividers, and rounded outer frame.
     let mut x = text_x;
     for col in 0..layout.cols {
-        rect(
-            pixels,
-            surface_width,
-            surface_height,
-            x - hair * 0.5,
-            y,
-            hair,
-            row_h,
-            palette.border,
-        );
+        if col > 0 {
+            rect(
+                pixels,
+                surface_width,
+                surface_height,
+                x - hair * 0.5,
+                y,
+                hair,
+                row_h,
+                palette.border,
+            );
+        }
         x += layout.widths.get(col).copied().unwrap_or(0.0);
     }
-    rect(
-        pixels,
-        surface_width,
-        surface_height,
-        x - hair * 0.5,
-        y,
-        hair,
-        row_h,
-        palette.border,
-    );
-    rect(
-        pixels,
-        surface_width,
-        surface_height,
-        text_x,
-        y + row_h - hair,
-        layout.total,
-        hair,
-        palette.border,
-    );
-    if header {
+    let left_y0 = if header { y + radius } else { y };
+    let left_y1 = if is_last { y + row_h - radius } else { y + row_h };
+    if left_y1 > left_y0 {
         rect(
             pixels,
             surface_width,
             surface_height,
             text_x,
-            y,
-            layout.total,
+            left_y0,
+            hair,
+            left_y1 - left_y0,
+            palette.border,
+        );
+        rect(
+            pixels,
+            surface_width,
+            surface_height,
+            text_x + layout.total - hair,
+            left_y0,
+            hair,
+            left_y1 - left_y0,
+            palette.border,
+        );
+    }
+    if header {
+        let span = (layout.total - 2.0 * radius).max(0.0);
+        if span > 0.0 {
+            rect(
+                pixels,
+                surface_width,
+                surface_height,
+                text_x + radius,
+                y,
+                span,
+                hair,
+                palette.border,
+            );
+        }
+        if radius > 0.0 {
+            stroke_corner_arc(
+                pixels,
+                surface_width,
+                surface_height,
+                text_x + radius,
+                y + radius,
+                radius,
+                hair,
+                text_x,
+                y,
+                text_x + radius,
+                y + radius,
+                palette.border,
+            );
+            stroke_corner_arc(
+                pixels,
+                surface_width,
+                surface_height,
+                text_x + layout.total - radius,
+                y + radius,
+                radius,
+                hair,
+                text_x + layout.total - radius,
+                y,
+                text_x + layout.total,
+                y + radius,
+                palette.border,
+            );
+        }
+    }
+    if is_last {
+        let span = (layout.total - 2.0 * radius).max(0.0);
+        if span > 0.0 {
+            rect(
+                pixels,
+                surface_width,
+                surface_height,
+                text_x + radius,
+                y + row_h - hair,
+                span,
+                hair,
+                palette.border,
+            );
+        }
+        if radius > 0.0 {
+            stroke_corner_arc(
+                pixels,
+                surface_width,
+                surface_height,
+                text_x + radius,
+                y + row_h - radius,
+                radius,
+                hair,
+                text_x,
+                y + row_h - radius,
+                text_x + radius,
+                y + row_h,
+                palette.border,
+            );
+            stroke_corner_arc(
+                pixels,
+                surface_width,
+                surface_height,
+                text_x + layout.total - radius,
+                y + row_h - radius,
+                radius,
+                hair,
+                text_x + layout.total - radius,
+                y + row_h - radius,
+                text_x + layout.total,
+                y + row_h,
+                palette.border,
+            );
+        }
+    } else {
+        rect(
+            pixels,
+            surface_width,
+            surface_height,
+            text_x + hair,
+            y + row_h - hair,
+            (layout.total - 2.0 * hair).max(0.0),
             hair,
             palette.border,
         );
@@ -3379,7 +3672,7 @@ fn paint_callout_header(
         icon_y,
         icon_size,
         thickness,
-        callout_icon_paths(kind),
+        callout_icon_paths(crate::markdown::callout_icon(callout)),
         color,
     );
     if !titled {
@@ -3412,6 +3705,59 @@ fn paint_callout_header(
             false,
         );
     }
+}
+
+/// True when `line` is a non-editing body row inside a callout block.
+fn is_callout_body_line(
+    model: &[crate::markdown::MarkdownLine],
+    callout_blocks: &[Option<crate::markdown::CalloutBlock>],
+    line: usize,
+    cursor_line: Option<usize>,
+    preview: bool,
+) -> bool {
+    if !preview && cursor_line == Some(line) {
+        return false;
+    }
+    let Some(row) = model.get(line) else {
+        return false;
+    };
+    if row.kind != "quote" {
+        return false;
+    }
+    callout_blocks
+        .get(line)
+        .copied()
+        .flatten()
+        .is_some_and(|block| !block.first)
+}
+
+/// Extra horizontal shift for a non-editing callout body row so its text starts
+/// at the exact same column as the header icon (`width(quote_prefix)`), even in
+/// proportional fonts where blank spaces are narrower than `>`.
+fn callout_body_text_shift(
+    painter: &mut Painter,
+    model: &[crate::markdown::MarkdownLine],
+    callout_blocks: &[Option<crate::markdown::CalloutBlock>],
+    line: usize,
+    font: f32,
+    face: Face,
+    cursor_line: Option<usize>,
+    preview: bool,
+) -> f32 {
+    if !is_callout_body_line(model, callout_blocks, line, cursor_line, preview) {
+        return 0.0;
+    }
+    let Some(row) = model.get(line) else {
+        return 0.0;
+    };
+    let prefix_bytes = crate::markdown::quote_prefix(&row.raw).map_or(0, |p| p.bytes);
+    if prefix_bytes == 0 {
+        return 0.0;
+    }
+    let raw_prefix = &row.raw[..prefix_bytes.min(row.raw.len())];
+    let target_w = painter.width(raw_prefix, font, face);
+    let blanks_w = painter.width(&" ".repeat(row.prefix_chars.min(64)), font, face);
+    (target_w - blanks_w).max(0.0)
 }
 
 /// Blocks longer than this start folded in reading mode; the header unfolds
@@ -4308,19 +4654,43 @@ fn code_label_px(font_px: f32, density: f32) -> f32 {
 }
 
 /// Copy control geometry inside a code header row.
+fn code_copy_icon_size(label_px: f32, density: f32) -> f32 {
+    (label_px * 1.15).round().max(13.0 * density)
+}
+
 fn code_copy_pill(
-    painter: &mut Painter,
     text_x: f32,
     content_width: f32,
     label_px: f32,
     density: f32,
 ) -> (f32, f32, f32) {
-    let text_width = painter.width("Copy", label_px, Face::Ui);
+    let icon_size = code_copy_icon_size(label_px, density);
     let pad_x = (8.0 * density).round();
-    let width = text_width + 2.0 * pad_x;
-    let height = label_px + (8.0 * density).round();
-    let x = text_x + content_width - (10.0 * density).round() - width;
+    let width = icon_size + 2.0 * pad_x;
+    let height = icon_size + (8.0 * density).round();
+    let x = text_x + content_width - (8.0 * density).round() - width;
     (x, width, height)
+}
+
+/// Collapse/expand control geometry directly left of the copy icon button,
+/// showing a chevron and the block's line count (matching the desktop header).
+fn code_fold_pill(
+    painter: &mut Painter,
+    copy_x: f32,
+    label_px: f32,
+    line_count: usize,
+    density: f32,
+) -> (f32, f32, f32, f32, String) {
+    let label = code_lines_label(line_count);
+    let icon_size = (label_px * 1.0).round().max(11.0 * density);
+    let text_w = painter.width(&label, label_px, Face::Ui);
+    let pad_x = (8.0 * density).round();
+    let inner_gap = (4.0 * density).round();
+    let gap = (6.0 * density).round();
+    let width = pad_x + icon_size + inner_gap + text_w + pad_x;
+    let height = code_copy_icon_size(label_px, density) + (8.0 * density).round();
+    let x = copy_x - gap - width;
+    (x, width, height, icon_size, label)
 }
 
 /// Source toggle geometry on a table header row: `</>` at the right edge.
@@ -4805,6 +5175,7 @@ fn paint_code_header(
     folded: bool,
     line_count: usize,
     show_label: bool,
+    copied: bool,
 ) {
     let label_px = code_label_px(font_px, density);
     let pad = (10.0 * density).round();
@@ -4844,7 +5215,7 @@ fn paint_code_header(
             false,
         );
         let language_width = painter.width(&language, label_px, Face::Ui);
-        let mut icon_x = text_x + pad + language_width + (8.0 * density).round();
+        let icon_x = text_x + pad + language_width + (8.0 * density).round();
         painter.draw(
             pixels,
             surface_width,
@@ -4857,25 +5228,53 @@ fn paint_code_header(
             Face::Ui,
             false,
         );
-        if folded {
-            icon_x += painter.width("<>", label_px, Face::Ui) + (6.0 * density).round();
-            painter.draw(
-                pixels,
-                surface_width,
-                surface_height,
-                icon_x,
-                text_y,
-                &format!("· {line_count} lines"),
-                label_px,
-                palette.text_muted,
-                Face::Ui,
-                false,
-            );
-        }
     }
-    let (pill_x, pill_w, pill_h) =
-        code_copy_pill(painter, text_x, content_width, label_px, density);
+    let (pill_x, pill_w, pill_h) = code_copy_pill(text_x, content_width, label_px, density);
     let pill_y = y + ((row_h - pill_h) * 0.5).max(0.0);
+    let (fold_x, fold_w, fold_h, chevron_size, fold_label) =
+        code_fold_pill(painter, pill_x, label_px, line_count, density);
+    if fold_x >= text_x + pad {
+        let fold_y = y + ((row_h - fold_h) * 0.5).max(0.0);
+        rounded_box(
+            pixels,
+            surface_width,
+            surface_height,
+            fold_x,
+            fold_y,
+            fold_w,
+            fold_h,
+            fold_h * 0.5,
+            palette.surface_alt,
+        );
+        let chev_x = fold_x + (8.0 * density).round();
+        let chev_y = fold_y + (fold_h - chevron_size) * 0.5;
+        let chev_thickness = (2.0 / 24.0 * chevron_size).max(1.1 * density);
+        painter.draw_stroke_icon(
+            pixels,
+            surface_width,
+            surface_height,
+            chev_x,
+            chev_y,
+            chevron_size,
+            chev_thickness,
+            code_chevron_icon_paths(folded),
+            palette.text_muted,
+        );
+        let label_x = chev_x + chevron_size + (4.0 * density).round();
+        let label_y = centered_text_y(painter, fold_y, fold_h, label_px, Face::Ui);
+        painter.draw(
+            pixels,
+            surface_width,
+            surface_height,
+            label_x,
+            label_y,
+            &fold_label,
+            label_px,
+            palette.text_muted,
+            Face::Ui,
+            false,
+        );
+    }
     rounded_box(
         pixels,
         surface_width,
@@ -4887,18 +5286,25 @@ fn paint_code_header(
         pill_h * 0.5,
         palette.surface_alt,
     );
-    let copy_width = painter.width("Copy", label_px, Face::Ui);
-    painter.draw(
+    let icon_size = code_copy_icon_size(label_px, density);
+    let icon_x = pill_x + (pill_w - icon_size) * 0.5;
+    let icon_y = pill_y + (pill_h - icon_size) * 0.5;
+    let thickness = (2.0 / 24.0 * icon_size).max(1.2 * density);
+    let icon_color = if copied {
+        palette.accent
+    } else {
+        palette.text_muted
+    };
+    painter.draw_stroke_icon(
         pixels,
         surface_width,
         surface_height,
-        pill_x + (pill_w - copy_width) * 0.5,
-        pill_y + ((pill_h - label_px) * 0.5).max(0.0),
-        "Copy",
-        label_px,
-        palette.text,
-        Face::Ui,
-        false,
+        icon_x,
+        icon_y,
+        icon_size,
+        thickness,
+        code_copy_icon_paths(copied),
+        icon_color,
     );
 }
 
@@ -5073,6 +5479,10 @@ fn draw_teardrop_handle(
     kind: i32,
     rgb: u32,
 ) {
+    // Anti-aliasing is always 1 physical pixel wide (0.5 px on each side of
+    // the edge). Scaling the feather by `density` produced a ~4.5 px blur on
+    // high-DPI screens.
+    const AA: f32 = 0.5;
     if kind == 2 {
         let radius = 10.0 * density;
         let h_dist = 1.38 * radius;
@@ -5082,12 +5492,14 @@ fn draw_teardrop_handle(
         let y_tan = cy - (radius * radius) / h_dist;
         let sin_theta = radius / h_dist;
         let cos_theta = l_tan / h_dist;
-        let aa = (0.75 * density).max(0.5);
+        let seg_x = l_tan * sin_theta;
+        let seg_y = y_tan - tip_y;
+        let seg_len_sq = seg_x * seg_x + seg_y * seg_y;
 
-        let min_x = (cx - radius - aa).floor().max(0.0) as usize;
-        let max_x = (cx + radius + aa).ceil().min(width as f32) as usize;
-        let min_y = (tip_y - aa).floor().max(0.0) as usize;
-        let max_y = (cy + radius + aa).ceil().min(height as f32) as usize;
+        let min_x = (cx - radius - 1.0).floor().max(0.0) as usize;
+        let max_x = (cx + radius + 1.0).ceil().min(width as f32) as usize;
+        let min_y = (tip_y - 1.0).floor().max(0.0) as usize;
+        let max_y = (cy + radius + 1.0).ceil().min(height as f32) as usize;
 
         for row in min_y..max_y {
             let py = row as f32 + 0.5;
@@ -5098,41 +5510,28 @@ fn draw_teardrop_handle(
                 let px = col as f32 + 0.5;
                 let dx = (px - tip_x).abs();
 
-                let alpha = if dy < 0.0 {
-                    if dy <= -aa {
-                        0
+                let signed_dist = if py <= y_tan {
+                    let inside_dist = dy * sin_theta - dx * cos_theta;
+                    if dy >= 0.0 && inside_dist >= 0.0 {
+                        inside_dist
                     } else {
-                        let w = aa.max(density);
-                        if dx > w {
-                            0
+                        let t = if seg_len_sq > 0.0 {
+                            ((dx * seg_x + dy * seg_y) / seg_len_sq).clamp(0.0, 1.0)
                         } else {
-                            let h_alpha = ((w - dx) / w).clamp(0.0, 1.0);
-                            let v_alpha = ((dy + aa) / aa).clamp(0.0, 1.0);
-                            (h_alpha * v_alpha * 255.0) as u8
-                        }
-                    }
-                } else if py <= y_tan {
-                    let dist = dy * sin_theta - dx * cos_theta;
-                    if dist >= aa {
-                        255
-                    } else if dist <= -aa {
-                        0
-                    } else {
-                        (((dist + aa) / (2.0 * aa)) * 255.0).clamp(0.0, 255.0) as u8
+                            0.0
+                        };
+                        let ex = dx - seg_x * t;
+                        let ey = dy - seg_y * t;
+                        -(ex * ex + ey * ey).sqrt()
                     }
                 } else {
                     let d = ((px - cx) * (px - cx) + (py - cy) * (py - cy)).sqrt();
-                    let dist = radius - d;
-                    if dist >= aa {
-                        255
-                    } else if dist <= -aa {
-                        0
-                    } else {
-                        (((dist + aa) / (2.0 * aa)) * 255.0).clamp(0.0, 255.0) as u8
-                    }
+                    radius - d
                 };
 
-                if alpha > 0 {
+                let coverage = (signed_dist + AA).clamp(0.0, 1.0);
+                if coverage > 0.001 {
+                    let alpha = (coverage * 255.0).round() as u8;
                     let index = row_offset + col;
                     pixels[index] = blend(pixels[index], rgb, alpha);
                 }
@@ -5142,41 +5541,42 @@ fn draw_teardrop_handle(
     }
 
     let radius = 11.0 * density;
-    let (cx, cy) = match kind {
-        0 => (tip_x - radius, tip_y + radius),
-        _ => (tip_x + radius, tip_y + radius),
+    let (cx, cy, box_x0, box_x1) = match kind {
+        0 => (tip_x - radius, tip_y + radius, tip_x - radius, tip_x),
+        _ => (tip_x + radius, tip_y + radius, tip_x, tip_x + radius),
     };
+    let box_y0 = tip_y;
+    let box_y1 = cy;
+    let box_cx = (box_x0 + box_x1) * 0.5;
+    let box_cy = (box_y0 + box_y1) * 0.5;
+    let box_hx = (box_x1 - box_x0) * 0.5;
+    let box_hy = (box_y1 - box_y0) * 0.5;
 
-    let min_x = ((cx - radius).min(tip_x)).floor().max(0.0) as usize;
-    let max_x = ((cx + radius).max(tip_x)).ceil().min(width as f32) as usize;
-    let min_y = tip_y.floor().max(0.0) as usize;
-    let max_y = (cy + radius).ceil().min(height as f32) as usize;
-
-    let r = radius;
-    let aa = (0.75 * density).max(0.5);
+    let min_x = ((cx - radius).min(tip_x) - 1.0).floor().max(0.0) as usize;
+    let max_x = ((cx + radius).max(tip_x) + 1.0).ceil().min(width as f32) as usize;
+    let min_y = (tip_y - 1.0).floor().max(0.0) as usize;
+    let max_y = (cy + radius + 1.0).ceil().min(height as f32) as usize;
 
     for row in min_y..max_y {
         let py = row as f32 + 0.5;
         let row_offset = row * width;
         for col in min_x..max_x {
             let px = col as f32 + 0.5;
-            let dx = px - cx;
-            let dy = py - cy;
-            let d2 = dx * dx + dy * dy;
+            let cdx = px - cx;
+            let cdy = py - cy;
+            let d_circle = radius - (cdx * cdx + cdy * cdy).sqrt();
 
-            let in_point = match kind {
-                0 => (cx <= px && px <= tip_x) && (tip_y <= py && py <= cy),
-                _ => (tip_x <= px && px <= cx) && (tip_y <= py && py <= cy),
-            };
+            let rdx = (px - box_cx).abs() - box_hx;
+            let rdy = (py - box_cy).abs() - box_hy;
+            let ox = rdx.max(0.0);
+            let oy = rdy.max(0.0);
+            let d_box = -((ox * ox + oy * oy).sqrt() + rdx.max(rdy).min(0.0));
 
-            let index = row_offset + col;
-            if in_point {
-                pixels[index] = blend(pixels[index], rgb, 255);
-            } else if d2 <= (r - aa) * (r - aa) {
-                pixels[index] = blend(pixels[index], rgb, 255);
-            } else if d2 <= (r + aa) * (r + aa) {
-                let dist = d2.sqrt();
-                let alpha = (((r + aa - dist) / (2.0 * aa)) * 255.0).clamp(0.0, 255.0) as u8;
+            let signed_dist = d_circle.max(d_box);
+            let coverage = (signed_dist + AA).clamp(0.0, 1.0);
+            if coverage > 0.001 {
+                let alpha = (coverage * 255.0).round() as u8;
+                let index = row_offset + col;
                 pixels[index] = blend(pixels[index], rgb, alpha);
             }
         }
@@ -5765,10 +6165,11 @@ fn wrap_one_line(
     fallback_font_px: f32,
     base_line_px: f32,
     density: f32,
-    preview: bool,
+    _preview: bool,
     folded_code: &HashSet<usize>,
     raw_tables: &HashSet<usize>,
     selection_tables: &HashSet<usize>,
+    callout_blocks: &[Option<crate::markdown::CalloutBlock>],
     rows: &mut Vec<WrapLine>,
 ) {
     // A table painted as a grid takes exactly one visual row per source
@@ -5808,18 +6209,14 @@ fn wrap_one_line(
         canonical_hidden(model, line_index, line_chars.len())
     };
     keep_inline_code_delims(model, line_index, &mut line_chars, &mut hidden);
-    // A folded reading-mode block keeps only its header row; every code
-    // line and the closing fence collapse to zero height.
-    let folded = if preview {
-        model
-            .get(line_index)
-            .filter(|row| is_code_kind(&row.kind))
-            .and_then(|row| row.block_id)
-            .map(|id| folded_code.contains(&id))
-            .unwrap_or(false)
-    } else {
-        false
-    };
+    // A folded code block keeps only its header row; every code line and the
+    // closing fence collapse to zero height.
+    let folded = model
+        .get(line_index)
+        .filter(|row| is_code_kind(&row.kind))
+        .and_then(|row| row.block_id)
+        .map(|id| folded_code.contains(&id))
+        .unwrap_or(false);
     let height = match table {
         // The raw table keeps ordinary source rows.
         Some(_) if raw_table_here => visual_line_height(font, base_line_px, density),
@@ -5844,7 +6241,17 @@ fn wrap_one_line(
         ),
     };
     let text_indent = line_text_indent(painter, model, line_index, font, line_face)
-        + task_row_text_shift(painter, model, line_index, font, line_face, density, false);
+        + task_row_text_shift(painter, model, line_index, font, line_face, density, false)
+        + callout_body_text_shift(
+            painter,
+            model,
+            callout_blocks,
+            line_index,
+            font,
+            line_face,
+            None,
+            true,
+        );
     let (first_indent, continuation_indent) = (text_indent, text_indent);
     for (start, end) in wrap_line_chunks(
         painter,
@@ -5884,6 +6291,7 @@ fn wrap_layout(
     folded_code: &HashSet<usize>,
     raw_tables: &HashSet<usize>,
     selection_tables: &HashSet<usize>,
+    callout_blocks: &[Option<crate::markdown::CalloutBlock>],
 ) -> Vec<WrapLine> {
     let all: Vec<char> = text.chars().collect();
     let mut rows = Vec::with_capacity(starts.len());
@@ -5914,6 +6322,7 @@ fn wrap_layout(
             folded_code,
             raw_tables,
             selection_tables,
+            callout_blocks,
             &mut rows,
         );
     }
@@ -6443,6 +6852,8 @@ impl SurfaceState {
             editor: EditorState {
                 language: "\0".to_string(),
                 caret_visible: true,
+                caret_rect: None,
+                fast_first_frame: false,
                 insertion_handle_visible: true,
                 starts: vec![0],
                 ..EditorState::default()
@@ -6613,7 +7024,44 @@ impl SurfaceState {
         let copy_height = self.height.min(buffer_height);
         let target_ptr = buffer.bits as *mut u32;
 
-        if stride == self.width && copy_width == self.width && copy_height == self.height {
+        let fast_first = mode == 2 && self.editor.fast_first_frame;
+        if fast_first {
+            self.editor.fast_first_frame = false;
+        }
+        if fast_first {
+            let (vis_start, vis_end) = self.editor_visible_band_rows(target);
+            let vis_h = vis_end.saturating_sub(vis_start);
+            if stride == self.width && copy_width == self.width && copy_height == self.height {
+                let buffer_slice = unsafe { std::slice::from_raw_parts_mut(target_ptr, length) };
+                self.paint_fast_first_frame_into(buffer_slice, target, vis_start, vis_end, true);
+            } else {
+                let vis_len = self.width * vis_h;
+                if self.pixels.len() < vis_len {
+                    self.pixels.resize(vis_len, 0);
+                }
+                let mut pixels = std::mem::take(&mut self.pixels);
+                self.paint_editor_viewport_slice(&mut pixels[..vis_len], target, vis_start, vis_h);
+                self.pixels = pixels;
+                let bg = self.background;
+                unsafe {
+                    let top_end = vis_start.min(copy_height);
+                    for row in 0..top_end {
+                        std::slice::from_raw_parts_mut(target_ptr.add(row * stride), copy_width).fill(bg);
+                    }
+                    let copy_end = vis_end.min(copy_height);
+                    for row in vis_start.min(copy_height)..copy_end {
+                        std::ptr::copy_nonoverlapping(
+                            self.pixels.as_ptr().add((row - vis_start) * self.width),
+                            target_ptr.add(row * stride),
+                            copy_width,
+                        );
+                    }
+                    for row in copy_end..copy_height {
+                        std::slice::from_raw_parts_mut(target_ptr.add(row * stride), copy_width).fill(bg);
+                    }
+                }
+            }
+        } else if stride == self.width && copy_width == self.width && copy_height == self.height {
             let buffer_slice = unsafe { std::slice::from_raw_parts_mut(target_ptr, length) };
             self.paint_full(buffer_slice, mode, target, self.height, false);
         } else {
@@ -6639,6 +7087,72 @@ impl SurfaceState {
         self.last_scroll = target;
         self.last_width = self.width;
         self.last_height = self.height;
+    }
+
+    fn editor_visible_band_rows(&self, target: f32) -> (usize, usize) {
+        let band_origin = if self.editor.band_set {
+            self.editor.band_origin.round()
+        } else {
+            target.round()
+        };
+        let vis_start = (target.round() - band_origin)
+            .max(0.0)
+            .min(self.height as f32) as usize;
+        let vis_h = self
+            .viewport_height
+            .max(1)
+            .min(self.height.saturating_sub(vis_start));
+        (vis_start, vis_start + vis_h)
+    }
+
+    fn paint_editor_viewport_slice(
+        &mut self,
+        slice: &mut [u32],
+        target: f32,
+        vis_start: usize,
+        vis_h: usize,
+    ) {
+        if vis_h == 0 || self.width == 0 {
+            return;
+        }
+        let band_origin = if self.editor.band_set {
+            self.editor.band_origin.round()
+        } else {
+            target.round()
+        };
+        let saved_band_origin = self.editor.band_origin;
+        let saved_band_set = self.editor.band_set;
+        self.editor.band_origin = band_origin + vis_start as f32;
+        self.editor.band_set = true;
+        self.paint_full(slice, 2, target, vis_h, false);
+        self.editor.band_origin = saved_band_origin;
+        self.editor.band_set = saved_band_set;
+    }
+
+    fn paint_fast_first_frame_into(
+        &mut self,
+        pixels: &mut [u32],
+        target: f32,
+        vis_start: usize,
+        vis_end: usize,
+        clear_margins: bool,
+    ) {
+        let w = self.width;
+        if clear_margins {
+            if vis_start > 0 {
+                pixels[..vis_start * w].fill(self.background);
+            }
+            if vis_end < self.height {
+                pixels[vis_end * w..self.height * w].fill(self.background);
+            }
+        }
+        let vis_h = vis_end.saturating_sub(vis_start);
+        self.paint_editor_viewport_slice(
+            &mut pixels[vis_start * w..vis_end * w],
+            target,
+            vis_start,
+            vis_h,
+        );
     }
 
     fn paint_full(
@@ -6840,7 +7354,9 @@ impl SurfaceState {
             let tag_x = self.width as f32 - tag_width - 8.0 * density;
             let name = row.name.clone();
             let name_color = if row.folder || row.note { palette.tree_text } else { palette.tree_muted };
-            let name_y = y + (row_h - name_font) / 2.0;
+            let (name_ascent, name_descent) = painter.font_line_span(name_font, Face::Ui);
+            let name_text_h = name_ascent + name_descent;
+            let name_y = y + (row_h - name_text_h) / 2.0;
             let chars: Vec<char> = name.chars().collect();
             // Names stop before the type tag and the scrollbar strip; anything
             // that does not fit ends with an ellipsis instead of running under
@@ -6868,15 +7384,18 @@ impl SurfaceState {
                     x += painter.width(&prefix, name_font, Face::Ui);
                 }
                 let matched_width = painter.width(&matched, name_font, Face::Ui);
-                rect(
+                let pad_x = 1.0 * density;
+                let pad_y = 2.0 * density;
+                rect_alpha(
                     pixels,
                     self.width,
                     self.height,
-                    x,
-                    name_y,
-                    matched_width,
-                    name_font,
-                    palette.selection,
+                    x - pad_x,
+                    name_y - pad_y,
+                    matched_width + pad_x * 2.0,
+                    name_text_h + pad_y * 2.0,
+                    palette.accent,
+                    56,
                 );
                 painter.draw(
                     pixels,
@@ -7006,7 +7525,9 @@ impl SurfaceState {
                 Vec::new()
             };
             self.editor.table_layouts.clear();
-            self.editor.code_collapsed = default_folded_code(&self.editor.model);
+            if self.editor.preview {
+                self.editor.code_collapsed = default_folded_code(&self.editor.model);
+            }
             self.editor.properties = if self.editor.language.is_empty() {
                 crate::properties::parse(&self.editor.text)
             } else {
@@ -7167,6 +7688,7 @@ impl SurfaceState {
             &self.editor.code_collapsed,
             &self.editor.raw_tables,
             &self.editor.selection_tables,
+            &self.editor.callout_blocks,
             &mut rows,
         );
         if rows.is_empty() {
@@ -7308,6 +7830,7 @@ impl SurfaceState {
             &self.editor.code_collapsed,
             &self.editor.raw_tables,
             &self.editor.selection_tables,
+            &self.editor.callout_blocks,
         );
         // The reading view replaces the raw YAML block with the collapsible
         // properties panel: the first line owns the whole panel height and
@@ -7566,6 +8089,15 @@ impl SurfaceState {
                     line_face,
                     self.density,
                     marker_open,
+                ) + callout_body_text_shift(
+                    &mut self.painter,
+                    &self.editor.model,
+                    &self.editor.callout_blocks,
+                    line,
+                    font,
+                    line_face,
+                    Some(cursor_line),
+                    self.editor.preview,
                 );
                 let (first_indent, continuation_indent) = (text_indent, text_indent);
                 for (start, end) in wrap_line_chunks(
@@ -7665,7 +8197,9 @@ impl SurfaceState {
                 Vec::new()
             };
             self.editor.table_layouts.clear();
-            self.editor.code_collapsed = default_folded_code(&self.editor.model);
+            if self.editor.preview {
+                self.editor.code_collapsed = default_folded_code(&self.editor.model);
+            }
             self.editor.properties = if self.editor.language.is_empty() {
                 crate::properties::parse(&self.editor.text)
             } else {
@@ -7825,6 +8359,7 @@ impl SurfaceState {
         let mut start_handle: Option<(f32, f32)> = None;
         let mut end_handle: Option<(f32, f32)> = None;
         let mut insertion_handle: Option<(f32, f32)> = None;
+        self.editor.caret_rect = None;
         let mut painted_code_block: Option<usize> = None;
         let mut painted_callout: Option<usize> = None;
         for visual in first..last {
@@ -8140,6 +8675,12 @@ impl SurfaceState {
                         } else {
                             None
                         };
+                        let (_, end) = table_bounds(&model, chunk.line).unwrap_or((start, start));
+                        let mut last_visible = end;
+                        while last_visible > start && model[last_visible].kind == "table_separator" {
+                            last_visible -= 1;
+                        }
+                        let is_last = chunk.line == last_visible;
                         paint_table_row(
                             pixels,
                             self.width,
@@ -8157,6 +8698,7 @@ impl SurfaceState {
                             self.code_face,
                             density,
                             &palette,
+                            is_last,
                         );
                     }
                     if chunk.line == start {
@@ -8352,11 +8894,6 @@ impl SurfaceState {
                                             chars[line.indent] = ' ';
                                             chars[line.indent + 1] = ' ';
                                         }
-                                        if line.checked == Some(true) {
-                                            for color in colors[line.prefix_chars.min(chars.len())..].iter_mut() {
-                                                *color = palette.marker;
-                                            }
-                                        }
                                     }
                                 }
                                 "bullet" => {
@@ -8499,6 +9036,14 @@ impl SurfaceState {
                                 }
                             }
                         }
+                        // Dim completed task text after the span pass so inline
+                        // spans do not overwrite it back to full brightness.
+                        if line.kind == "task" && line.checked == Some(true) && !task_prefix_open {
+                            let start = line.prefix_chars.min(chars.len());
+                            for value in colors[start..].iter_mut() {
+                                *value = mixed_rgb(*value, palette.editor_background, 0x66);
+                            }
+                        }
                     }
                 }
                 let line_face = line_faces.get(chunk.line).copied().unwrap_or(Face::Mono);
@@ -8511,6 +9056,19 @@ impl SurfaceState {
                         line_face,
                         density,
                         task_prefix_open,
+                    ) + callout_body_text_shift(
+                        &mut painter,
+                        &model,
+                        &self.editor.callout_blocks,
+                        chunk.line,
+                        chunk.font,
+                        line_face,
+                        if self.editor.preview {
+                            None
+                        } else {
+                            Some(cursor_line)
+                        },
+                        self.editor.preview,
                     )
                 } else {
                     0.0
@@ -8908,12 +9466,21 @@ impl SurfaceState {
                             let revealed = !self.editor.preview
                                 && line.block_id.is_some()
                                 && line.block_id == active_block;
-                            let folded = self.editor.preview
-                                && line
-                                    .block_id
-                                    .map(|id| self.editor.code_collapsed.contains(&id))
-                                    .unwrap_or(false);
+                            let folded = line
+                                .block_id
+                                .map(|id| self.editor.code_collapsed.contains(&id))
+                                .unwrap_or(false);
                             let lines = code_block_line_count(&model, start, end);
+                            let copied_key = line.block_id.unwrap_or(chunk.line);
+                            let now = std::time::Instant::now();
+                            let copied = match self.editor.copied_code_block {
+                                Some((key, until)) if now < until => key == copied_key,
+                                Some(_) => {
+                                    self.editor.copied_code_block = None;
+                                    false
+                                }
+                                None => false,
+                            };
                             paint_code_header(
                                 pixels,
                                 self.width,
@@ -8931,6 +9498,7 @@ impl SurfaceState {
                                 folded,
                                 lines,
                                 !revealed,
+                                copied,
                             );
                         }
                     }
@@ -9030,6 +9598,8 @@ impl SurfaceState {
             if !self.editor.preview && visual == cursor_visual && selection_end == selection_start {
                 let cursor_col = chunk_start + cursor_offset;
                 let x = text_x + row_shift + local_x(cursor_col);
+                let caret_w = 2.0 * density;
+                self.editor.caret_rect = Some((x, y + scroll, caret_w, row_h, palette.accent));
                 if self.editor.caret_visible {
                     rect(
                         pixels,
@@ -10151,19 +10721,47 @@ impl SurfaceState {
         }
         let font = self.font_px();
         let label_px = code_label_px(font, self.density);
-        let (pill_x, pill_w, pill_h) =
-            code_copy_pill(&mut self.painter, gutter, content, label_px, self.density);
+        let (pill_x, pill_w, pill_h) = code_copy_pill(gutter, content, label_px, self.density);
         let row_top =
             top_inset + self.editor.wrap_tops.get(visual).copied().unwrap_or(0.0) - scroll;
         let pill_y = row_top + ((chunk.height - pill_h) * 0.5).max(0.0);
-        if x >= pill_x && x <= pill_x + pill_w && y >= pill_y && y <= pill_y + pill_h {
+        let hit_pad = 4.0 * self.density;
+        if x >= pill_x - hit_pad
+            && x <= pill_x + pill_w + hit_pad
+            && y >= pill_y - hit_pad
+            && y <= pill_y + pill_h + hit_pad
+        {
             let body = code_block_body(&self.editor.model, start, end);
-            return Some(json!({ "kind": "copy_code", "text": body }).to_string());
+            let key = block_id.unwrap_or(open);
+            return Some(json!({ "kind": "copy_code", "text": body, "key": key }).to_string());
         }
-        if self.editor.preview {
+        let line_count = code_block_line_count(&self.editor.model, start, end);
+        let (fold_x, fold_w, fold_h, _, _) = code_fold_pill(
+            &mut self.painter,
+            pill_x,
+            label_px,
+            line_count,
+            self.density,
+        );
+        let fold_y = row_top + ((chunk.height - fold_h) * 0.5).max(0.0);
+        let hit_fold = x >= fold_x - hit_pad
+            && x <= fold_x + fold_w + hit_pad
+            && y >= fold_y - hit_pad
+            && y <= fold_y + fold_h + hit_pad;
+        if hit_fold || self.editor.preview {
             if let Some(id) = block_id {
-                if !self.editor.code_collapsed.insert(id) {
+                let collapsed_now = self.editor.code_collapsed.insert(id);
+                if !collapsed_now {
                     self.editor.code_collapsed.remove(&id);
+                } else if !self.editor.preview {
+                    // Keep the caret on the visible opening fence when folding
+                    // a block that currently holds it.
+                    let caret_line = line_of(&self.editor.starts, self.editor.selection);
+                    if caret_line > open && caret_line <= end {
+                        let fence_offset = self.editor.starts.get(open).copied().unwrap_or(0);
+                        self.editor.selection = fence_offset;
+                        self.editor.anchor = fence_offset;
+                    }
                 }
             }
             self.editor.wrap_dirty = true;
@@ -10290,13 +10888,14 @@ impl SurfaceState {
         true
     }
 
-    /// Current horizontal pan and overflow of the table under `y`.
-    fn table_scroll_state_at(&mut self, y: f32) -> (f32, f32) {
+    /// Resolves (header, max_pan_x) for the rendered grid table under y,
+    /// reusing self.editor.table_layouts so panning never re-measures cells.
+    fn table_pan_bounds_at(&mut self, y: f32) -> Option<(usize, f32)> {
         let (_advance, _gutter, content) = self.editor_metrics();
         self.ensure_wrap(content);
         self.ensure_model();
         if self.editor.wrap.is_empty() {
-            return (0.0, 0.0);
+            return None;
         }
         let scroll = self.editor.scroll;
         let top_inset = self.editor.top_inset.round();
@@ -10309,64 +10908,201 @@ impl SurfaceState {
         let code_font = self.code_font_px();
         let code_face = self.code_face;
         let density = self.density;
-        let model = &self.editor.model;
-        if !model
+        let is_table = self
+            .editor
+            .model
             .get(line)
             .map(|row| is_table_kind(&row.kind))
-            .unwrap_or(false)
-        {
-            return (0.0, 0.0);
+            .unwrap_or(false);
+        if !is_table {
+            return None;
         }
-        if table_header_at(model, line)
-            .map(|header| self.table_is_raw(header))
-            .unwrap_or(false)
-        {
-            return (0.0, 0.0);
+        let header = table_header_at(&self.editor.model, line)?;
+        if self.table_is_raw(header) {
+            return None;
         }
-        let Some((start, end)) = table_bounds(model, line) else {
+        if (self.editor.table_layout_width - content).abs() >= 0.5
+            || (self.editor.table_layout_font - code_font).abs() >= 0.5
+        {
+            self.editor.table_layouts.clear();
+            self.editor.table_layout_width = content;
+            self.editor.table_layout_font = code_font;
+        }
+        let (indent, total) = if let Some(cached) = self.editor.table_layouts.get(&header) {
+            (cached.indent, cached.total)
+        } else {
+            let (start, end) = table_bounds(&self.editor.model, line)?;
+            let layout = build_table_layout(
+                &mut self.painter,
+                &self.editor.model,
+                start,
+                end,
+                content,
+                code_font,
+                code_face,
+                density,
+            );
+            let dims = (layout.indent, layout.total);
+            self.editor.table_layouts.insert(header, layout);
+            dims
+        };
+        let max = (indent + total - content).max(0.0);
+        Some((header, max))
+    }
+
+    /// Current horizontal pan and overflow of the table under y.
+    fn table_scroll_state_at(&mut self, y: f32) -> (f32, f32) {
+        let Some((header, max)) = self.table_pan_bounds_at(y) else {
             return (0.0, 0.0);
         };
-        let layout = build_table_layout(
-            &mut self.painter,
-            model,
-            start,
-            end,
-            content,
-            code_font,
-            code_face,
-            density,
-        );
-        let max = (layout.indent + layout.total - content).max(0.0);
         let x = self
             .editor
             .table_scroll
-            .get(&start)
+            .get(&header)
             .copied()
             .unwrap_or(0.0)
             .min(max);
         (x, max)
     }
 
-    /// Applies a horizontal pan to the table under `y`.
+    /// Applies a horizontal pan to the table under y.
     fn set_table_scroll_at(&mut self, y: f32, x: f32) {
-        let (_, max) = self.table_scroll_state_at(y);
-        let (_advance, _gutter, content) = self.editor_metrics();
-        self.ensure_wrap(content);
-        let scroll = self.editor.scroll;
-        let top_inset = self.editor.top_inset.round();
-        if self.editor.wrap.is_empty() {
+        let Some((header, max)) = self.table_pan_bounds_at(y) else {
             return;
-        }
-        let visual = visual_at_y(
-            &self.editor.wrap_tops,
-            (y + scroll - top_inset).max(0.0),
-        )
-        .min(self.editor.wrap.len() - 1);
-        let line = self.editor.wrap[visual].line;
-        if let Some(header) = table_header_at(&self.editor.model, line) {
-            self.editor.table_scroll.insert(header, x.clamp(0.0, max));
+        };
+        let clamped = x.clamp(0.0, max);
+        let prev = self.editor.table_scroll.get(&header).copied().unwrap_or(0.0);
+        if (clamped - prev).abs() >= 0.01 {
+            self.editor.table_scroll.insert(header, clamped);
             self.invalidate();
         }
+    }
+
+    /// Renders the visible rows of the wide grid table under `y` into an ARGB
+    /// strip (x_shift = 0) so the Android view can pan it on the GPU at full
+    /// refresh rate without repainting the 3x viewport CPU band on every move.
+    fn render_table_strip(&mut self, y: f32) -> Option<(Vec<i32>, [f32; 11], Option<Vec<i32>>)> {
+        let (_advance, gutter, content_width) = self.editor_metrics();
+        let (header, max_x) = self.table_pan_bounds_at(y)?;
+        if max_x <= 0.0 {
+            return None;
+        }
+        let layout = self.editor.table_layouts.get(&header)?.clone();
+        let (start, end) = table_bounds(&self.editor.model, header)?;
+        let strip_w = layout.total.ceil().max(1.0) as usize;
+        let viewport_h = self.viewport_height.max(1) as f32;
+        let scroll = self.editor.scroll;
+        let top_inset = self.editor.top_inset.round();
+        let mut last_visible = end;
+        while last_visible > start && self.editor.model[last_visible].kind == "table_separator" {
+            last_visible -= 1;
+        }
+        let mut first_row_y = f32::INFINITY;
+        let mut last_row_bottom = f32::NEG_INFINITY;
+        let mut header_pos: Option<(f32, f32)> = None;
+        let mut rows: Vec<(usize, f32, f32)> = Vec::new();
+        for row_line in start..=last_visible {
+            if self.editor.model[row_line].kind == "table_separator" {
+                continue;
+            }
+            let Some(&visual) = self.editor.wrap_first.get(row_line) else {
+                continue;
+            };
+            let Some(&wt) = self.editor.wrap_tops.get(visual) else {
+                continue;
+            };
+            let row_h = self.editor.wrap.get(visual).map(|c| c.height).unwrap_or(0.0);
+            if row_h <= 0.0 {
+                continue;
+            }
+            let row_y = top_inset + wt - scroll;
+            let row_bottom = row_y + row_h;
+            if row_bottom <= 0.0 || row_y >= viewport_h {
+                continue;
+            }
+            if row_line == start {
+                header_pos = Some((row_y, row_h));
+            }
+            first_row_y = first_row_y.min(row_y);
+            last_row_bottom = last_row_bottom.max(row_bottom);
+            rows.push((row_line, row_y, row_h));
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        let vis_top = first_row_y.max(0.0).floor();
+        let vis_bottom = last_row_bottom.min(viewport_h).ceil();
+        let strip_h = (vis_bottom - vis_top).max(0.0) as usize;
+        if strip_w == 0 || strip_h == 0 || strip_w > 8192 || (strip_w as u64) * (strip_h as u64) > 8_000_000 {
+            return None;
+        }
+        let code_font = self.code_font_px();
+        let code_face = self.code_face;
+        let density = self.density;
+        let palette = palette();
+        let mut pixels = vec![logical(self.background); strip_w * strip_h];
+        let model = std::mem::take(&mut self.editor.model);
+        let mut painter = std::mem::take(&mut self.painter);
+        for (row_line, row_y, row_h) in rows {
+            paint_table_row(
+                &mut pixels,
+                strip_w,
+                strip_h,
+                &mut painter,
+                &model,
+                row_line,
+                &layout,
+                0.0,
+                None,
+                -layout.indent,
+                row_y - vis_top,
+                row_h,
+                code_font,
+                code_face,
+                density,
+                &palette,
+                row_line == last_visible,
+            );
+        }
+        let mut btn_rect = [0.0f32; 2];
+        let btn_argb = if let Some((hy, hh)) = header_pos {
+            let label_px = code_label_px(code_font, density);
+            let (bx, bw, bh) = table_source_button(&mut painter, gutter, content_width, label_px, density);
+            let by = hy + ((hh - bh) * 0.5).max(0.0);
+            let bwi = bw.ceil().max(1.0) as usize;
+            let bhi = bh.ceil().max(1.0) as usize;
+            let mut bpixels = vec![logical(palette.surface_alt); bwi * bhi];
+            rounded_box(&mut bpixels, bwi, bhi, 0.0, 0.0, bwi as f32, bhi as f32, bhi as f32 * 0.5, palette.border);
+            let tw = painter.width("</>", label_px, Face::Ui);
+            painter.draw(&mut bpixels, bwi, bhi, (bwi as f32 - tw) * 0.5, ((bhi as f32 - label_px) * 0.5).max(0.0), "</>", label_px, palette.text, Face::Ui, false);
+            btn_rect = [bx, by];
+            let argb: Vec<i32> = bpixels.into_iter().map(rgba_to_argb).collect();
+            Some((bwi, bhi, argb))
+        } else {
+            None
+        };
+        self.painter = painter;
+        self.editor.model = model;
+        let scroll_x = self.editor.table_scroll.get(&header).copied().unwrap_or(0.0).clamp(0.0, max_x).round();
+        let (btn_w, btn_h, btn_pixels) = match btn_argb {
+            Some((w, h, p)) => (w as f32, h as f32, Some(p)),
+            None => (0.0, 0.0, None),
+        };
+        let meta = [
+            strip_w as f32,
+            strip_h as f32,
+            vis_top,
+            gutter,
+            layout.indent,
+            scroll_x,
+            max_x,
+            btn_rect[0],
+            btn_rect[1],
+            btn_w,
+            btn_h,
+        ];
+        let strip_argb: Vec<i32> = pixels.into_iter().map(rgba_to_argb).collect();
+        Some((strip_argb, meta, btn_pixels))
     }
 
     fn editor_viewport(&mut self) -> String {
@@ -10855,6 +11591,21 @@ impl SurfaceState {
         // The delimiter cells the desktop chip keeps must reserve the same
         // width here, or taps and selection grips drift off the glyphs.
         keep_inline_code_delims(&self.editor.model, line, chars, &mut hidden);
+        if is_callout_body_line(
+            &self.editor.model,
+            &self.editor.callout_blocks,
+            line,
+            cursor_line,
+            self.editor.preview,
+        ) {
+            if let Some(row) = self.editor.model.get(line) {
+                let len = row.prefix_chars.min(chars.len());
+                for index in 0..len {
+                    chars[index] = ' ';
+                    hidden[index] = false;
+                }
+            }
+        }
         hidden
     }
 
@@ -10898,6 +11649,23 @@ impl SurfaceState {
             &mut chars,
             &mut hidden,
         );
+        if is_callout_body_line(
+            &self.editor.model,
+            &self.editor.callout_blocks,
+            line,
+            cursor_line,
+            self.editor.preview,
+        ) {
+            if let Some(row) = self.editor.model.get(line) {
+                if start < row.prefix_chars {
+                    let count = (row.prefix_chars - start).min(chars.len());
+                    for index in 0..count {
+                        chars[index] = ' ';
+                        hidden[index] = false;
+                    }
+                }
+            }
+        }
         (chars, hidden, line_len)
     }
 
@@ -10913,6 +11681,11 @@ impl SurfaceState {
             self.selected_range(),
             self.editor.preview,
         );
+        let cursor_line = if self.editor.preview {
+            None
+        } else {
+            Some(line_of(&self.editor.starts, self.editor.selection))
+        };
         task_row_text_shift(
             &mut self.painter,
             &self.editor.model,
@@ -10921,6 +11694,15 @@ impl SurfaceState {
             face,
             self.density,
             marker_open,
+        ) + callout_body_text_shift(
+            &mut self.painter,
+            &self.editor.model,
+            &self.editor.callout_blocks,
+            line,
+            font,
+            face,
+            cursor_line,
+            self.editor.preview,
         )
     }
 
@@ -10956,6 +11738,11 @@ impl SurfaceState {
                         Some(self.selected_range()),
                     )
                 });
+        let cursor_line = if self.editor.preview {
+            None
+        } else {
+            Some(line_of(&self.editor.starts, self.editor.selection))
+        };
         let task_shift = task_row_text_shift(
             &mut self.painter,
             model,
@@ -10964,6 +11751,15 @@ impl SurfaceState {
             line_face,
             self.density,
             marker_open,
+        ) + callout_body_text_shift(
+            &mut self.painter,
+            model,
+            &self.editor.callout_blocks,
+            chunk.line,
+            chunk.font,
+            line_face,
+            cursor_line,
+            self.editor.preview,
         );
         let continuation_indent = line_text_indent(
             &mut self.painter,
@@ -11088,6 +11884,11 @@ impl SurfaceState {
                         Some(self.selected_range()),
                     )
                 });
+        let cursor_line = if self.editor.preview {
+            None
+        } else {
+            Some(line_of(&self.editor.starts, self.editor.selection))
+        };
         let task_shift = task_row_text_shift(
             &mut self.painter,
             model,
@@ -11096,6 +11897,15 @@ impl SurfaceState {
             line_face,
             self.density,
             marker_open,
+        ) + callout_body_text_shift(
+            &mut self.painter,
+            model,
+            &self.editor.callout_blocks,
+            chunk.line,
+            chunk.font,
+            line_face,
+            cursor_line,
+            self.editor.preview,
         );
         let continuation_indent = line_text_indent(
             &mut self.painter,
@@ -11495,19 +12305,24 @@ impl SurfaceState {
             return true;
         }
         let (selection_start, selection_end) = self.selected_range();
-        if selection_end <= selection_start {
-            return false;
-        }
+        // Keep the original anchor when a dragged range handle passes right
+        // through it (temporarily producing a 0-length selection) so the
+        // selection can continue smoothly onto the opposite side.
+        let fixed = if selection_end > selection_start {
+            if which == 0 {
+                selection_end
+            } else {
+                selection_start
+            }
+        } else {
+            self.editor.anchor
+        };
         // Kotlin sends the grip's tip, which sits on the row boundary; move
         // just above it so the character row that owns the grip is used.
         let position = self.editor_position_at(x, (y - 1.0).max(0.0));
-        let fixed = if which == 0 {
-            selection_end
-        } else {
-            selection_start
-        };
         self.editor.anchor = fixed;
         self.editor.selection = position;
+        self.editor.insertion_handle_visible = false;
         self.editor.drag = None;
         self.scroll_to_cursor();
         true
@@ -11862,6 +12677,18 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetBand(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetFastFirstFrame(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    enabled: jboolean,
+) {
+    let _ = with_surface(id, |state| {
+        state.editor.fast_first_frame = enabled != 0;
+    });
+}
+
+#[no_mangle]
 pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeTreeSetBand(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -12083,6 +12910,20 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceRender(
                 _ => 0.0,
             };
             input.max_y_bits.store(max_y.to_bits(), Ordering::Relaxed);
+            if mode == 2 {
+                if let Some((cx, cy, cw, ch, rgb)) = state.editor.caret_rect {
+                    input.caret_x_bits.store(cx.to_bits(), Ordering::Relaxed);
+                    input.caret_doc_y_bits.store(cy.to_bits(), Ordering::Relaxed);
+                    input.caret_w_bits.store(cw.to_bits(), Ordering::Relaxed);
+                    input.caret_h_bits.store(ch.to_bits(), Ordering::Relaxed);
+                    input.caret_color.store(0xff00_0000 | (rgb & 0x00ff_ffff), Ordering::Relaxed);
+                    input.caret_present.store(true, Ordering::Release);
+                } else {
+                    input.caret_present.store(false, Ordering::Release);
+                }
+            } else {
+                input.caret_present.store(false, Ordering::Release);
+            }
         }
         match state.current_mode() {
             1 => state.tree.band_origin,
@@ -12263,6 +13104,7 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeSurfaceSetEdit
             state.editor.history.clear();
             state.editor.table_scroll.clear();
             state.editor.raw_tables.clear();
+            state.editor.code_collapsed.clear();
         }
         if state.editor.language != language {
             state.editor.language = language;
@@ -12286,6 +13128,35 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetCaret
         state.invalidate();
         state.editor.caret_visible = visible != 0;
     });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorCaretRect(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    out_rect: jni::objects::JFloatArray<'_>,
+    out_color: jni::objects::JIntArray<'_>,
+) -> jboolean {
+    let Some(input) = input_of(id) else {
+        return 0;
+    };
+    if !input.caret_present.load(Ordering::Acquire) {
+        return 0;
+    }
+    let rect = [
+        f32::from_bits(input.caret_x_bits.load(Ordering::Relaxed)),
+        f32::from_bits(input.caret_doc_y_bits.load(Ordering::Relaxed)),
+        f32::from_bits(input.caret_w_bits.load(Ordering::Relaxed)),
+        f32::from_bits(input.caret_h_bits.load(Ordering::Relaxed)),
+    ];
+    let color = [input.caret_color.load(Ordering::Relaxed) as i32];
+    if env.set_float_array_region(&out_rect, 0, &rect).is_err()
+        || env.set_int_array_region(&out_color, 0, &color).is_err()
+    {
+        return 0;
+    }
+    1
 }
 
 #[no_mangle]
@@ -12315,6 +13186,11 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetPrevi
             // Reading mode collapses table source lines and paints them as a
             // grid, so the canonical wrap has to be rebuilt.
             state.editor.preview = preview;
+            if preview {
+                state.editor.code_collapsed = default_folded_code(&state.editor.model);
+            } else {
+                state.editor.code_collapsed.clear();
+            }
             state.editor.wrap_dirty = true;
         }
     });
@@ -13143,6 +14019,25 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorTapActio
 }
 
 #[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorMarkCodeCopied(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    key: jint,
+) {
+    if key < 0 {
+        return;
+    }
+    let _ = with_surface(id, |state| {
+        state.editor.copied_code_block = Some((
+            key as usize,
+            std::time::Instant::now() + std::time::Duration::from_millis(CODE_COPY_FEEDBACK_MS),
+        ));
+        state.invalidate();
+    });
+}
+
+#[no_mangle]
 pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSelectAt(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -13211,6 +14106,50 @@ pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorSetTable
     x: jfloat,
 ) {
     let _ = with_surface(id, |state| state.set_table_scroll_at(y, x));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_md_vibecodium_mobile_CoreBridge_nativeEditorRenderTableStrip(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    id: jint,
+    y: jfloat,
+) -> jni::sys::jobjectArray {
+    drain_input(id);
+    let Some((strip_argb, meta, btn_argb)) = with_surface(id, |state| state.render_table_strip(y)).flatten() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(obj_cls) = env.find_class("java/lang/Object") else {
+        return std::ptr::null_mut();
+    };
+    let Ok(result) = env.new_object_array(3, obj_cls, jni::objects::JObject::null()) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(strip_arr) = env.new_int_array(strip_argb.len() as jni::sys::jsize) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_int_array_region(&strip_arr, 0, &strip_argb).is_err() {
+        return std::ptr::null_mut();
+    }
+    let Ok(meta_arr) = env.new_float_array(meta.len() as jni::sys::jsize) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_float_array_region(&meta_arr, 0, &meta).is_err() {
+        return std::ptr::null_mut();
+    }
+    if env.set_object_array_element(&result, 0, &strip_arr).is_err()
+        || env.set_object_array_element(&result, 1, &meta_arr).is_err()
+    {
+        return std::ptr::null_mut();
+    }
+    if let Some(bp) = btn_argb {
+        if let Ok(btn_arr) = env.new_int_array(bp.len() as jni::sys::jsize) {
+            if env.set_int_array_region(&btn_arr, 0, &bp).is_ok() {
+                let _ = env.set_object_array_element(&result, 2, &btn_arr);
+            }
+        }
+    }
+    result.into_raw()
 }
 
 #[no_mangle]
@@ -13412,6 +14351,7 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
+                    &[],
         );
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].start, 0);
@@ -13543,6 +14483,7 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &selected,
+                    &[],
         );
         assert!(
             rows.iter().all(|row| row.height > 0.0),
@@ -14173,6 +15114,39 @@ mod tests {
     }
 
     #[test]
+    fn callout_body_shift_aligns_text_with_header_icon() {
+        let model = crate::markdown::model("> [!note] Title\n> body text\n");
+        let blocks = callout_block_map(&model);
+        let mut painter = Painter::new();
+        let font = 18.0;
+        let face = Face::SourceSans3;
+        let target = painter.width("> ", font, face);
+        let blanks = painter.width("  ", font, face);
+        let shift = callout_body_text_shift(
+            &mut painter,
+            &model,
+            &blocks,
+            1,
+            font,
+            face,
+            Some(0),
+            false,
+        );
+        assert!(
+            ((blanks + shift) - target).abs() < 0.01,
+            "blanks={blanks} shift={shift} target={target}"
+        );
+        assert_eq!(
+            callout_body_text_shift(&mut painter, &model, &blocks, 1, font, face, Some(1), false),
+            0.0
+        );
+        assert_eq!(
+            callout_body_text_shift(&mut painter, &model, &blocks, 0, font, face, Some(2), false),
+            0.0
+        );
+    }
+
+    #[test]
     fn callout_blocks_cover_header_and_body_rows() {
         use crate::markdown::CalloutKind;
         let model = crate::markdown::model(
@@ -14196,19 +15170,35 @@ mod tests {
     }
 
     #[test]
-    fn every_callout_family_has_an_icon() {
-        use crate::markdown::CalloutKind;
-        for kind in [
-            CalloutKind::Note,
-            CalloutKind::Info,
-            CalloutKind::Tip,
-            CalloutKind::Warning,
-            CalloutKind::Danger,
-            CalloutKind::Quote,
+    fn every_callout_icon_has_paths_and_rasterizes_antialiased() {
+        use crate::markdown::CalloutIcon;
+        for icon in [
+            CalloutIcon::Pencil,
+            CalloutIcon::ClipboardList,
+            CalloutIcon::Info,
+            CalloutIcon::CircleCheck,
+            CalloutIcon::Flame,
+            CalloutIcon::Check,
+            CalloutIcon::CircleHelp,
+            CalloutIcon::TriangleAlert,
+            CalloutIcon::X,
+            CalloutIcon::Zap,
+            CalloutIcon::Bug,
+            CalloutIcon::List,
+            CalloutIcon::Quote,
         ] {
+            let paths = callout_icon_paths(icon);
+            assert!(!paths.is_empty(), "no glyph for {icon:?}");
+            let extent = 48usize;
+            let mut alpha = vec![0u8; extent * extent];
+            rasterize_stroke_icon(&mut alpha, extent, extent, 6.0, 6.0, 36.0, 3.0, paths);
             assert!(
-                !callout_icon_paths(kind).is_empty(),
-                "no glyph for {kind:?}"
+                alpha.iter().any(|&a| a > 0 && a < 255),
+                "expected anti-aliased edge coverage for {icon:?}"
+            );
+            assert!(
+                alpha.iter().any(|&a| a == 255),
+                "expected solid stroke interior for {icon:?}"
             );
         }
     }
@@ -14243,6 +15233,7 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
+                    &[],
         );
         let mut raw_tables = HashSet::new();
         raw_tables.insert(0usize);
@@ -14261,6 +15252,7 @@ mod tests {
             &HashSet::new(),
             &raw_tables,
             &HashSet::new(),
+                    &[],
         );
         assert_eq!(grid[1].height, 0.0, "the separator collapses in grid mode");
         assert!(
@@ -14291,6 +15283,7 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
+                    &[],
         );
         assert!(rows.len() > 1, "the bullet wraps");
         let indent = line_text_indent(&mut painter, &model, 0, 15.0, Face::Mono);
@@ -14328,6 +15321,7 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
+                    &[],
         );
         assert!(rows.len() > 1, "the numbered item wraps");
         let indent = line_text_indent(&mut painter, &model, 0, 15.0, Face::Mono);
@@ -14495,6 +15489,7 @@ mod tests {
             &folded,
             &HashSet::new(),
             &HashSet::new(),
+                    &[],
         );
         assert!(rows[0].height > 22.0, "the header keeps its height");
         assert!(
@@ -14600,6 +15595,7 @@ Body
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
+                    &[],
         );
         assert_eq!(rows.len(), 3, "one visual row per source line: {rows:?}");
         assert_eq!(rows[1].height, 0.0, "the separator line has no height");
@@ -15261,6 +16257,91 @@ Body
         let full: serde_json::Value =
             serde_json::from_str(&state.editor_selection_handles_full()).unwrap();
         assert_handle_json_close(&fast, &full, "selection");
+    }
+
+    #[test]
+    fn drag_handle_swaps_and_crosses_anchor_without_collapsing() {
+        let mut state = editor_state_with("first line text\nsecond line text\nthird line text", 360, 600);
+        let pos_xy = |state: &mut SurfaceState, pos: usize| -> (f32, f32) {
+            state.editor.anchor = pos;
+            state.editor.selection = pos;
+            let json: serde_json::Value =
+                serde_json::from_str(&state.editor_selection_handles()).unwrap();
+            let ins = &json["insertion"];
+            (ins["x"].as_f64().unwrap() as f32, ins["y"].as_f64().unwrap() as f32)
+        };
+
+        let (x_above, y_above) = pos_xy(&mut state, 4);
+        let (x_left, y_left) = pos_xy(&mut state, 18);
+        let (x_anchor, y_anchor) = pos_xy(&mut state, 22);
+        let (x_right, y_right) = pos_xy(&mut state, 38);
+
+        // Start with [22, 28], drag end handle (1) onto exact anchor (22), then
+        // left to 18, then up to 4 on the previous line.
+        state.editor.anchor = 22;
+        state.editor.selection = 28;
+        let mut which = 1;
+        assert!(state.editor_drag_handle(which, x_anchor, y_anchor));
+        assert_eq!(state.selected_range(), (22, 22));
+
+        // Passing through 0-length selection must NOT abort/freeze the drag.
+        assert!(state.editor_drag_handle(which, x_left, y_left));
+        assert_eq!(state.editor.anchor, 22);
+        let left_pos = state.editor.selection;
+        assert!(left_pos < 22, "expected left_pos < 22, got {left_pos}");
+        if state.editor.selection < state.editor.anchor {
+            which = 0;
+        }
+        assert_eq!(which, 0);
+
+        // Continuing upward onto the previous line keeps 22 as the fixed end.
+        assert!(state.editor_drag_handle(which, x_above, y_above));
+        assert_eq!(state.editor.anchor, 22);
+        assert!(state.editor.selection < left_pos);
+
+        // Dragging back right past 22 swaps back to end handle (1) and keeps 22.
+        assert!(state.editor_drag_handle(which, x_right, y_right));
+        assert_eq!(state.editor.anchor, 22);
+        assert!(state.editor.selection > 22);
+    }
+
+    #[test]
+    fn fast_first_frame_matches_full_band_visible_slice() {
+        let mut state = SurfaceState::new(std::ptr::null_mut(), 360, 720, 1.0);
+        state.viewport_height = 240;
+        state.content_kind = 2;
+        state.editor.language.clear();
+        state.editor.text = (0..80)
+            .map(|i| format!("Line {i}: hello world markdown **bold**"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        state.editor.starts_dirty = true;
+        state.editor.model_dirty = true;
+        state.editor.wrap_dirty = true;
+        state.editor.selection = state.editor.text.find("Line 18:").unwrap_or(0);
+        state.editor.anchor = state.editor.selection;
+        state.editor.scroll = 300.0;
+        state.editor.band_origin = 120.0;
+        state.editor.band_set = true;
+
+        let mut full = vec![0u32; state.width * state.height];
+        state.paint_full(&mut full, 2, 300.0, state.height, false);
+        let full_caret = state.editor.caret_rect;
+
+        let mut fast = vec![0xdead_beefu32; state.width * state.height];
+        let (vis_start, vis_end) = state.editor_visible_band_rows(300.0);
+        assert_eq!(vis_start, 180);
+        assert_eq!(vis_end, 420);
+        state.paint_fast_first_frame_into(&mut fast, 300.0, vis_start, vis_end, true);
+        let fast_caret = state.editor.caret_rect;
+
+        assert_eq!(fast_caret, full_caret);
+        assert!(fast[..vis_start * state.width].iter().all(|&p| p == state.background));
+        assert!(fast[vis_end * state.width..].iter().all(|&p| p == state.background));
+        assert_eq!(
+            &fast[vis_start * state.width..vis_end * state.width],
+            &full[vis_start * state.width..vis_end * state.width]
+        );
     }
 }
 
